@@ -580,7 +580,7 @@ void Plot::mouseMoveEvent(QMouseEvent *e) {
             anchorView();
             auto &view = *m_view;
             const double y = delta.y() / r.height();
-            view.primary.translate(-delta.x() * view.primary.width() / r.width(), y * view.primary.height());
+            view.primary.translate((m_reverseX ? 1 : -1) * delta.x() * view.primary.width() / r.width(), y * view.primary.height());
             const double rightShift = y * (view.rightHi - view.rightLo);
             view.rightLo += rightShift;
             view.rightHi += rightShift;
@@ -611,7 +611,8 @@ void Plot::wheelEvent(QWheelEvent *e) {
     const double fx = onlyY ? 1 : factor, fy = onlyX ? 1 : factor;
     const double width = p.width() * fx, height = p.height() * fy;
     const double rightSpan = view.rightHi - view.rightLo, rightHeight = rightSpan * fy;
-    const double x = (e->position().x() - r.left()) / r.width();
+    const double fxp = (e->position().x() - r.left()) / r.width();
+    const double x = m_reverseX ? 1 - fxp : fxp;
     const double y = (r.bottom() - e->position().y()) / r.height();
     const QRectF next(p.x() + x * (p.width() - width), p.y() + y * (p.height() - height), width, height);
     const double rightLo = view.rightLo + y * (rightSpan - rightHeight), rightHi = rightLo + rightHeight;
@@ -664,11 +665,14 @@ void Plot::mouseReleaseEvent(QMouseEvent *e) {
         if (b.width() > 6 && b.height() > 6) {   // pixels to axis units, both y axes
             anchorView();
             auto &v = *m_view;
-            auto ax = [&](double x) { return v.primary.left() + (x - r.left()) / r.width() * v.primary.width(); };
+            auto ax = [&](double x) {
+                const double f = (x - r.left()) / r.width();
+                return v.primary.left() + (m_reverseX ? 1 - f : f) * v.primary.width();
+            };
             auto ky = [&](double y) { return (r.bottom() - y) / r.height(); };
             const double rs = v.rightHi - v.rightLo;
             const double y0 = v.primary.top() + ky(b.bottom()) * v.primary.height(), y1 = v.primary.top() + ky(b.top()) * v.primary.height();
-            v = {QRectF(QPointF(ax(b.left()), y0), QPointF(ax(b.right()), y1)), v.rightLo + ky(b.bottom()) * rs, v.rightLo + ky(b.top()) * rs};
+            v = {QRectF(QPointF(std::min(ax(b.left()), ax(b.right())), y0), QPointF(std::max(ax(b.left()), ax(b.right())), y1)), v.rightLo + ky(b.bottom()) * rs, v.rightLo + ky(b.top()) * rs};
         }
         update();
         return;

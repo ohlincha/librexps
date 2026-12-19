@@ -3,7 +3,10 @@
 #include "gui/mainwindow.h"
 
 #include <QApplication>
+#include "app/plot.h"
+
 #include <QIcon>
+#include <QMouseEvent>
 #include <QListWidget>
 #include <QTabBar>
 #include <QTimer>
@@ -21,6 +24,19 @@ int main(int argc, char **argv) {
     if (app.arguments().size() > 1) w.openFiles(app.arguments().mid(1));
     if (qEnvironmentVariableIsSet("LIBREXPS_MODE"))
         if (auto *m = w.findChild<QListWidget *>()) m->setCurrentRow(qEnvironmentVariableIntValue("LIBREXPS_MODE"));
+    if (qEnvironmentVariableIsSet("LIBREXPS_BOX"))   // test: right-drag a box over the plot from x0 to x1 (fractions of its width)
+        QTimer::singleShot(1200, &w, [&w] {
+            auto *p = w.findChild<Plot *>();
+            if (!p) return;
+            const QString b = qEnvironmentVariable("LIBREXPS_BOX");
+            const QPointF a(p->width() * b.section(',', 0, 0).toDouble(), p->height() * 0.1), c(p->width() * b.section(',', 1, 1).toDouble(), p->height() * 0.8);
+            QMouseEvent press(QEvent::MouseButtonPress, a, p->mapToGlobal(a), Qt::RightButton, Qt::RightButton, Qt::NoModifier);
+            QMouseEvent move(QEvent::MouseMove, c, p->mapToGlobal(c), Qt::NoButton, Qt::RightButton, Qt::NoModifier);
+            QMouseEvent release(QEvent::MouseButtonRelease, c, p->mapToGlobal(c), Qt::RightButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(p, &press);
+            QApplication::sendEvent(p, &move);
+            QApplication::sendEvent(p, &release);
+        });
     const QString shot = qEnvironmentVariable("LIBREXPS_SHOT");
     if (!shot.isEmpty()) {
         const int tab = shot.section(',', 2, 2).isEmpty() ? -1 : shot.section(',', 2, 2).toInt();

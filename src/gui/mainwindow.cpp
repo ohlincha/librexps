@@ -99,7 +99,6 @@ MainWindow::MainWindow() {
     tabs_->setExpanding(false);
     plot_ = new Plot(centre);
     plot_->setReverseX(true);
-    plot_->setInteractionEnabled(false);
     plot_->setLabels(QStringLiteral("Binding energy (eV)"), QStringLiteral("Intensity (cps)"));
     plot_->setPlaceholder(QStringLiteral("Open fit files (xlsx or text exports) and, if you have it, the summary table."));
     auto *split = new QSplitter(Qt::Vertical, centre);
@@ -292,6 +291,7 @@ void MainWindow::showRegion(int k) {
     ser << series(r.bg, th.muted, true, QStringLiteral("Background"));
     for (int c = 0; c < r.comps.size(); ++c) ser << series(r.comps[c].second, th.series(2 + c % 6), true, QString());
     ser << series(r.env, th.accent, true, QStringLiteral("Fit"));
+    plot_->resetView();
     plot_->setSeries(ser);
     const auto comps = r.components();
     table_->setRowCount(comps.size());
