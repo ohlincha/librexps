@@ -182,7 +182,7 @@ void ladders(const QMap<QString, QVector<Component>> &fit, QVector<Finding> &out
         for (int i = 0; i < it.value().size(); ++i)
             if (!skip.contains(i)) v << it.value()[i].centre;
         std::sort(v.begin(), v.end());
-        lines[it.key()] = v;
+        if (v.size() <= 30) lines[it.key()] = v;   // more is not a fit a ladder test can say anything about (and costs O(n³))
     }
     struct G { double g; QString n; };
     QVector<G> gaps;
@@ -234,10 +234,19 @@ void checkSample(Sample *s) {
     QVector<Finding> &out = s->findings;
     out.clear();
     QMap<QString, QVector<Component>> fit;
+    for (const QString &k : s->skipped)
+        add(out, Finding::Stop, k.section(QStringLiteral(": "), 0, 0), QStringLiteral("Not checked: %1.").arg(k.section(QStringLiteral(": "), 1)),
+            QStringLiteral("Export the region again with Spectrum, Background, the components and the Envelope."));
     for (const Region &r : s->regions) {
         const QVector<Component> comps = r.components();
+        if (r.hasFit() && r.fitted().size() < 5)
+            add(out, Finding::Stop, r.name, QStringLiteral("Fewer than 5 points have data, background and fit: not checked."),
+                QStringLiteral("Export the region again; the fit columns are empty or not numbers."));
         checkRegion(r, comps, out);
         fit[r.name] = comps;
+        if (r.transMissing > 0 && r.hasFit())
+            add(out, Finding::Warning, r.name, QStringLiteral("%1 points have no transmission value; their areas are not corrected for it.").arg(r.transMissing),
+                QStringLiteral("Export the region again with the transmission column, or quantify from the facility's own areas."));
         if (!r.alignProblem.isEmpty())
         {
             if (r.alignProblem.startsWith(QLatin1String("offset taken")))

@@ -43,6 +43,9 @@ private:
     QVector<xps::TableMatch> tables_;
     QVector<xps::RsfEstimate> estimate_;
     QString rsfFile_;
+    QMap<QString, double> fileRsf_;
+    int rsfMode_ = 0;      // 0 published, 1 from file, 2 estimated from the open files
+    void applyRsf();      // the factors in use from the mode
     QStackedWidget *stack_ = nullptr;
     QTableWidget *grid_ = nullptr;      // Quantify / Estimate
     QTextBrowser *gridNote_ = nullptr;

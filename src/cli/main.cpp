@@ -50,7 +50,10 @@ int main(int argc, char **argv) {
         for (const auto &r : rows)
             std::printf("  %-7s %9.3f %7.3f %3d %9s\n", r.line.toUtf8().constData(), r.mean, r.sd, r.n,
                         std::isfinite(r.published) ? qPrintable(QString::number(r.published, 'f', 3)) : "");
-        if (!save.isEmpty() && !xps::saveRsf(save, rows)) std::fprintf(stderr, "%s: not written\n", qPrintable(save));
+        if (!save.isEmpty() && !xps::saveRsf(save, rows)) {
+            std::fprintf(stderr, "%s: not written\n", qPrintable(save));
+            return 1;
+        }
         if (paths.isEmpty()) return 0;
     }
     QVector<xps::TableMatch> t;

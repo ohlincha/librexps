@@ -783,10 +783,10 @@ def estimate_rsf(samples, ref="F 1s", use_t=True):
         areas = line_areas(regions, fit, use_t)
         raw = {l: areas[l] / have[l] for l in have if areas.get(l, 0) > 0 and have[l] > 0}
         r0 = ref if ref in raw else "C 1s" if "C 1s" in raw else None
-        if r0 is None or r0 not in RSF:
+        if r0 is None or r0 not in PUBLISHED_RSF:   # the published scale, whatever factors are in use
             continue
         for l, v in raw.items():
-            est.setdefault(l, []).append((title, v / raw[r0] * RSF[r0]))
+            est.setdefault(l, []).append((title, v / raw[r0] * PUBLISHED_RSF[r0]))
     return est
 
 
@@ -836,7 +836,7 @@ def sample_key(path):
 
 
 def matches(sample, path):
-    """the table's sample name is the whole file name or its last parts ('Ni@C' fits 'X_Ni_C', not 'X_Ni')"""
+    """the table's sample name is the whole file name or its last parts ('A@B' fits 'X_A_B', not 'X_A')"""
     import re
     want = norm(sample)
     words = [w.lower() for w in re.split(r"[^0-9A-Za-z]+", stem(path)) if w]
@@ -933,8 +933,8 @@ def run(paths, keep=None):
         overlaps(regions, labels, out)
         here = os.path.dirname(os.path.abspath(p))
         cands = [k for k in summaries if matches(k[1], p)]
-        near = [k for k in cands if here.startswith(k[0])]   # a table in the same folder tree first
-        match = max(near or cands, key=lambda k: len(norm(k[1])), default=None)
+        near = [k for k in cands if here == k[0] or here.startswith(k[0] + os.sep)]   # a table in the same folder tree first
+        match = max(near or cands, key=lambda k: (len(k[0]) if near else 0, len(norm(k[1]))), default=None)   # the closest folder
         if match:
             compare_summary(match[1], summaries[match], regions, fit, out)
             species_checks(match[1], summaries[match], regions, out)
@@ -942,13 +942,14 @@ def run(paths, keep=None):
         else:   # no table: stoichiometry from the fit areas and the sensitivity factors
             at = quantify(line_areas(regions, fit), RSF)
             fake = {"lines": {}, "absent": set(), "traces": set(), "shift": None}
+            areas = line_areas(regions, fit)   # a line may span regions: share it by the sample's total
             for r in regions:
                 if r.name != base(r.name):
                     continue
                 cs = fit.get(r.name, [])
                 for c in cs:
                     orb = orbital(c["name"], r.name)
-                    tot = sum(o["area_t"] for o in cs if orbital(o["name"], r.name) == orb)
+                    tot = areas.get(orb, 0.0)
                     if orb in at and tot > 0:
                         fake["lines"].setdefault(orb, []).append((c["centre"], at[orb] * c["area_t"] / tot, tag(c["name"], orb)))
             species_checks("fit areas", fake, regions, out)

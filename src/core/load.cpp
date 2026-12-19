@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QMap>
+#include <QRegularExpression>
 #include <algorithm>
 #include <climits>
 
@@ -51,7 +52,7 @@ int align(const QVector<double> &net, const QVector<double> &env, int hint) {
 QString strip(QString c) { return c.remove(QStringLiteral("(cps)")).remove(QStringLiteral("(eV)")).trimmed(); }
 }  // namespace
 
-bool loadXlsxFit(const QString &path, QVector<Region> *regions, QStringList *surveyLabels, QString *error) {
+bool loadXlsxFit(const QString &path, QVector<Region> *regions, QStringList *surveyLabels, QString *error, QStringList *skipped) {
     QVector<Sheet> sheets;
     if (!readXlsx(path, &sheets, error)) return false;
     for (const Sheet &s : sheets) {
@@ -70,11 +71,12 @@ bool loadXlsxFit(const QString &path, QVector<Region> *regions, QStringList *sur
         }
         const int isp = head.indexOf(QLatin1String("Spectrum")), ibg = head.indexOf(QLatin1String("Background")),
                   ienv = head.indexOf(QLatin1String("Envelope"));
-        if (isp < 0) continue;
+        auto skip = [&](const QString &why) { if (skipped) *skipped << QStringLiteral("%1: %2").arg(s.name.trimmed(), why); };
+        if (isp < 0) { skip(QStringLiteral("no 'Spectrum' column")); continue; }
         QVector<int> rows;
         for (int r = hi + 1; r < s.rows.size(); ++r)
-            if (std::isfinite(num(s.at(r, 0)))) rows << r;
-        if (rows.size() < 5) continue;
+            if (std::isfinite(num(s.at(r, 0))) && std::isfinite(num(s.at(r, isp)))) rows << r;
+        if (rows.size() < 5) { skip(QStringLiteral("fewer than 5 points with a binding energy and an intensity")); continue; }
         auto col = [&](int c) {
             QVector<double> v;
             for (int r : rows) v << num(s.at(r, c));
@@ -93,7 +95,7 @@ bool loadXlsxFit(const QString &path, QVector<Region> *regions, QStringList *sur
         if (ienv >= 0) g.env = col(ienv);
         else if (g.comps.size() == 1) g.env = g.comps[0].second;   // one component: it is the envelope
         else if (g.comps.isEmpty()) g.env = g.bg;                   // measured, not fitted
-        else continue;
+        else { skip(QStringLiteral("several components but no 'Envelope' column")); continue; }
         g.step = g.be.size() > 1 ? std::abs(g.be[1] - g.be[0]) : 0.1;
         regions->append(g);
     }
@@ -127,7 +129,10 @@ bool loadText(const QString &path, Region *r, QString *error, int hint) {
         if (p.size() < cols.size()) continue;
         QVector<double> row;
         bool ok = true;
-        for (int c = 0; c < cols.size() && ok; ++c) row << p[c].toDouble(&ok);
+        for (int c = 0; c < cols.size() && ok; ++c) {
+            row << p[c].toDouble(&ok);
+            ok = ok && std::isfinite(row.last());
+        }
         if (ok) data << row;
     }
     if (data.size() < 5) return fail(QStringLiteral("fewer than 5 data rows"));
@@ -177,8 +182,8 @@ bool loadText(const QString &path, Region *r, QString *error, int hint) {
     r->path = path;
     r->fromText = true;
     if (cols.contains(QLatin1String("Transmission Value"))) {
-        const QVector<double> t = col(cols.indexOf(QLatin1String("Transmission Value")));
-        if (std::all_of(t.cbegin(), t.cend(), [](double v) { return v > 0; })) r->trans = t;
+        r->trans = col(cols.indexOf(QLatin1String("Transmission Value")));   // a point without one is left uncorrected
+        r->transMissing = int(std::count_if(r->trans.cbegin(), r->trans.cend(), [](double v) { return !(v > 0); }));
     }
     bool okD = false, okS = false;
     const double dwell = meta.value(QStringLiteral("Dwell Time (s)")).toDouble(&okD),
@@ -224,9 +229,29 @@ QStringList expandPaths(const QStringList &paths) {
     return out;
 }
 
+namespace {
+// a text export's sample: the file name without its region ('S1_C1s', 'S1_Nb_3d.txt', 'S1 survey' -> 'S1'),
+// kept apart per folder (as the Python engine's sample_key)
+QString sampleKey(const QFileInfo &fi) {
+    QString b = fi.fileName();
+    if (b.endsWith(QLatin1String(".txt"), Qt::CaseInsensitive)) b.chop(4);
+    static const QRegularExpression re(QStringLiteral("^(.+?)[_ \\-]+([A-Z][a-z]?[_ ]?\\d[spdf](\\d/\\d)?|survey)$"));
+    const auto m = re.match(b);
+    return m.hasMatch() ? m.captured(1) : b.contains(QLatin1Char('_')) ? b.section(QLatin1Char('_'), 0, -2) : b;
+}
+void uniqueNames(QVector<Region> &rs) {   // two exports of one region (or two sheets of one name) stay apart
+    QMap<QString, int> seen;
+    for (Region &r : rs) {
+        const int k = ++seen[r.name];
+        if (k > 1) r.name = QStringLiteral("%1 (%2)").arg(r.name).arg(k);
+    }
+}
+}  // namespace
+
 QVector<Sample> loadSamples(const QStringList &paths, QStringList *errors) {
     QVector<Sample> out;
-    QMap<QString, QStringList> groups;   // sample key -> text exports
+    QMap<QString, QStringList> groups;   // folder + sample key -> text exports
+    QMap<QString, QString> names;
     QStringList order;
     for (const QString &p : paths) {
         const QFileInfo fi(p);
@@ -236,52 +261,52 @@ QVector<Sample> loadSamples(const QStringList &paths, QStringList *errors) {
             s.name = fi.completeBaseName();
             s.file = fi.fileName();
             QString e;
-            if (!loadXlsxFit(p, &s.regions, &s.surveyLabels, &e)) errors->append(QStringLiteral("%1: %2").arg(fi.fileName(), e));
-            else if (s.regions.isEmpty()) errors->append(QStringLiteral("%1: no fitted regions").arg(fi.fileName()));
-            else out << s;
+            if (!loadXlsxFit(p, &s.regions, &s.surveyLabels, &e, &s.skipped)) errors->append(QStringLiteral("%1: %2").arg(fi.fileName(), e));
+            else if (s.regions.isEmpty() && s.skipped.isEmpty()) errors->append(QStringLiteral("%1: no fitted regions").arg(fi.fileName()));
+            else {
+                uniqueNames(s.regions);
+                out << s;
+            }
             continue;
         }
-        const QString name = fi.fileName();
-        const QString key = name.contains(QLatin1Char('_')) ? name.section(QLatin1Char('_'), 0, -2) : name;
-        if (!groups.contains(key)) order << key;
-        groups[key] << p;
+        const QString key = sampleKey(fi), full = fi.absolutePath() + QLatin1Char('/') + key;
+        if (!groups.contains(full)) order << full, names[full] = key;
+        groups[full] << p;
     }
-    for (const QString &key : order) {
+    for (const QString &full : order) {
         Sample s;
-        s.name = key;
-        s.file = key;
+        s.name = names[full];
+        s.file = names[full];
         QVector<Region> rs;
-        for (const QString &p : groups[key]) {
+        for (const QString &p : groups[full]) {
             Region r;
             QString e;
             if (loadText(p, &r, &e)) rs << r;
             else if (!e.startsWith(QLatin1String("not a region"))) errors->append(QStringLiteral("%1: %2").arg(QFileInfo(p).fileName(), e));
         }
-        // regions with no clear offset take the sample's common one when their data agree
-        QMap<int, int> votes;
-        for (const Region &r : rs)
-            if (std::isfinite(r.correction) && r.step > 0) ++votes[int(std::lround(r.correction / r.step))];
-        if (!votes.isEmpty()) {
-            int best = votes.firstKey();
-            for (auto it = votes.cbegin(); it != votes.cend(); ++it)
-                if (it.value() > votes[best]) best = it.key();
+        uniqueNames(rs);
+        // regions with no clear offset take the sample's common correction (median, in eV) when their data agree
+        QVector<double> known;
+        for (const Region &r : rs) if (std::isfinite(r.correction)) known << r.correction;
+        std::sort(known.begin(), known.end());
+        if (!known.isEmpty()) {
+            const double mid = known[known.size() / 2];
             for (Region &r : rs)
-                if (!r.alignProblem.isEmpty()) {
+                if (!r.alignProblem.isEmpty() && r.be.size() > 1 && r.be[0] != r.be[1]) {
+                    const double signedStep = r.be[0] - r.be[1];   // as loadText: correction = -k × step
                     Region again;
                     QString e;
-                    if (loadText(r.path, &again, &e, -best) && again.alignProblem.isEmpty()) {
+                    if (loadText(r.path, &again, &e, int(std::lround(-mid / signedStep))) && again.alignProblem.isEmpty()) {
+                        again.name = r.name;
                         again.alignProblem = QStringLiteral("offset taken from the sample's other regions");
                         again.correction = NAN;
                         r = again;
                     }
                 }
+            for (Region &r : rs)
+                if (!r.hasFit() && r.fromText)
+                    for (double &b : r.be) b += mid;
         }
-        QVector<double> known;
-        for (const Region &r : rs) if (std::isfinite(r.correction)) known << r.correction;
-        std::sort(known.begin(), known.end());
-        for (Region &r : rs)
-            if (!r.hasFit() && r.fromText && !known.isEmpty())
-                for (double &b : r.be) b += known[known.size() / 2];
         s.regions = rs;
         if (!rs.isEmpty()) out << s;
     }

@@ -34,6 +34,8 @@ public:
     void zoomTo(double x0, double x1, double y0, double y1);   // axis units as drawn (remote control)
     void setLabels(const QString &x, const QString &y);
     void setLog(bool x, bool y);
+    void lockX(double lo, double hi) { m_xLock = std::make_pair(lo, hi); update(); }   // x axis as another plot's
+    void unlockX() { m_xLock.reset(); update(); }
     void setFixedLeftMargin(int px) { m_fixedLeft = px; update(); }   // > 0: plots stacked on one x axis line up
     void setReverseX(bool on) { m_reverseX = on; update(); }   // x grows to the left (XPS binding energy)
     void setRightLinear(bool on) { m_rightLinear = on; update(); }   // the right axis stays linear when y is log (Bode phase)
@@ -54,6 +56,9 @@ public:
     QSize sizeHint() const override { return {700, 420}; }
     QSize minimumSizeHint() const override { return {300, 200}; }
 
+signals:
+    void xRangeChanged(double lo, double hi);   // the x axis as drawn (data units)
+
 protected:
     void paintEvent(QPaintEvent *) override;
     void mouseMoveEvent(QMouseEvent *) override;
@@ -73,6 +78,7 @@ private:
     bool usable(const QPointF &p, bool right = false) const;
     double tyAxis(double v, bool right) const { return right && m_rightLinear ? v : ty(v); }
     void bounds();
+    void boundsFree();
     double px(double x) const;
     double py(double y, bool right = false) const;
     struct ViewBounds {
@@ -93,6 +99,8 @@ private:
     bool m_boxing = false;      // right-drag or Shift+drag: a box to zoom into
     QPointF m_boxFrom;
     QRectF m_resetRect;         // the "Auto scale" button, shown while zoomed
+    std::optional<std::pair<double, double>> m_xLock;
+    double m_lastX0 = NAN, m_lastX1 = NAN;
     std::optional<ViewBounds> m_view;   // axis units (log-transformed when applicable), y increasing upwards
     QPointF m_mouse{-1, -1};
     double m_minYSpan = 0;

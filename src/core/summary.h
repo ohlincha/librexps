@@ -15,7 +15,7 @@ struct TableEntry {
 };
 // sample name -> entry; empty when the workbook is not a summary table
 QMap<QString, TableEntry> loadSummary(const QString &path);
-bool tableMatches(const QString &tableSample, const QString &sampleName);   // 'Ni@C' fits 'X_Ni_C', not 'X_Ni'
+bool tableMatches(const QString &tableSample, const QString &sampleName);   // 'A@B' fits 'X_A_B', not 'X_A'
 
 void compareSummary(const QString &name, const TableEntry &t, const Sample &s, QVector<Finding> &out);
 void speciesChecks(const QString &name, const TableEntry &t, const Sample &s, QVector<Finding> &out);
@@ -28,7 +28,8 @@ QString reportText(const QVector<Sample> &samples, const QVector<Finding> &acros
 // sensitivity factors
 const QMap<QString, double> &publishedRsf();
 QMap<QString, double> &rsf();                         // the table in use (published unless replaced)
-bool loadRsf(const QString &path, QString *error);    // CSV line,rsf[,...]
+bool loadRsf(const QString &path, QString *error);    // CSV line,rsf[,...] into the table in use
+bool readRsf(const QString &path, QMap<QString, double> *out, QString *error);   // the same, into *out only
 QMap<QString, double> lineAreas(const Sample &s, bool transmission = true);
 struct RsfEstimate { QString line; double mean, sd; int n; double published; };
 QVector<RsfEstimate> estimateRsf(const QVector<QPair<Sample, TableEntry>> &data, const QString &ref = QStringLiteral("F 1s"));

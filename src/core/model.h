@@ -24,6 +24,7 @@ struct Region {
     double step = 0.1;
     double correction = NAN;   // charge correction found in a text export (eV)
     QString alignProblem;
+    int transMissing = 0;      // points whose transmission is missing or not positive (areas there not corrected)
     double exposure = NAN;     // s per point (dwell × sweeps); NaN: cps taken as counts (noise estimated)
     bool fromText = false;
 
@@ -46,6 +47,7 @@ struct Sample {
     QString file;   // shown across samples: the xlsx file's name, or the text exports' common stem
     QVector<Region> regions;
     QStringList surveyLabels;
+    QStringList skipped;   // region sheets that could not be checked, with the reason
     QVector<Finding> findings;
     QString verdict() const;   // Not reportable / Usable, with care / Usable
 };

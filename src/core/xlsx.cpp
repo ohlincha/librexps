@@ -2,21 +2,27 @@
 #include "core/inflate.h"
 
 #include <QXmlStreamReader>
+#include <cmath>
 
 namespace xps {
 namespace {
-QString text(const ZipReader &z, const QString &name) {
+constexpr int kMaxRow = 1048576, kMaxCol = 16384;   // the format's own limits
+QString text(const ZipReader &z, const QString &name, QString *error = nullptr) {
     QByteArray b;
     QString e;
-    return z.read(name, &b, &e) ? QString::fromUtf8(b) : QString();
+    if (z.read(name, &b, &e)) return QString::fromUtf8(b);
+    if (error) *error = QStringLiteral("%1: %2").arg(name, e.isEmpty() ? QStringLiteral("missing") : e);
+    return QString();
 }
-int column(const QString &ref) {   // "AB12" -> 27
-    int c = 0;
+int column(const QString &ref) {   // "AB12" -> 27; -1 when not a cell reference within the limits
+    int c = 0, n = 0;
     for (QChar ch : ref) {
         if (!ch.isLetter()) break;
-        c = c * 26 + (ch.toUpper().unicode() - 'A' + 1);
+        const int d = ch.toUpper().unicode() - 'A' + 1;
+        if (d < 1 || d > 26 || ++n > 3) return -1;
+        c = c * 26 + d;
     }
-    return c - 1;
+    return c >= 1 && c <= kMaxCol ? c - 1 : -1;
 }
 }  // namespace
 
@@ -55,18 +61,34 @@ bool readXlsx(const QString &path, QVector<Sheet> *sheets, QString *error) {
         QString rid;
         for (const auto &a : wb.attributes())
             if (a.name() == QLatin1String("id")) rid = a.value().toString();
-        QXmlStreamReader x(text(z, target.value(rid)));
+        QString e;
+        const QString xml = text(z, target.value(rid), &e);
+        if (!e.isEmpty()) {
+            if (error) *error = QStringLiteral("worksheet '%1' not readable (%2)").arg(s.name, e);
+            return false;
+        }
+        QXmlStreamReader x(xml);
+        qint64 cells = 0;
         int r = -1, c = -1;
         QString type;
         while (!x.atEnd()) {
             x.readNext();
             if (!x.isStartElement()) continue;
             if (x.name() == QLatin1String("row")) {
-                r = x.attributes().value(QLatin1String("r")).toInt() - 1;
+                const auto ra = x.attributes().value(QLatin1String("r"));
+                r = ra.isEmpty() ? r + 1 : ra.toInt() - 1;
                 c = -1;
+                if (r < 0 || r >= kMaxRow) {
+                    if (error) *error = QStringLiteral("worksheet '%1': row number out of range").arg(s.name);
+                    return false;
+                }
             } else if (x.name() == QLatin1String("c")) {
                 const QString ref = x.attributes().value(QLatin1String("r")).toString();
                 c = ref.isEmpty() ? c + 1 : column(ref);
+                if (c < 0 || c >= kMaxCol) {
+                    if (error) *error = QStringLiteral("worksheet '%1': bad cell reference '%2'").arg(s.name, ref);
+                    return false;
+                }
                 type = x.attributes().value(QLatin1String("t")).toString();
             } else if ((x.name() == QLatin1String("v") || x.name() == QLatin1String("t")) && r >= 0 && c >= 0) {
                 const QString v = x.readElementText();
@@ -77,14 +99,26 @@ bool readXlsx(const QString &path, QVector<Sheet> *sheets, QString *error) {
                 else {
                     bool ok = false;
                     const double d = v.toDouble(&ok);
-                    val = ok ? QVariant(d) : QVariant(v);
+                    val = ok && std::isfinite(d) ? QVariant(d) : QVariant(v);
+                }
+                if (++cells > 20000000) {   // far beyond any fit export: a damaged or hostile file
+                    if (error) *error = QStringLiteral("worksheet '%1' too large").arg(s.name);
+                    return false;
                 }
                 if (s.rows.size() <= r) s.rows.resize(r + 1);
                 if (s.rows[r].size() <= c) s.rows[r].resize(c + 1);
                 s.rows[r][c] = val;
             }
         }
+        if (x.hasError()) {
+            if (error) *error = QStringLiteral("worksheet '%1': %2").arg(s.name, x.errorString());
+            return false;
+        }
         sheets->append(s);
+    }
+    if (wb.hasError()) {
+        if (error) *error = QStringLiteral("workbook: %1").arg(wb.errorString());
+        return false;
     }
     if (sheets->isEmpty()) {
         if (error) *error = QStringLiteral("no worksheets");

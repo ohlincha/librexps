@@ -521,8 +521,8 @@ class SecondReviewFixes(Base):
         self.has(self.run_xlsx({"Ti 2p": spectrum(452, 472, p)})["s.xlsx"], "Doublet", "area ratio")
 
     def test_8_summary_samples_match_whole_names(self):
-        self.assertTrue(x.matches("Ni@C", "/d/X_Ni_C.xlsx"))
-        self.assertFalse(x.matches("Cd", "/d/X_Ni_C.xlsx"))
+        self.assertTrue(x.matches("A@B", "/d/X_A_B.xlsx"))
+        self.assertFalse(x.matches("A", "/d/X_A_B.xlsx"))
         self.assertFalse(x.matches("Sample 1", "/d/S21.xlsx"))
         self.assertEqual(os.path.basename(x.sample_key("/d/cell_1.5V_C1s")), "cell_1.5V")
         self.assertEqual(os.path.basename(x.sample_key("/d/S1_Nb_3d.txt")), "S1")

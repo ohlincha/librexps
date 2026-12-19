@@ -8,6 +8,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QFile>
+#include <QSaveFile>
 #include <QStackedWidget>
 #include <QTextStream>
 #include <QComboBox>
@@ -226,6 +227,13 @@ MainWindow::MainWindow() {
     connect(tabs_, &QTabBar::currentChanged, this, &MainWindow::showRegion);
     connect(modes_, &QListWidget::currentRowChanged, this, &MainWindow::showMode);
     connect(rsfSource_, &QComboBox::activated, this, &MainWindow::setRsfSource);
+    connect(summary_, &QLabel::linkActivated, this, [this] {   // every finding of the sample, under the plot
+        const int s = sample_->currentIndex();
+        if (s < 0 || s >= samples_.size()) return;
+        if (modes_->currentRow() != 0) modes_->setCurrentRow(0);
+        findings_->setHtml(html(samples_[s].findings));
+    });
+    connect(plot_, &Plot::xRangeChanged, resid_, &Plot::lockX);   // the residual strip follows zoom and pan
     connect(saveRsf_, &QPushButton::clicked, this, [this] {
         const QString f = QFileDialog::getSaveFileName(this, QStringLiteral("Save factors"), QSettings().value("dir").toString() + "/rsf.csv",
                                                        QStringLiteral("CSV (*.csv)"));
@@ -248,10 +256,15 @@ void MainWindow::check() {
     QStringList errors;
     samples_ = xps::loadSamples(paths_, &errors);
     for (auto &s : samples_) xps::checkSample(&s);
+    {   // the estimate from these files first (on the published scale), so "Estimated" uses this set's factors
+        QVector<xps::Sample> copy = samples_;
+        const auto t = xps::applyTables(copy, paths_);
+        QVector<QPair<xps::Sample, xps::TableEntry>> data;
+        for (int k = 0; k < copy.size(); ++k) if (t[k].found) data << qMakePair(copy[k], t[k].entry);
+        estimate_ = xps::estimateRsf(data);
+    }
+    applyRsf();
     tables_ = xps::applyTables(samples_, paths_);
-    QVector<QPair<xps::Sample, xps::TableEntry>> data;
-    for (int k = 0; k < samples_.size(); ++k) if (tables_[k].found) data << qMakePair(samples_[k], tables_[k].entry);
-    estimate_ = xps::estimateRsf(data);
     across_ = samples_.size() > 1 ? xps::checkAcross(samples_) : QVector<xps::Finding>();
     const QSignalBlocker b(sample_);
     sample_->clear();
@@ -346,7 +359,7 @@ void MainWindow::updateSummary() {
     const QString v = smp.verdict();
     verdict_->setText(v);
     verdict_->setStyleSheet(QStringLiteral("color:%1").arg(v.startsWith(QLatin1String("Not")) ? "#e5534b" : v.contains(QLatin1String("care")) ? "#d4a72c" : "#3fb950"));
-    summary_->setText(html(smp.findings.mid(0, 3)) + (smp.findings.size() > 3 ? QStringLiteral("<p style='color:#8b949e'>%1 more under the regions and in Quantify.</p>").arg(smp.findings.size() - 3) : QString()));
+    summary_->setText(html(smp.findings.mid(0, 3)) + (smp.findings.size() > 3 ? QStringLiteral("<p><a href='all' style='color:#4493f8'>All %1 findings</a></p>").arg(smp.findings.size()) : QString()));
 }
 
 void MainWindow::clearAll() {
@@ -362,6 +375,7 @@ void MainWindow::clearAll() {
     status_->setText(QStringLiteral("No files open"));
     tables_.clear();
     estimate_.clear();
+    applyRsf();
     showSample(-1);
     showMode();
 }
@@ -437,43 +451,48 @@ void MainWindow::fillRsf() {
                          "a fit or table problem rather than a new factor.</p>").arg(n));
 }
 
+void MainWindow::applyRsf() {
+    xps::rsf() = xps::publishedRsf();
+    if (rsfMode_ == 1)
+        for (auto it = fileRsf_.cbegin(); it != fileRsf_.cend(); ++it) xps::rsf()[it.key()] = it.value();
+    else if (rsfMode_ == 2)
+        for (const auto &e : estimate_) xps::rsf()[e.line] = e.mean;
+}
+
 void MainWindow::setRsfSource(int k) {
-    if (k == 1) {
+    if (k == 1) {   // a new file every time this is picked; nothing changes unless it reads
         const QString f = QFileDialog::getOpenFileName(this, QStringLiteral("Sensitivity factors"), QSettings().value("dir").toString(), QStringLiteral("CSV (*.csv)"));
-        if (f.isEmpty()) {
-            rsfSource_->setCurrentIndex(rsfFile_.isEmpty() ? 0 : 1);
-            return;
-        }
-        xps::rsf() = xps::publishedRsf();
+        QMap<QString, double> m;
         QString e;
-        if (!xps::loadRsf(f, &e)) {
-            status_->setText(QStringLiteral("Not read: %1 (%2)").arg(QFileInfo(f).fileName(), e));
-            rsfSource_->setCurrentIndex(0);
+        if (f.isEmpty() || !xps::readRsf(f, &m, &e)) {
+            if (!f.isEmpty()) status_->setText(QStringLiteral("Not read: %1 (%2)").arg(QFileInfo(f).fileName(), e));
+            rsfSource_->setCurrentIndex(rsfMode_);
             return;
         }
+        fileRsf_ = m;
         rsfFile_ = f;
         rsfSource_->setToolTip(f);
-    } else {
-        xps::rsf() = xps::publishedRsf();
-        rsfFile_.clear();
-        rsfSource_->setToolTip(QString());
-        if (k == 2)
-            for (const auto &e : estimate_) xps::rsf()[e.line] = e.mean;
-    }
-    if (!paths_.isEmpty()) check();
+    } else rsfSource_->setToolTip(QString());
+    rsfMode_ = k;
+    if (paths_.isEmpty()) applyRsf();
+    else check();
 }
 
 void MainWindow::saveReport() {
     const QString f = QFileDialog::getSaveFileName(this, QStringLiteral("Save report"), QSettings().value("dir").toString() + "/librexps-report.txt",
                                                    QStringLiteral("Text (*.txt)"));
     if (f.isEmpty()) return;
-    QFile out(f);
+    QSaveFile out(f);   // the old file stays until the new one is complete
     if (!out.open(QIODevice::WriteOnly | QIODevice::Text)) {
         status_->setText(QStringLiteral("Not saved: ") + out.errorString());
         return;
     }
-    QTextStream(&out) << QStringLiteral("LibreXPS %1 · sensitivity factors: %2\n").arg(QStringLiteral(LIBREXPS_VERSION), rsfSource_->currentText())
-                      << xps::reportText(samples_, across_);
+    QTextStream ts(&out);
+    ts << QStringLiteral("LibreXPS %1 · sensitivity factors: %2\n").arg(QStringLiteral(LIBREXPS_VERSION), rsfSource_->currentText())
+       << xps::reportText(samples_, across_);
+    ts.flush();
+    if (ts.status() != QTextStream::Ok || !out.commit()) status_->setText(QStringLiteral("Not saved: ") + out.errorString());
+    else status_->setText(QStringLiteral("Report saved: ") + f);
 }
 
 void MainWindow::about() {

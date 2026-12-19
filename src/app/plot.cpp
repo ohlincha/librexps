@@ -81,6 +81,16 @@ bool Plot::usable(const QPointF &p, bool right) const {
 }
 
 void Plot::bounds() {
+    boundsFree();
+    if (m_xLock) m_x0 = tx(m_xLock->first), m_x1 = tx(m_xLock->second);
+    if (m_x0 != m_lastX0 || m_x1 != m_lastX1) {   // tell a plot stacked under this one (after this paint)
+        m_lastX0 = m_x0, m_lastX1 = m_x1;
+        const double a = m_x0, b = m_x1;
+        QMetaObject::invokeMethod(this, [this, a, b] { emit xRangeChanged(m_logX ? std::pow(10, a) : a, m_logX ? std::pow(10, b) : b); }, Qt::QueuedConnection);
+    }
+}
+
+void Plot::boundsFree() {
     if (m_view) {
         m_x0 = m_view->primary.left();
         m_x1 = m_view->primary.right();

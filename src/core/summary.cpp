@@ -4,6 +4,7 @@
 
 #include <QFile>
 #include <QFileInfo>
+#include <QSaveFile>
 #include <QRegularExpression>
 #include <QTextStream>
 #include <algorithm>
@@ -391,22 +392,33 @@ QMap<QString, double> &rsf() {
     return t;
 }
 
-bool loadRsf(const QString &path, QString *error) {
+bool readRsf(const QString &path, QMap<QString, double> *out, QString *error) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
         if (error) *error = f.errorString();
         return false;
     }
     QTextStream in(&f);
-    int n = 0;
+    QMap<QString, double> m;
     while (!in.atEnd()) {
         const QStringList p = in.readLine().split(QLatin1Char(','));
         bool ok = false;
         const double v = p.value(1).toDouble(&ok);
-        if (p.size() >= 2 && ok && v > 0 && isLine(p[0])) rsf()[lineOrb(p[0])] = v, ++n;
+        if (p.size() >= 2 && ok && std::isfinite(v) && v > 0 && isLine(p[0])) m[lineOrb(p[0])] = v;
     }
-    if (!n && error) *error = QStringLiteral("no line,rsf rows");
-    return n > 0;
+    if (m.isEmpty()) {
+        if (error) *error = QStringLiteral("no line,rsf rows");
+        return false;
+    }
+    *out = m;
+    return true;
+}
+
+bool loadRsf(const QString &path, QString *error) {
+    QMap<QString, double> m;
+    if (!readRsf(path, &m, error)) return false;
+    for (auto it = m.cbegin(); it != m.cend(); ++it) rsf()[it.key()] = it.value();
+    return true;
 }
 
 QMap<QString, double> lineAreas(const Sample &s, bool transmission) {
@@ -477,14 +489,13 @@ void compareQuant(const QString &name, const TableEntry &t, const Sample &s, QVe
 
 TableEntry tableFromAreas(const Sample &s) {
     TableEntry t;
-    const QMap<QString, double> at = quantify(lineAreas(s));
+    const QMap<QString, double> areas = lineAreas(s), at = quantify(areas);
     for (const Region &r : s.regions) {
         if (r.name != base(r.name)) continue;
         const auto cs = r.components();
         for (const Component &c : cs) {
             const QString orb = orbitalOf(c.name, r.name);
-            double tot = 0;
-            for (const Component &o : cs) if (orbitalOf(o.name, r.name) == orb) tot += o.areaT;
+            const double tot = areas.value(orb);   // the whole sample's area of this line (it may span regions)
             if (at.contains(orb) && tot > 0) t.lines[orb].append(TableRow{c.centre, at[orb] * c.areaT / tot, tag(c.name, orb)});
         }
     }
@@ -499,8 +510,8 @@ QVector<RsfEstimate> estimateRsf(const QVector<QPair<Sample, TableEntry>> &data,
         for (auto it = have.cbegin(); it != have.cend(); ++it)
             if (areas.value(it.key()) > 0 && it.value() > 0) raw[it.key()] = areas[it.key()] / it.value();
         const QString r0 = raw.contains(ref) ? ref : raw.contains(QStringLiteral("C 1s")) ? QStringLiteral("C 1s") : QString();
-        if (r0.isEmpty() || !rsf().contains(r0)) continue;
-        for (auto it = raw.cbegin(); it != raw.cend(); ++it) est[it.key()] << it.value() / raw[r0] * rsf()[r0];
+        if (r0.isEmpty() || !publishedRsf().contains(r0)) continue;   // the published scale, whatever factors are in use
+        for (auto it = raw.cbegin(); it != raw.cend(); ++it) est[it.key()] << it.value() / raw[r0] * publishedRsf()[r0];
     }
     QVector<RsfEstimate> rows;
     for (auto it = est.cbegin(); it != est.cend(); ++it) {
@@ -515,14 +526,15 @@ QVector<RsfEstimate> estimateRsf(const QVector<QPair<Sample, TableEntry>> &data,
 }
 
 bool saveRsf(const QString &path, const QVector<RsfEstimate> &rows) {
-    QFile f(path);
+    QSaveFile f(path);   // an existing file is replaced only when the new one is complete
     if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) return false;
     QTextStream o(&f);
     o << "line,rsf,sd,n,published\n";
     for (const auto &r : rows)
         o << r.line << ',' << QString::number(r.mean, 'g', 4) << ',' << QString::number(r.sd, 'g', 3) << ',' << r.n << ','
           << (std::isfinite(r.published) ? QString::number(r.published) : QString()) << '\n';
-    return true;
+    o.flush();
+    return o.status() == QTextStream::Ok && f.commit();
 }
 
 QVector<TableMatch> applyTables(QVector<Sample> &samples, const QStringList &paths) {
@@ -538,11 +550,11 @@ QVector<TableMatch> applyTables(QVector<Sample> &samples, const QStringList &pat
         Sample &s = samples[k];
         const QString here = s.regions.isEmpty() ? QString() : QFileInfo(s.regions.first().path).absolutePath();
         const T *best = nullptr;
-        bool bestNear = false;
+        int bestNear = -1;   // length of the table's folder when it contains the sample's folder (closest wins)
         for (const T &t : tables) {
             if (!tableMatches(t.name, s.name)) continue;
-            const bool near = here.startsWith(t.dir);
-            if (!best || (near && !bestNear) || (near == bestNear && norm(t.name).size() > norm(best->name).size())) best = &t, bestNear = near;
+            const int near = here == t.dir || here.startsWith(t.dir + QLatin1Char('/')) ? int(t.dir.size()) : -1;
+            if (!best || near > bestNear || (near == bestNear && norm(t.name).size() > norm(best->name).size())) best = &t, bestNear = near;
         }
         if (best) {
             out[k] = TableMatch{best->name, best->e, true};
