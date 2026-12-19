@@ -1,0 +1,541 @@
+"""Synthetic tests for LibreXPS: generated Gaussian spectra written as the facility's .xlsx export, its text
+export (one region per file) and an analyst summary table. No measured data.
+
+    python3 -m unittest discover tests
+"""
+import math
+import os
+import random
+import sys
+import tempfile
+import unittest
+
+import openpyxl
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import librexps as x  # noqa: E402
+
+BG = 1000.0
+
+
+def peak(e, c, w, h):
+    return h * math.exp(-4 * math.log(2) * (e - c) ** 2 / w ** 2)
+
+
+def spectrum(lo, hi, true, fitted=None, seed=1, scale=1.0):
+    """BE falling along the file; true and fitted: {name: (centre, fwhm, height)}; returns be, spec, bg, comps"""
+    rnd = random.Random(seed)
+    n = round((hi - lo) / 0.1) + 1
+    be = [round(hi - 0.1 * i, 2) for i in range(n)]
+    clean = [BG + sum(peak(e, *p) for p in true.values()) for e in be]
+    spec = [max(0.0, (y + rnd.gauss(0, math.sqrt(y / scale)))) for y in clean]
+    comps = {k: [peak(e, *p) for e in be] for k, p in (fitted if fitted is not None else true).items()}
+    return be, spec, [BG] * n, comps
+
+
+def write_xlsx(path, regions):
+    """regions: {sheet: (be, spec, bg, comps)}; components include the background, as the facility writes them"""
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    for name, (be, spec, bg, comps) in regions.items():
+        ws = wb.create_sheet(name)
+        ws.append(["Binding energy (eV)", "Spectrum", "Background", *comps, "Envelope"])
+        for i in range(len(be)):
+            ws.append([be[i], spec[i], bg[i], *[v[i] + bg[i] for v in comps.values()],
+                       bg[i] + sum(v[i] for v in comps.values())])
+    wb.save(path)
+
+
+def write_text(path, region, be, spec, bg, comps, corr=0.0, dwell=1.0, sweeps=1):
+    """text export: measured BE, components and envelope net of background on the corrected scale"""
+    k = round(corr / 0.1)   # rows the fit sits away from the data
+    move = lambda v: [v[i + k] if 0 <= i + k < len(v) else 0.0 for i in range(len(v))]
+    comps = {c: move(v) for c, v in comps.items()}
+    env = [sum(v[i] for v in comps.values()) for i in range(len(be))]
+    with open(path, "w") as f:
+        f.write(f"Dataset {region}:1(test)\nDwell Time (s)\t{dwell}\nNumber of sweeps\t{sweeps}\n")
+        cols = ["Kinetic Energy(eV)", "Binding Energy(eV)", "Intensity(cps)", "Transmission Value", "Background(cps)",
+                *[c + "(cps)" for c in comps], *(["Envelope(cps)"] if comps else [])]
+        f.write("\t".join(cols) + "\n")
+        for i in range(len(be)):
+            row = [1486.6 - be[i], be[i], spec[i], 0.5, bg[i], *[v[i] for v in comps.values()], *([env[i]] if comps else [])]
+            f.write("\t".join(f"{v:.6f}" for v in row) + "\n")
+
+
+def write_summary(path, blocks, shared_label=False):
+    """blocks: {sample: {"lines": [(line or None, BE or text, at.%, label)], "shift": eV}}"""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["Test summary"])
+    head, sub = [], []
+    for s in blocks:
+        head += ["Line", s, None, None, None]
+        sub += [None, "BE, eV", "FWHM, eV", "AC, at.%", None]
+    ws.append(head)
+    ws.append(sub)
+    rows = max(len(b["lines"]) for b in blocks.values())
+    for k in range(rows + 1):
+        r = []
+        for b in blocks.values():
+            if k < len(b["lines"]):
+                line, be, ac, label = b["lines"][k]
+                r += [line, be, 1.2 if isinstance(be, float) else None, ac, label]
+            else:
+                r += ["BE shift", f"BE shift = {b['shift']} eV", None, None, None] if b.get("shift") is not None else [None] * 5
+        ws.append(r)
+    wb.save(path)
+
+
+def texts(results):
+    return {t.rsplit("/", 1)[-1]: [" ".join(f[:3]) for f in out] for t, out in results}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def path(self, name):
+        return os.path.join(self.d, name)
+
+    def run_xlsx(self, regions, name="s.xlsx", extra=()):
+        write_xlsx(self.path(name), regions)
+        return texts(x.run([self.path(name), *extra]))
+
+    def has(self, found, *words):
+        self.assertTrue(any(all(w in f for w in words) for f in found), f"{words} not in {found}")
+
+    def lacks(self, found, *words):
+        self.assertFalse(any(all(w in f for w in words) for f in found), f"{words} unexpectedly in {found}")
+
+
+class RegionChecks(Base):
+    def test_good_fit_is_usable(self):
+        p = {"C 1s A": (284.8, 1.2, 3000), "C 1s B": (286.3, 1.3, 800)}
+        f = self.run_xlsx({"C 1s": spectrum(280, 292, p)})["s.xlsx"]
+        self.assertEqual([g for g in f if not g.startswith("Note")], [])
+
+    def test_unfitted_signal(self):
+        true = {"C 1s A": (284.8, 1.2, 3000), "C 1s B": (288.5, 1.3, 1500)}
+        f = self.run_xlsx({"C 1s": spectrum(280, 292, true, {"C 1s A": true["C 1s A"]})})["s.xlsx"]
+        self.has(f, "Warning", "not fitted", "288.5")
+
+    def test_residual(self):
+        true = {"O 1s A": (531.0, 1.4, 5000)}
+        f = self.run_xlsx({"O 1s": spectrum(525, 538, true, {"O 1s A": (531.0, 1.9, 4300)})})["s.xlsx"]
+        self.has(f, "Residual")
+
+    def test_component_at_window_edge(self):
+        true = {"C 1s A": (284.8, 1.2, 3000)}
+        fit = dict(true, **{"C 1s edge": (292.0, 1.2, 5)})
+        f = self.run_xlsx({"C 1s": spectrum(280, 292, true, fit)})["s.xlsx"]
+        self.has(f, "Stop", "edge")
+
+    def test_too_many_components(self):
+        p = {f"C 1s {k}": (283 + 1.2 * k, 1.0, 500) for k in range(7)}
+        self.has(self.run_xlsx({"C 1s": spectrum(278, 296, p)})["s.xlsx"], "7 components")
+
+    def test_doublet_splitting_and_ratio(self):
+        good = {"P 2p 3/2": (133.4, 1.1, 2000), "P 2p 1/2": (134.24, 1.1, 1000)}
+        bad = {"P 2p 3/2": (133.4, 1.1, 2000), "P 2p 1/2": (134.8, 1.1, 2000)}
+        self.lacks(self.run_xlsx({"P 2p": spectrum(128, 140, good)})["s.xlsx"], "Doublet")
+        self.has(self.run_xlsx({"P 2p": spectrum(128, 140, bad)}, "b.xlsx")["b.xlsx"], "Doublet", "expected 0.84")
+
+    def test_d_doublet_pairs_5_2_with_3_2(self):
+        p = {"Nb 3d 5/2 1": (207.5, 1.0, 3000), "Nb 3d 3/2 1": (210.28, 1.0, 2000),
+             "Nb 3d 5/2 2": (206.4, 1.0, 600), "Nb 3d 3/2 2": (209.18, 1.0, 400)}
+        self.lacks(self.run_xlsx({"Nb 3d": spectrum(200, 216, p)})["s.xlsx"], "Doublet")
+
+    def test_cu2_without_satellites(self):
+        p = {"Cu 2p 3/2 A": (935.0, 2.5, 3000), "Cu 2p 1/2 A": (954.8, 2.5, 1500)}
+        self.has(self.run_xlsx({"Cu 2p": spectrum(925, 965, p)})["s.xlsx"], "satellites")
+
+    def test_overlap_fe3p_under_li1s(self):
+        reg = {"Li 1s": spectrum(50, 62, {"Li 1s A": (55.5, 1.5, 300)}),
+               "Fe 2p": spectrum(700, 735, {"Fe 2p 3/2": (711.0, 3, 900), "Fe 2p 1/2": (724.1, 3, 450)})}
+        self.has(self.run_xlsx(reg)["s.xlsx"], "Fe 3p")
+
+
+class Charging(Base):
+    def ladder_region(self, el, c0, rungs, gap=1.7):
+        return spectrum(c0 - 6, c0 + 3 * gap + 6, {f"{el} {k}": (c0 + k * gap, 1.2, 2000 / (k + 1)) for k in range(rungs)})
+
+    def test_ladder_is_charging(self):
+        reg = {"C 1s": self.ladder_region("C 1s", 284.8, 3), "O 1s": self.ladder_region("O 1s", 531.0, 3),
+               "F 1s": self.ladder_region("F 1s", 685.0, 3)}
+        self.has(self.run_xlsx(reg)["s.xlsx"], "Stop", "differential charging")
+
+    def test_single_pairs_are_only_noted(self):
+        reg = {"C 1s": self.ladder_region("C 1s", 284.8, 2), "O 1s": self.ladder_region("O 1s", 531.0, 2),
+               "F 1s": self.ladder_region("F 1s", 685.0, 2)}
+        f = self.run_xlsx(reg)["s.xlsx"]
+        self.lacks(f, "Stop")
+        self.has(f, "Note", "apart in 3 regions")
+
+    def test_rigid_shift_across_files(self):
+        a = {"Al 2p": spectrum(70, 82, {"Al 2p A": (76.0, 1.6, 2000)}), "F 1s": spectrum(680, 692, {"F 1s A": (686.5, 1.8, 6000)})}
+        b = {"Al 2p": spectrum(70, 82, {"Al 2p A": (75.1, 1.6, 2000)}), "F 1s": spectrum(680, 692, {"F 1s A": (685.6, 1.8, 6000)})}
+        write_xlsx(self.path("a.xlsx"), a)
+        write_xlsx(self.path("b.xlsx"), b)
+        f = texts(x.run([self.path("a.xlsx"), self.path("b.xlsx")]))["Across files"]
+        self.has(f, "rigid shift", "610.5")
+
+
+class TextExport(Base):
+    def write(self, sample, region, true, corr, fitted=None, scale=10.0, lo=None, hi=None):
+        c = list(true.values())[0][0] if true else 207.0
+        be, spec, bg, comps = spectrum(lo or c - 8, hi or c + 8, true, fitted, scale=scale)
+        p = self.path(f"{sample}_{region.replace(' ', '')}")
+        write_text(p, region, be, spec, bg, comps if fitted is None else {k: [peak(e, *v) for e in be] for k, v in fitted.items()},
+                   corr, dwell=1.0, sweeps=int(scale))
+        return p
+
+    def test_offset_found_and_reported_on_corrected_scale(self):
+        # measured 282.3 eV, corrected by +2.5 eV to 284.8 eV
+        p = self.write("T", "C 1s", {"C 1s A": (282.3, 1.2, 3000)}, 2.5)
+        r = x.load_text(p)
+        self.assertAlmostEqual(r.correction, 2.5, places=6)
+        self.assertAlmostEqual(r.component("C 1s A")["centre"], 284.8, places=6)
+
+    def test_regions_corrected_differently(self):
+        a = self.write("T", "C 1s", {"C 1s A": (282.3, 1.2, 3000)}, 2.5)
+        b = self.write("T", "O 1s", {"O 1s A": (528.0, 1.4, 5000)}, 3.0)
+        self.has(texts(x.run([a, b]))["T"], "different amounts")
+
+    def test_unfitted_region_with_a_peak(self):
+        a = self.write("T", "C 1s", {"C 1s A": (282.3, 1.2, 3000)}, 2.5)
+        be, spec, bg, _ = spectrum(195, 214, {"X": (199.0, 2.4, 60)}, scale=10.0)
+        b = self.path("T_Nb3d")
+        write_text(b, "Nb 3d", be, spec, bg, {}, 0, sweeps=10)
+        f = texts(x.run([a, b]))["T"]
+        self.has(f, "Measured but not fitted", " 201.")
+        self.lacks(f, "different amounts")
+
+    def test_weak_signal(self):
+        true = {"Nb 3d 5/2": (205.5, 1.2, 20), "Nb 3d 3/2": (208.28, 1.2, 13)}
+        p = self.write("T", "Nb 3d", true, 2.2, scale=2.0, lo=198, hi=214)
+        self.has(texts(x.run([p]))["T"], "Weak signal")
+
+
+class SummaryTable(Base):
+    def setUp(self):
+        super().setUp()
+        self.c1s = {"C 1s C-C": (284.5, 1.0, 3000), "C 1s C-O": (286.3, 1.2, 1000), "C 1s COO": (288.6, 1.2, 500)}
+
+    def sample(self, table, fit=None, shift=None, extra_regions=None):
+        regions = {"C 1s": spectrum(280, 293, fit or self.c1s)}
+        regions.update(extra_regions or {})
+        write_xlsx(self.path("S1.xlsx"), regions)
+        write_summary(self.path("table.xlsx"), {"S1": {"lines": table, "shift": shift}})
+        return texts(x.run([self.path("table.xlsx"), self.path("S1.xlsx")]))["S1.xlsx"]
+
+
+    def test_matching_table_is_quiet(self):
+        f = self.sample([("C 1s", 284.5, 60.0, "C-C"), (None, 286.3, 23.0, "C-O"), (None, 288.6, 12.0, "COO")])
+        self.lacks(f, "Labels differ")
+        self.lacks(f, "not in the")
+
+    def test_labels_shifted_one_row(self):
+        f = self.sample([("C 1s", 284.5, 60.0, "sp2"), (None, 286.3, 23.0, "C-C"), (None, 288.6, 12.0, "C-O")])
+        self.has(f, "Labels differ", "one row off")
+
+    def test_missing_and_extra_components(self):
+        f = self.sample([("C 1s", 284.5, 60.0, "C-C"), (None, 286.3, 23.0, "C-O"), (None, 290.0, 5.0, "CO3")])
+        self.has(f, "In the table but not in the fit", "290.0")
+        self.has(f, "In the fit but not in the table", "288.6")
+
+    def test_shares_disagree(self):
+        f = self.sample([("C 1s", 284.5, 20.0, "C-C"), (None, 286.3, 60.0, "C-O"), (None, 288.6, 12.0, "COO")])
+        self.has(f, "Shares of the line differ")
+
+    def test_stated_shift_against_text_export(self):
+        be, spec, bg, comps = spectrum(274, 290, {"C 1s A": (282.6, 1.2, 3000)}, scale=10.0)
+        write_text(self.path("X_P1_C1s"), "C 1s", be, spec, bg, comps, 2.2, sweeps=10)
+        write_summary(self.path("t.xlsx"), {"P1": {"lines": [("C 1s", 284.8, 50.0, "C-C")], "shift": 2.42}})
+        f = texts(x.run([self.path("t.xlsx"), self.path("X_P1_C1s")]))["X_P1"]
+        self.has(f, "BE shift of +2.42", "+2.20")
+
+    def test_species_without_its_element(self):
+        f1s = {"F 1s": spectrum(680, 692, {"F 1s A": (684.6, 1.8, 2000)})}
+        f = self.sample([("C 1s", 284.5, 60.0, "C-C"), (None, 286.3, 23.0, "C-O"), (None, 288.6, 12.0, "COO"),
+                         ("F 1s", 684.6, 5.0, "CaF2"), ("Ca 2p 3/2", "not detected", None, None)], extra_regions=f1s)
+        self.has(f, "CaF2 is named", "no Ca signal")
+
+    def test_stoichiometry_lif(self):
+        reg = {"F 1s": spectrum(680, 692, {"F 1s A": (685.0, 1.8, 2000)}), "Li 1s": spectrum(50, 62, {"Li 1s A": (56.0, 1.6, 300)})}
+        table = [("C 1s", 284.5, 60.0, "C-C"), (None, 286.3, 23.0, "C-O"), (None, 288.6, 12.0, "COO"),
+                 ("F 1s", 685.0, 6.0, "F-Li"), ("Li 1s", 56.0, 20.0, "LiF")]
+        self.has(self.sample(table, extra_regions=reg), "LiF", "expected 1.00")
+
+    def test_oxide_oxygen(self):
+        reg = {"O 1s": spectrum(525, 538, {"O 1s A": (530.5, 1.3, 4000)}), "Nb 3d": spectrum(200, 216, {
+            "Nb 3d 5/2": (207.5, 1.0, 3000), "Nb 3d 3/2": (210.28, 1.0, 2000)})}
+        table = [("C 1s", 284.5, 60.0, "C-C"), (None, 286.3, 23.0, "C-O"), (None, 288.6, 12.0, "COO"),
+                 ("O 1s", 530.5, 10.0, "Nb=O"), ("Nb 3d 5/2", 207.5, 20.0, "Nb2O5")]
+        self.has(self.sample(table, extra_regions=reg), "Lattice O")
+
+
+class ReviewFixes(Base):
+    """one test per fix from the code review"""
+
+    def text(self, name, region, true, corr, dwell="1.0", lo=None, hi=None, fitted=None):
+        c = list(true.values())[0][0]
+        be, spec, bg, comps = spectrum(lo or c - 8, hi or c + 8, true, fitted, scale=10.0)
+        p = self.path(name)
+        write_text(p, region, be, spec, bg, comps, corr, sweeps=10)
+        if dwell != "1.0":
+            body = open(p).read().replace("Dwell Time (s)\t1.0", f"Dwell Time (s)\t{dwell}")
+            open(p, "w").write(body)
+        return p
+
+    def test_2_flat_envelope_gives_no_offset(self):
+        n = 120
+        self.assertIsNone(x.align([0.0] * n, [5.0] * n))
+        be, spec, bg, _ = spectrum(280, 292, {"C 1s A": (286.0, 1.2, 2000)}, scale=10.0)
+        p = self.path("T_C1s")
+        write_text(p, "C 1s", be, spec, bg, {"C 1s A": [5.0] * len(be)}, 0, sweeps=10)
+        r = x.load_text(p)
+        self.assertIsNone(r.correction)
+        self.has(texts(x.run([p]))["T"], "could not be lined up")
+
+    def test_3_points_outside_the_moved_fit_are_masked(self):
+        p = self.text("T_C1s", "C 1s", {"C 1s A": (284.0, 1.2, 3000)}, 2.5)
+        r = x.load_text(p)
+        self.assertIn(None, r.env)
+        self.assertLess(len(r.fitted), len(r.be))
+        self.lacks(texts(x.run([p]))["T"], "not fitted")
+
+    def test_4_residual_is_sqrt_of_reduced_chi2(self):
+        true = {"O 1s A": (531.0, 1.4, 5000)}
+        f = self.run_xlsx({"O 1s": spectrum(525, 538, true, {"O 1s A": (531.0, 1.9, 4300)})})["s.xlsx"]
+        msg = next(g for g in f if "Residual" in g)
+        mult = float(msg.split("Residual ")[1].split("×")[0])
+        chi = float(msg.split("reduced χ² ")[1].split(";")[0].split(")")[0])
+        self.assertAlmostEqual(mult, chi ** 0.5, delta=0.06)
+
+    def test_5_nan_exposure_is_not_used(self):
+        p = self.text("T_Nb3d", "Nb 3d", {"Nb 3d 5/2": (205.5, 1.2, 20), "Nb 3d 3/2": (208.28, 1.2, 13)}, 2.2, dwell="nan")
+        self.assertIsNone(x.load_text(p).exposure)
+        self.lacks(texts(x.run([p]))["T"], "Weak signal")
+
+    def test_6_every_spacing_is_tested_for_ladders(self):
+        def reg(c0):   # an isolated 1.0 eV pair plus a 1.7 eV ladder
+            return [{"name": f"X {k}", "centre": c, "area": 100} for k, c in enumerate([c0, c0 + 1.0, c0 + 5, c0 + 6.7, c0 + 8.4])]
+        out = []
+        x.ladders({"C 1s": reg(280), "O 1s": reg(528), "F 1s": reg(682)}, out)
+        self.assertEqual(out[0][0], "Stop")
+        self.assertIn("1.7", out[0][2])
+
+    def test_7_spin_orbit_partners_are_not_rungs(self):
+        def reg(orb, j1, j2, c0, split):
+            return [{"name": f"{orb} {j} {t}", "centre": c, "area": a} for j, t, c, a in
+                    [(j1, "A", c0, 300), (j2, "A", c0 + split, 200), (j1, "B", c0 + 2 * split, 150), (j2, "B", c0 + 3 * split, 100)]]
+        fit = {"Nb 3d": reg("Nb 3d", "5/2", "3/2", 204.0, 2.78), "K 2p": reg("K 2p", "3/2", "1/2", 293.0, 2.8),
+               "Nb 3d (2)": reg("Nb 3d", "5/2", "3/2", 214.0, 2.78)}
+        out = []
+        x.ladders(fit, out)
+        self.assertFalse(any(f[0] == "Stop" for f in out), out)
+
+    def test_8_rigid_shift_matches_components_by_name(self):
+        a = {"C 1s": spectrum(280, 292, {"C 1s A": (284.8, 1.2, 3000), "C 1s B": (286.3, 1.2, 1000)}),
+             "F 1s": spectrum(680, 692, {"F 1s A": (685.0, 1.6, 3000), "F 1s B": (686.5, 1.6, 1000)})}
+        b = {"C 1s": spectrum(280, 292, {"C 1s A": (284.8, 1.2, 1000), "C 1s B": (286.3, 1.2, 3000)}),
+             "F 1s": spectrum(680, 692, {"F 1s A": (685.0, 1.6, 1000), "F 1s B": (686.5, 1.6, 3000)})}
+        write_xlsx(self.path("a.xlsx"), a)
+        write_xlsx(self.path("b.xlsx"), b)
+        self.lacks(texts(x.run([self.path("a.xlsx"), self.path("b.xlsx")]))["Across files"], "rigid")
+
+    def test_9_metal_needs_no_oxide_oxygen(self):
+        out = []
+        s = {"lines": {"O 1s": [(530.5, 12.5, "Nb=O")], "Nb 3d 5/2": [(202.2, 10.0, "Nb metal"), (207.5, 5.0, "Nb2O5")]},
+             "absent": set(), "traces": set(), "shift": None}
+        x.species_checks("S", s, [], out)
+        self.assertFalse(any("Lattice O" in f[2] for f in out), out)
+        s["lines"]["Nb 3d 5/2"] = [(207.5, 15.0, "Nb2O5")]
+        out = []
+        x.species_checks("S", s, [], out)
+        self.assertTrue(any("Lattice O" in f[2] for f in out), out)
+
+    def test_10_nmc_has_no_fixed_ratio(self):
+        lines = {"Li 1s": [(54.0, 3.0, "NMC")], "Ni 2p 3/2": [(855.0, 1.0, "NMC")], "Mn 2p 3/2": [(642.0, 1.0, "NMC")],
+                 "Co 2p 3/2": [(780.0, 1.0, "NMC")]}
+        out = []
+        x.species_checks("S", {"lines": lines, "absent": set(), "traces": set(), "shift": None}, [], out)
+        self.assertEqual(out, [])
+        del lines["Mn 2p 3/2"]
+        out = []
+        x.species_checks("S", {"lines": lines, "absent": set(), "traces": set(), "shift": None}, [], out)
+        self.assertTrue(any("no Mn signal" in f[2] for f in out), out)
+
+    def test_11_doublet_partner_missing_and_used_once(self):
+        f = self.run_xlsx({"P 2p": spectrum(128, 140, {"P 2p 3/2": (133.4, 1.1, 2000)})})["s.xlsx"]
+        self.has(f, "no spin-orbit partner")
+        comps = [{"name": "P 2p 3/2 A", "centre": 133.4, "area": 200}, {"name": "P 2p 3/2 B", "centre": 133.5, "area": 200},
+                 {"name": "P 2p 1/2 A", "centre": 134.24, "area": 100}]
+        pairs, lone = x.doublets(comps, "P 2p")["P 2p"]
+        self.assertEqual((len(pairs), len(lone)), (1, 1))
+
+    def test_12_cu_satellites_only_when_measured(self):
+        p = {"Cu 2p 3/2 A": (935.0, 2.5, 3000)}
+        self.lacks(self.run_xlsx({"Cu 2p": spectrum(925, 939, p)})["s.xlsx"], "satellites")
+
+    def test_13_summary_matches_per_orbital(self):
+        fe = {"Fe 2p": spectrum(700, 735, {"Fe 2p 3/2": (711.0, 3, 900), "Fe 2p 1/2": (724.1, 3, 450)}),
+              "Fe 3p": spectrum(48, 62, {"Fe 3p A": (55.6, 2.0, 300)})}
+        write_xlsx(self.path("S1.xlsx"), fe)
+        write_summary(self.path("t.xlsx"), {"S1": {"lines": [("Fe 2p 3/2", 711.0, 5.0, "Fe3+")]}})
+        f = texts(x.run([self.path("t.xlsx"), self.path("S1.xlsx")]))["S1.xlsx"]
+        self.lacks(f, "not in the")
+
+    def test_14_signed_shift_is_kept(self):
+        be, spec, bg, comps = spectrum(274, 290, {"C 1s A": (282.6, 1.2, 3000)}, scale=10.0)
+        write_text(self.path("X_P1_C1s"), "C 1s", be, spec, bg, comps, 2.2, sweeps=10)
+        write_summary(self.path("t.xlsx"), {"P1": {"lines": [("C 1s", 284.8, 50.0, "C-C")], "shift": -2.2}})
+        self.has(texts(x.run([self.path("t.xlsx"), self.path("X_P1_C1s")]))["X_P1"], "-2.20", "+2.20")
+
+    def test_15_labels_keep_bond_order(self):
+        self.assertFalse(x.same_label("C-O", "C=O"))
+        self.assertFalse(x.same_label("C=O", "COO"))
+        self.assertTrue(x.same_label("C-C,H", "C-(C,H)"))
+        self.assertTrue(x.same_label("sp2", "sp2 carbon"))
+
+    def test_16_odd_annotation_cells(self):
+        rows = [("C 1s", 284.8, 50.0, "   "), (None, 286.3, 20.0, 42), (None, 288.6, 10.0, "C-O")]
+        write_summary(self.path("t.xlsx"), {"S1": {"lines": rows}, "S2": {"lines": rows}})
+        self.assertEqual(set(x.load_summary(self.path("t.xlsx"))), {"S1", "S2"})
+
+    def test_17_broken_files_do_not_stop_the_batch(self):
+        empty, nohead = self.path("T_C1s"), self.path("T_O1s")
+        open(empty, "w").close()
+        open(nohead, "w").write("Dataset O 1s:1(test)\n1\t2\t3\n")
+        good = self.text("U_C1s", "C 1s", {"C 1s A": (282.3, 1.2, 3000)}, 2.5)
+        res = texts(x.run([empty, nohead, good]))
+        self.has(res["T"], "Not read")
+        self.assertIn("U", res)
+        be, spec, bg, comps = spectrum(280, 292, {"C 1s A": (284.8, 1.2, 3000)})
+        spec[10] = None
+        write_xlsx(self.path("blank.xlsx"), {"C 1s": (be, spec, bg, comps)})
+        self.assertEqual(len(x.load(self.path("blank.xlsx"))[0][0].fitted), len(be) - 1)
+
+    def test_18_unsupported_inputs_and_collisions(self):
+        wb = openpyxl.Workbook()
+        wb.active.append(["nothing here"])
+        wb.save(self.path("other.xlsx"))
+        self.has(texts(x.run([self.path("other.xlsx")]))["other.xlsx"], "Not read")
+        a = self.text("T_C1s", "C 1s", {"C 1s A": (282.3, 1.2, 3000)}, 2.5)
+        b = self.text("T_C1s2", "C 1s", {"C 1s A": (282.3, 1.2, 3000)}, 2.5)
+        os.rename(b, self.path("T_C1s-repeat"))
+        res = x.run([a, self.path("T_C1s-repeat")])
+        os.makedirs(self.path("d1"))
+        os.makedirs(self.path("d2"))
+        for d in ("d1", "d2"):
+            write_xlsx(os.path.join(self.d, d, "s.xlsx"), {"C 1s": spectrum(280, 292, {"C 1s A": (284.8, 1.2, 3000)})})
+        res = x.run([os.path.join(self.d, "d1", "s.xlsx"), os.path.join(self.d, "d2", "s.xlsx")])
+        self.assertEqual(len(res), 3)   # two samples and 'Across files'
+
+
+class SecondReviewFixes(Base):
+    """one test per fix from the second review"""
+
+    def table(self, rows):
+        wb = openpyxl.Workbook()
+        for r in rows:
+            wb.active.append(r)
+        wb.save(self.path("t.xlsx"))
+        return x.load_summary(self.path("t.xlsx"))
+
+    def test_1_short_name_row(self):
+        t = self.table([["T"], ["Line", "S1"], [None, "BE, eV", "FWHM, eV", "AC, at.%", None, None, "BE, eV", "FWHM, eV", "AC, at.%"],
+                        ["C 1s", 284.8, 1.0, 50.0, "C-C", None, 284.9, 1.0, 40.0]])
+        self.assertIn("S1", t)
+
+    def test_2_blocks_do_not_bleed_and_element_labels_stay(self):
+        t = self.table([["T"], ["Line", "S1", None, None, None, "Line", "S2"],
+                        [None, "BE, eV", "FWHM, eV", "AC, at.%", None, None, "BE, eV", "FWHM, eV", "AC, at.%"],
+                        ["Nb 3d 5/2", 202.2, 1.0, 5.0, "Nb metal", "BE shift", "BE shift = 2.0 eV"],
+                        [None, 207.5, 1.0, 9.0, "Nb2O5"]])
+        self.assertEqual([r[2] for r in t["S1"]["lines"]["Nb 3d 5/2"]], ["Nb metal", "Nb2O5"])
+        self.assertIsNone(t["S1"]["shift"])
+        self.assertEqual(t["S2"]["shift"], 2.0)
+
+    def test_3_offset_found_for_a_peak_near_the_window_edge(self):
+        be, spec, bg, comps = spectrum(280, 295, {"C 1s A": (282.3, 1.2, 3000)}, scale=10.0)
+        write_text(self.path("T_C1s"), "C 1s", be, spec, bg, comps, 2.5, sweeps=10)
+        self.assertAlmostEqual(x.load_text(self.path("T_C1s")).correction, 2.5, places=6)
+
+    def test_4_hydroxide_is_not_oxide_and_saturated_is_not_satellite(self):
+        self.assertFalse(x.same_label("hydroxide", "lattice O"))
+        self.assertFalse(x.same_label("oxide", "hydroxide"))
+        self.assertFalse(x.same_label("saturated", "sat"))
+        self.assertTrue(x.same_label("sat", "π-π* excitation"))
+
+    def test_5_every_element_of_a_ternary_is_checked(self):
+        lines = {"Li 1s": [(55.0, 5.0, "LiFePO4")], "Fe 2p 3/2": [(711.0, 5.0, "LiFePO4")], "P 2p 3/2": [(133.5, 40.0, "LiFePO4")]}
+        out = []
+        x.species_checks("S", {"lines": lines, "absent": set(), "traces": set(), "shift": None}, [], out)
+        self.assertTrue(any("P:" in f[2] or ":P" in f[2] for f in out), out)
+
+    def test_6_duplicate_text_columns_stay_apart(self):
+        be, spec, bg, comps = spectrum(276, 290, {"C 1s A": (282.3, 1.2, 3000), "C 1s B": (284.0, 1.2, 1000)}, scale=10.0)
+        p = self.path("T_C1s")
+        write_text(p, "C 1s", be, spec, bg, comps, 0.0, sweeps=10)
+        body = open(p).read().replace("C 1s B(cps)", "C 1s A(cps)")
+        open(p, "w").write(body)
+        self.assertEqual(len(x.load_text(p).comps), 2)
+
+    def test_7_unnamed_doublet_with_bad_ratio_is_checked(self):
+        p = {"Ti 2p A": (458.8, 1.2, 1000), "Ti 2p B": (464.5, 1.2, 1500)}
+        self.has(self.run_xlsx({"Ti 2p": spectrum(452, 472, p)})["s.xlsx"], "Doublet", "area ratio")
+
+    def test_8_summary_samples_match_whole_names(self):
+        self.assertTrue(x.matches("Ni@C", "/d/X_Ni_C.xlsx"))
+        self.assertFalse(x.matches("Cd", "/d/X_Ni_C.xlsx"))
+        self.assertFalse(x.matches("Sample 1", "/d/S21.xlsx"))
+        self.assertEqual(os.path.basename(x.sample_key("/d/cell_1.5V_C1s")), "cell_1.5V")
+        self.assertEqual(os.path.basename(x.sample_key("/d/S1_Nb_3d.txt")), "S1")
+
+    def test_9_shift_in_a_label_and_numeric_shift_cell(self):
+        t = self.table([["T"], ["Line", "S1"], [None, "BE, eV", "FWHM, eV", "AC, at.%"],
+                        ["C 1s", 284.8, 1.0, 50.0, "C-C"], [None, 286.0, 1.0, 10.0, "charging shift"],
+                        [None, 288.6, 1.0, 5.0, "COO"], ["BE shift", 1.5]])
+        self.assertEqual(len(t["S1"]["lines"]["C 1s"]), 3)
+        self.assertEqual(t["S1"]["shift"], 1.5)
+
+    def test_10_unfitted_text_export_without_counting_time_is_corrected(self):
+        be, spec, bg, comps = spectrum(274, 290, {"C 1s A": (282.3, 1.2, 3000)}, scale=10.0)
+        write_text(self.path("T_C1s"), "C 1s", be, spec, bg, comps, 2.5, sweeps=10)
+        be, spec, bg, _ = spectrum(195, 214, {"X": (199.0, 2.4, 60)}, scale=10.0)
+        write_text(self.path("T_Nb3d"), "Nb 3d", be, spec, bg, {}, 0, sweeps=10)
+        body = open(self.path("T_Nb3d")).read().replace("Dwell Time (s)\t1.0", "Dwell Time (s)\tnan")
+        open(self.path("T_Nb3d"), "w").write(body)
+        self.has(texts(x.run([self.path("T_C1s"), self.path("T_Nb3d")]))["T"], "Measured but not fitted", " 201.")
+
+    def test_11_padded_header_and_unfitted_sheet(self):
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Nb 3d"
+        ws.append(["Binding energy (eV)", "Spectrum ", "Background "])
+        be, spec, bg, _ = spectrum(198, 214, {"X": (204.0, 2.0, 400)})
+        for i in range(len(be)):
+            ws.append([be[i], spec[i], bg[i]])
+        wb.save(self.path("u.xlsx"))
+        self.has(texts(x.run([self.path("u.xlsx")]))["u.xlsx"], "Measured but not fitted")
+
+    def test_12_orbitals_in_other_windows_and_second_scans(self):
+        self.assertEqual(x.orbital("Fe 3p A", "Li 1s"), "Fe 3p")
+        self.assertEqual(x.orbital("Li 1s A", "Li 1s (2)"), "Li 1s")
+        li = {"Li 1s A": (55.0, 1.5, 1000), "Fe 3p A": (57.5, 2.0, 300)}
+        write_xlsx(self.path("S1.xlsx"), {"Li 1s": spectrum(48, 64, li)})
+        write_summary(self.path("t.xlsx"), {"S1": {"lines": [("Li 1s", 55.0, 10.0, "LiF")]}})
+        f = texts(x.run([self.path("t.xlsx"), self.path("S1.xlsx")]))["S1.xlsx"]
+        self.lacks(f, "not in the table")
+        cu = {"Cu 2p 3/2 A": (935.0, 2.5, 3000), "Cu 2p 1/2 A": (954.8, 2.5, 1500)}
+        f = self.run_xlsx({"Cu 2p": spectrum(925, 965, cu), "Cu 2p (2)": spectrum(925, 965, cu)}, "c.xlsx")["c.xlsx"]
+        self.assertEqual(sum("satellites" in g for g in f), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

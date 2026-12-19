@@ -1,0 +1,4 @@
+*.xlsx
+*.opju
+__pycache__/
+NOTES-private.md
