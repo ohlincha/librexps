@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=LibreXPS
+GenericName=XPS fit checker
+Comment=Checks XPS peak fits and summary tables (analysis only)
+Exec=LibreXPS %F
+Icon=io.github.ohlincha.librexps
+Terminal=false
+Categories=Science;Chemistry;
+Keywords=XPS;photoelectron;peak fit;sensitivity factor;battery;
+StartupWMClass=LibreXPS

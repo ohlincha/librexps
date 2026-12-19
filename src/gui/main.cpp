@@ -3,6 +3,7 @@
 #include "gui/mainwindow.h"
 
 #include <QApplication>
+#include <QIcon>
 #include <QListWidget>
 #include <QTabBar>
 #include <QTimer>
@@ -13,6 +14,7 @@ int main(int argc, char **argv) {
     QApplication::setApplicationName(QStringLiteral("LibreXPS"));
     QApplication::setApplicationVersion(QStringLiteral(LIBREXPS_VERSION));
     Theme::apply(&app, Theme::saved("LIBREXPS_THEME"));
+    QApplication::setWindowIcon(QIcon(QStringLiteral(":/icon.png")));
     MainWindow w;
     w.resize(1536, 864);
     w.show();

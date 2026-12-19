@@ -23,7 +23,7 @@ file(GLOB GUI_SOURCES CONFIGURE_DEPENDS src/gui/*.cpp src/gui/*.h src/app/*.cpp 
 qt_add_executable(librexps WIN32 MACOSX_BUNDLE ${GUI_SOURCES})
 target_link_libraries(librexps PRIVATE xps_core Qt6::Widgets)
 set_target_properties(librexps PROPERTIES OUTPUT_NAME LibreXPS)
-qt_add_resources(librexps res PREFIX "/" BASE resources FILES resources/theme.qss
+qt_add_resources(librexps res PREFIX "/" BASE resources FILES resources/theme.qss resources/icon.png
                  resources/fonts/Inter-Regular.ttf resources/fonts/Inter-Medium.ttf resources/fonts/Inter-SemiBold.ttf
                  resources/fonts/Inter-Bold.ttf resources/fonts/JetBrainsMono-Regular.ttf resources/fonts/JetBrainsMono-SemiBold.ttf)
 
@@ -31,6 +31,11 @@ qt_add_resources(librexps res PREFIX "/" BASE resources FILES resources/theme.qs
 enable_testing()
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
+  execute_process(COMMAND ${Python3_EXECUTABLE} -c "import openpyxl" RESULT_VARIABLE NO_OPENPYXL OUTPUT_QUIET ERROR_QUIET)
+endif()
+if(Python3_FOUND AND NOT NO_OPENPYXL)
   add_test(NAME parity COMMAND ${Python3_EXECUTABLE} -m unittest discover tests WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
   set_tests_properties(parity PROPERTIES ENVIRONMENT "LIBREXPS_CLI=$<TARGET_FILE:librexps-cli>")
 endif()
+
+include(cmake/Install.cmake)
