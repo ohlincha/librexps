@@ -1,6 +1,7 @@
 #include "core/load.h"
 #include "core/xlsx.h"
 
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QMap>
@@ -194,6 +195,33 @@ bool isSummaryTable(const QString &path) {
         for (int r = 0; r < std::min(40, int(s.rows.size())); ++r)
             if (s.at(r, 0).toString().trimmed() == QLatin1String("Binding energy (eV)")) return false;
     return true;
+}
+
+bool isTextExport(const QString &path) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return false;
+    const QString head = QString::fromUtf8(f.readLine(512));
+    return head.startsWith(QLatin1String("Dataset")) && !head.startsWith(QLatin1String("Dataset wide"))
+        && !QFileInfo(path).fileName().contains(QLatin1String("survey"), Qt::CaseInsensitive);
+}
+
+QStringList expandPaths(const QStringList &paths) {
+    QStringList out;
+    for (const QString &a : paths) {
+        if (!QFileInfo(a).isDir()) { out << a; continue; }
+        QStringList found;
+        QDirIterator it(a, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString f = it.next();
+            const QString n = QFileInfo(f).fileName();
+            if (n.startsWith(QLatin1String("~$"))) continue;
+            if (n.endsWith(QLatin1String(".xlsx"), Qt::CaseInsensitive)) found << f;
+            else if ((n.endsWith(QLatin1String(".txt"), Qt::CaseInsensitive) || !n.contains('.')) && isTextExport(f)) found << f;
+        }
+        found.sort();
+        out << found;
+    }
+    return out;
 }
 
 QVector<Sample> loadSamples(const QStringList &paths, QStringList *errors) {

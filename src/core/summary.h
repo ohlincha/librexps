@@ -1,0 +1,39 @@
+#pragma once
+// The analyst's summary table (blocks of BE, FWHM, at.% per sample, a label after each block), the checks of a
+// sample against it, and quantification with relative sensitivity factors (Kratos scale, F 1s = 1).
+#include "core/model.h"
+
+#include <QSet>
+
+namespace xps {
+
+struct TableRow { double be = NAN, at = NAN; QString label; };
+struct TableEntry {
+    QMap<QString, QVector<TableRow>> lines;   // "C 1s" -> rows
+    QSet<QString> absent, traces;
+    double shift = NAN;                         // stated BE shift (eV)
+};
+// sample name -> entry; empty when the workbook is not a summary table
+QMap<QString, TableEntry> loadSummary(const QString &path);
+bool tableMatches(const QString &tableSample, const QString &sampleName);   // 'Ni@C' fits 'X_Ni_C', not 'X_Ni'
+
+void compareSummary(const QString &name, const TableEntry &t, const Sample &s, QVector<Finding> &out);
+void speciesChecks(const QString &name, const TableEntry &t, const Sample &s, QVector<Finding> &out);
+void compareQuant(const QString &name, const TableEntry &t, const Sample &s, QVector<Finding> &out, double tol = 0.25);
+TableEntry tableFromAreas(const Sample &s);   // no table: at.% from the fit areas and the factors in use
+
+// sensitivity factors
+const QMap<QString, double> &publishedRsf();
+QMap<QString, double> &rsf();                         // the table in use (published unless replaced)
+bool loadRsf(const QString &path, QString *error);    // CSV line,rsf[,...]
+QMap<QString, double> lineAreas(const Sample &s, bool transmission = true);
+struct RsfEstimate { QString line; double mean, sd; int n; double published; };
+QVector<RsfEstimate> estimateRsf(const QVector<QPair<Sample, TableEntry>> &data, const QString &ref = QStringLiteral("F 1s"));
+bool saveRsf(const QString &path, const QVector<RsfEstimate> &rows);
+
+// tables among the paths, matched to the samples (same folder tree first, the longest name); with the sample
+// checks already run, adds the table checks (or, with no table, stoichiometry from the fit areas) and re-sorts
+struct TableMatch { QString name; TableEntry entry; bool found = false; };
+QVector<TableMatch> applyTables(QVector<Sample> &samples, const QStringList &paths);
+
+}  // namespace xps

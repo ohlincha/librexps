@@ -3,6 +3,7 @@
 #include "app/theme.h"
 #include "core/checks.h"
 #include "core/load.h"
+#include "core/summary.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -180,10 +181,8 @@ void MainWindow::openFiles(const QStringList &paths) {
     for (const QString &p : paths) {
         const QFileInfo fi(p);
         QSettings().setValue("dir", fi.isDir() ? fi.filePath() : fi.path());
-        if (fi.isDir())
-            for (const QFileInfo &f : QDir(p).entryInfoList(QDir::Files, QDir::Name)) paths_ << f.filePath();
-        else paths_ << p;
     }
+    paths_ << xps::expandPaths(paths);
     paths_.removeDuplicates();
     check();
 }
@@ -192,6 +191,7 @@ void MainWindow::check() {
     QStringList errors;
     samples_ = xps::loadSamples(paths_, &errors);
     for (auto &s : samples_) xps::checkSample(&s);
+    xps::applyTables(samples_, paths_);
     across_ = samples_.size() > 1 ? xps::checkAcross(samples_) : QVector<xps::Finding>();
     const QSignalBlocker b(sample_);
     sample_->clear();

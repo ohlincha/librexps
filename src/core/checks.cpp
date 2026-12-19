@@ -16,34 +16,37 @@ const QMap<QString, Doublet> &doubletTable() {
     return t;
 }
 
-namespace {
-const QSet<QString> kElements = [] {
+const QSet<QString> &elements() {
+    static const QSet<QString> kElements = [] {
     QSet<QString> s;
     for (const QString &e : QStringLiteral("H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga "
                                            "Ge As Se Br Rb Sr Y Zr Nb Mo Ru Rh Pd Ag Cd In Sn Sb Te I Cs Ba La Ce Hf Ta W Re Ir "
                                            "Pt Au Hg Pb Bi").split(QLatin1Char(' ')))
         s.insert(e);
     return s;
-}();
+    }();
+    return kElements;
+}
+
+namespace {
 
 void add(QVector<Finding> &out, Finding::Level l, const QString &where, const QString &what, const QString &todo) {
     out.append(Finding{l, where, what, todo});
 }
 
-QString orbital(const QString &comp, const QString &region) {   // 'K 2p 3/2' in a C 1s window -> K 2p
+}  // namespace
+
+QString orbitalOf(const QString &comp, const QString &region) {
     static const QRegularExpression re(QStringLiteral("^([A-Z][a-z]?\\s+\\d[spdf])(\\s|$)"));
     const auto m = re.match(comp);
-    return m.hasMatch() && kElements.contains(m.captured(1).section(QLatin1Char(' '), 0, 0).trimmed())
+    return m.hasMatch() && elements().contains(m.captured(1).section(QLatin1Char(' '), 0, 0).trimmed())
                ? m.captured(1).simplified() : base(region);
 }
 
-struct Pairs { QVector<QPair<int, int>> pairs; QVector<int> lone; };
-
-// per orbital: named pairs (3/2+1/2, 5/2+3/2, 7/2+5/2) matched one to one, unnamed neighbours in BE order
-QMap<QString, Pairs> doublets(const QVector<Component> &cs, const QString &region) {
+QMap<QString, DoubletPairs> doubletPairs(const QVector<Component> &cs, const QString &region) {
     QMap<QString, QVector<int>> groups;
-    for (int i = 0; i < cs.size(); ++i) groups[orbital(cs[i].name, region)] << i;
-    QMap<QString, Pairs> out;
+    for (int i = 0; i < cs.size(); ++i) groups[orbitalOf(cs[i].name, region)] << i;
+    QMap<QString, DoubletPairs> out;
     for (auto g = groups.cbegin(); g != groups.cend(); ++g) {
         const QString orb = g.key();
         if (!doubletTable().contains(orb)) continue;
@@ -63,7 +66,7 @@ QMap<QString, Pairs> doublets(const QVector<Component> &cs, const QString &regio
             for (int b : parts)
                 if (std::abs(cs[b].centre - cs[a].centre - split) <= win) cand << C{std::abs(cs[b].centre - cs[a].centre - split), a, b};
         std::sort(cand.begin(), cand.end(), [](const C &x, const C &y) { return x.d < y.d; });
-        Pairs p;
+        DoubletPairs p;
         QSet<int> used;
         for (const C &c : cand)
             if (!used.contains(c.a) && !used.contains(c.b)) p.pairs << qMakePair(c.a, c.b), used << c.a << c.b;
@@ -79,6 +82,8 @@ QMap<QString, Pairs> doublets(const QVector<Component> &cs, const QString &regio
     }
     return out;
 }
+
+namespace {
 
 QString f1(double v) { return QString::number(v, 'f', 1); }
 
@@ -139,7 +144,7 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
     if (comps.size() > 6)
         add(out, Finding::Warning, r.name, QStringLiteral("%1 components.").arg(comps.size()),
             QStringLiteral("Use the fewest components the residual needs; tie widths and doublets."));
-    const auto ds = doublets(comps, base(r.name));
+    const auto ds = doubletPairs(comps, base(r.name));
     for (auto it = ds.cbegin(); it != ds.cend(); ++it) {
         const Doublet d = doubletTable()[it.key()];
         for (const auto &pr : it.value().pairs) {
@@ -172,7 +177,7 @@ void ladders(const QMap<QString, QVector<Component>> &fit, QVector<Finding> &out
     QMap<QString, QVector<double>> lines;
     for (auto it = fit.cbegin(); it != fit.cend(); ++it) {
         QSet<int> skip;
-        for (const auto &p : doublets(it.value(), it.key())) for (const auto &pr : p.pairs) skip << pr.second;
+        for (const auto &p : doubletPairs(it.value(), it.key())) for (const auto &pr : p.pairs) skip << pr.second;
         QVector<double> v;
         for (int i = 0; i < it.value().size(); ++i)
             if (!skip.contains(i)) v << it.value()[i].centre;
@@ -246,12 +251,15 @@ void checkSample(Sample *s) {
         for (double v : corr) lo = std::min(lo, v), hi = std::max(hi, v), sum += v;
         if (hi - lo > 0.25) {
             QStringList l;
-            for (auto it = corr.cbegin(); it != corr.cend(); ++it) l << QStringLiteral("%1 %2").arg(it.key()).arg(it.value(), 0, 'f', 1);
+            QVector<QPair<double, QString>> byValue;
+            for (auto it = corr.cbegin(); it != corr.cend(); ++it) byValue << qMakePair(it.value(), it.key());
+            std::stable_sort(byValue.begin(), byValue.end(), [](const auto &x, const auto &y) { return x.first < y.first; });
+            for (const auto &v : byValue) l << QStringLiteral("%1 %2").arg(v.second, QString::asprintf("%+.1f", v.first));
             add(out, Finding::Warning, QStringLiteral("charge correction"),
                 QStringLiteral("The regions of one sample are corrected by different amounts (%1 eV).").arg(l.join(QStringLiteral(", "))),
                 QStringLiteral("One sample takes one correction; different shifts mean differential charging or a region referenced on its own."));
         } else
-            add(out, Finding::Note, QStringLiteral("charge correction"), QStringLiteral("All regions corrected by %1 eV.").arg(sum / corr.size(), 0, 'f', 1),
+            add(out, Finding::Note, QStringLiteral("charge correction"), QStringLiteral("All regions corrected by %1 eV.").arg(QString::asprintf("%+.1f", sum / corr.size())),
                 QStringLiteral("Report the reference used (e.g. C 1s 284.8 eV)."));
     }
     ladders(fit, out);
@@ -295,8 +303,8 @@ QVector<Finding> checkAcross(const QVector<Sample> &samples) {
                 if (std::abs(s0) <= 0.3 || group.size() < 2 || done.contains(group.join('|'))) continue;
                 done << group.join('|');
                 QStringList moves, rest;
-                for (const QString &m : group) moves << QStringLiteral("%1 %2").arg(m).arg(shifts[m].first, 0, 'f', 1);
-                for (const QString &m : keys) if (!group.contains(m)) rest << QStringLiteral("%1 %2").arg(m).arg(shifts[m].first, 0, 'f', 1);
+                for (const QString &m : group) moves << QStringLiteral("%1 %2").arg(m, QString::asprintf("%+.1f", shifts[m].first));
+                for (const QString &m : keys) if (!group.contains(m)) rest << QStringLiteral("%1 %2").arg(m, QString::asprintf("%+.1f", shifts[m].first));
                 const QString gap = f1(shifts[group[1]].second - shifts[group[0]].second);
                 const QString ab = QStringLiteral("%1 → %2").arg(a.name, b.name);
                 if (rest.isEmpty())
@@ -315,7 +323,7 @@ QVector<Finding> checkAcross(const QVector<Sample> &samples) {
                     const double s1 = shifts[keys[i]].first, s2 = shifts[keys[j]].first;
                     if (std::abs(s1 - s2) > 0.3 && std::min(std::abs(s1), std::abs(s2)) < 0.1)
                         add(out, Finding::Note, keys[i] + ", " + keys[j],
-                            QStringLiteral("%1 → %2: %3 moves %4 eV, %5 %6 eV.").arg(a.name, b.name, keys[i]).arg(s1, 0, 'f', 1).arg(keys[j]).arg(s2, 0, 'f', 1),
+                            QStringLiteral("%1 → %2: %3 moves %4 eV, %5 %6 eV.").arg(a.name, b.name, keys[i], QString::asprintf("%+.1f", s1), keys[j], QString::asprintf("%+.1f", s2)),
                             QStringLiteral("One line moving while another stays can be differential charging; check with neutraliser settings."));
                 }
         }

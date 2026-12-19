@@ -1,0 +1,543 @@
+#include "core/summary.h"
+#include "core/checks.h"
+#include "core/xlsx.h"
+
+#include <QFile>
+#include <QFileInfo>
+#include <QRegularExpression>
+#include <QTextStream>
+#include <algorithm>
+#include <cstdio>
+
+namespace xps {
+namespace {
+void add(QVector<Finding> &out, Finding::Level l, const QString &where, const QString &what, const QString &todo) {
+    out.append(Finding{l, where, what, todo});
+}
+bool isText(const QVariant &v) { return v.typeId() == QMetaType::QString; }
+QString first(const QVariant &v) {
+    return isText(v) ? v.toString().simplified().section(QLatin1Char(' '), 0, 0) : QString();
+}
+bool isLine(const QVariant &v) {
+    static const QRegularExpression re(QStringLiteral("^\\s*[A-Z][a-z]?\\s+\\d[spdf](\\s|$)"));
+    return isText(v) && re.match(v.toString()).hasMatch();
+}
+double number(const QVariant &v) {
+    if (!v.isValid()) return NAN;
+    if (!isText(v)) {
+        bool ok = false;
+        const double d = v.toDouble(&ok);
+        return ok ? d : NAN;
+    }
+    QString s = v.toString().trimmed();
+    while (s.endsWith(QLatin1Char('*'))) s.chop(1);
+    bool ok = false;
+    const double d = s.trimmed().toDouble(&ok);
+    return ok ? d : NAN;
+}
+QString norm(const QString &n) {
+    QString o;
+    const QString t = n.toLower().remove(QStringLiteral("sample"));
+    for (QChar c : t)
+        if (c.isLetterOrNumber()) o += c;
+    return o;
+}
+QString lineOrb(const QString &line) { return line.simplified().section(QLatin1Char(' '), 0, 1); }
+
+// the chemical label in a component name ('C 1s C-O' -> 'C-O'); '' for letters and numbers
+QString tag(const QString &comp, const QString &line) {
+    QStringList w = comp.simplified().split(QLatin1Char(' '));
+    QStringList drop = line.simplified().split(QLatin1Char(' '));
+    drop << "3/2" << "1/2" << "5/2" << "7/2";
+    for (const QString &p : drop)
+        if (!w.isEmpty() && w.first() == p) w.removeFirst();
+    const QString rest = w.join(QLatin1Char(' ')).trimmed();
+    bool digits = true;
+    const QString compact = QString(rest).remove(QLatin1Char(' '));
+    for (QChar c : compact) digits &= c.isDigit();
+    return rest.size() <= 1 || digits || rest.toLower() == QLatin1String("main") ? QString() : rest;
+}
+
+QSet<QString> parts(const QString &label) {
+    QString t = label.toLower().remove(QLatin1Char('?')).remove(QLatin1Char('*')).remove(QLatin1Char('(')).remove(QLatin1Char(')'));
+    t.replace(QRegularExpression(QStringLiteral("\\s+(and|or)\\s+")), QStringLiteral(","));
+    QSet<QString> out;
+    for (const QString &p : t.split(QRegularExpression(QStringLiteral("[,;/]")), Qt::SkipEmptyParts))
+        if (!p.trimmed().isEmpty()) out << QString(p).remove(QLatin1Char(' '));
+    out << label.toLower().remove(QLatin1Char('?')).remove(QLatin1Char(' '));
+    return out;
+}
+
+bool sameLabel(const QString &a, const QString &b) {
+    const QString la = a.toLower(), lb = b.toLower();
+    static const QVector<QRegularExpression> words{
+        QRegularExpression(QStringLiteral("\\bsat(ellite)?s?\\b|π|\\bshake|\\bexc?itation|\\bplasmon")),
+        QRegularExpression(QStringLiteral("\\boxides?\\b|\\blattice\\b"))};
+    for (const auto &g : words)
+        if (g.match(la).hasMatch() && g.match(lb).hasMatch()) return true;
+    auto wset = [](const QString &x) {
+        QSet<QString> s;
+        for (const QString &w : x.toLower().remove(QLatin1Char('?')).remove(QLatin1Char('*')).split(QRegularExpression(QStringLiteral("[\\s;/]+")), Qt::SkipEmptyParts)) s << w;
+        return s;
+    };
+    const QSet<QString> wa = wset(a), wb = wset(b);
+    if (!wa.isEmpty() && !wb.isEmpty() && (wb.contains(wa) || wa.contains(wb))) return true;
+    const QSet<QString> pa = parts(a), pb = parts(b);
+    if (pa.intersects(pb)) return true;
+    static const QVector<QStringList> tokens{
+        {"ox", "m=o", "m-o", "me-oxide", "nb=o", "w=o", "ti=o", "v=o", "metaloxide", "oxide"},
+        {"c-c,h", "c-(c,h)", "c-c", "c-h", "c-c/c-h", "cc,h", "c-c,c-h", "adventitiouscarbon", "sp3"},
+        {"c-f", "cf2", "-cf2-", "c-f2", "fluorinatedcarboncf2", "fluorinatedcarbon", "pvdf"},
+        {"lif", "li-f", "f-li"}, {"c-o", "c-oh", "c-o-c"}, {"cooh", "coo", "o-c=o"}, {"co3", "co32-", "co3 2-", "carbonate"}};
+    for (const QStringList &g : tokens) {
+        const QSet<QString> gs(g.cbegin(), g.cend());
+        if (pa.intersects(gs) && pb.intersects(gs)) return true;
+    }
+    return false;
+}
+}  // namespace
+
+QMap<QString, TableEntry> loadSummary(const QString &path) {
+    QMap<QString, TableEntry> out;
+    QVector<Sheet> sheets;
+    if (!readXlsx(path, &sheets, nullptr) || sheets.isEmpty()) return out;
+    const Sheet &sh = sheets[0];
+    int width = 0;
+    for (const auto &r : sh.rows) width = std::max(width, int(r.size()));
+    auto cell = [&](int r, int c) { return sh.at(r, c); };
+    int hi = -1;
+    for (int r = 0; r < sh.rows.size() && hi < 0; ++r)
+        for (int c = 0; c < sh.rows[r].size(); ++c)
+            if (isText(cell(r, c)) && cell(r, c).toString().trimmed().startsWith(QLatin1String("BE, eV"))) { hi = r; break; }
+    if (hi <= 0) return out;
+    QVector<int> becols;
+    for (int c = 0; c < width; ++c)
+        if (isText(cell(hi, c)) && cell(hi, c).toString().trimmed().startsWith(QLatin1String("BE, eV"))) becols << c;
+    struct Block { QString sample; int lc, b, end; };
+    QVector<Block> blocks;
+    for (int n = 0; n < becols.size(); ++n) {
+        const int b = becols[n];
+        QString sample;
+        for (int k = b; k < b + 3 && sample.isEmpty(); ++k) {
+            const QVariant v = cell(hi - 1, k);
+            if (v.isValid() && v.toString().trimmed() != QLatin1String("Line") && !v.toString().trimmed().isEmpty()) sample = v.toString().trimmed();
+        }
+        const int lc = b > 0 && cell(hi - 1, b - 1).toString() == QLatin1String("Line") ? b - 1 : 0;
+        int end = n + 1 < becols.size() ? becols[n + 1] : width;
+        if (n + 1 < becols.size() && end > 0 && cell(hi - 1, end - 1).toString() == QLatin1String("Line")) --end;
+        if (!sample.isEmpty()) blocks << Block{sample, lc, b, end}, out[sample] = TableEntry();
+    }
+    // does each block have its own label column, or does one after the last block serve all?
+    bool own = false;
+    for (int r = hi + 1; r < sh.rows.size() && !own; ++r)
+        for (int n = 0; n + 1 < blocks.size() && !own; ++n)
+            for (int k = blocks[n].b + 3; k < blocks[n].end; ++k) {
+                const QVariant v = cell(r, k);
+                if (isText(v) && std::isnan(number(v)) && !first(v).isEmpty() && !isLine(v) && v.toString() != QLatin1String("Line")) own = true;
+            }
+    auto pick = [&](int r, int from, int to) {
+        QStringList l;
+        for (int k = from; k < to; ++k) {
+            const QVariant v = cell(r, k);
+            if (isText(v) && std::isnan(number(v)) && !first(v).isEmpty() && !isLine(v) && v.toString().trimmed() != QLatin1String("Line")
+                && v.toString().trimmed() != QLatin1String("-"))
+                l << v.toString().trimmed();
+        }
+        return l.join(QLatin1Char(' '));
+    };
+    for (int n = 0; n < blocks.size(); ++n) {
+        const Block &bl = blocks[n];
+        TableEntry &d = out[bl.sample];
+        QString line;
+        for (int r = hi + 1; r < sh.rows.size(); ++r) {
+            QStringList words;
+            for (int k = bl.b; k < bl.end; ++k)
+                if (isText(cell(r, k)) && !cell(r, k).toString().trimmed().isEmpty()) words << cell(r, k).toString().trimmed();
+            if (isText(cell(r, bl.lc)) && !cell(r, bl.lc).toString().trimmed().isEmpty()) words << cell(r, bl.lc).toString().trimmed();
+            const QString text = words.join(QLatin1Char(' ')), low = text.toLower();
+            const QString lcText = cell(r, bl.lc).toString().toLower();
+            if ((!words.isEmpty() && (words[0].toLower().startsWith(QLatin1String("be shift")) || words[0].toLower().startsWith(QLatin1String("shift"))))
+                || lcText.startsWith(QLatin1String("be shift")) || lcText.startsWith(QLatin1String("shift"))) {
+                // unsigned = eV added to the measured BE; a sign written on the number is kept
+                QStringList sw;
+                for (const QString &w : words) if (w.toLower().contains(QLatin1String("shift"))) sw << w;
+                const QString tail = sw.join(QLatin1Char(' ')).toLower().section(QStringLiteral("shift"), 1);
+                const auto m = QRegularExpression(QStringLiteral("(?<![\\w.])([+-]?\\d+(?:\\.\\d+)?)")).match(tail);
+                if (m.hasMatch()) d.shift = m.captured(1).toDouble();
+                else if (std::isfinite(number(cell(r, bl.b)))) d.shift = number(cell(r, bl.b));
+                line.clear();
+                continue;
+            }
+            if (low.startsWith(QLatin1String("traces")) || low.startsWith(QLatin1String("contamination")) || lcText.startsWith(QLatin1String("traces"))
+                || lcText.startsWith(QLatin1String("contamination"))) {
+                for (QString t : QString(text).replace(QLatin1Char(','), QLatin1Char(' ')).replace(QLatin1Char(':'), QLatin1Char(' ')).split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+                    t.remove(QRegularExpression(QStringLiteral("[ ?().]")));
+                    if (elements().contains(t)) d.traces << t;
+                }
+                line.clear();
+                continue;
+            }
+            const QVariant lcv = cell(r, bl.lc);
+            if (elements().contains(first(lcv))) line = lcv.toString().simplified();
+            else if (isText(lcv) && !lcv.toString().trimmed().isEmpty()) { line.clear(); continue; }
+            if (line.isEmpty()) continue;
+            const QString el = line.section(QLatin1Char(' '), 0, 0);
+            const double be = number(cell(r, bl.b)), ac = number(cell(r, bl.b + 2));
+            QString label = pick(r, bl.b + 3, bl.end);
+            if (label.isEmpty() && !own && n < blocks.size() - 1) label = pick(r, blocks.last().b + 3, width + 4);
+            if (std::isfinite(be)) d.lines[line].append(TableRow{be, ac, label});
+            else {
+                QString w;
+                for (int k = bl.b; k < bl.b + 3; ++k) if (isText(cell(r, k))) w += cell(r, k).toString().toLower() + ' ';
+                if (w.contains(QLatin1String("trace"))) d.traces << el;
+                else if (w.contains(QLatin1String("not")) || w.contains(QLatin1String("bdl"))) d.absent << el;
+            }
+        }
+    }
+    return out;
+}
+
+bool tableMatches(const QString &tableSample, const QString &sampleName) {
+    const QString want = norm(tableSample);
+    QStringList words;
+    for (const QString &w : sampleName.split(QRegularExpression(QStringLiteral("[^0-9A-Za-z]+")), Qt::SkipEmptyParts)) words << w.toLower();
+    for (int k = 0; k < words.size(); ++k)
+        if (words.mid(k).join(QString()) == want) return !want.isEmpty();
+    return false;
+}
+
+void compareSummary(const QString &name, const TableEntry &t, const Sample &s, QVector<Finding> &out) {
+    for (auto it = t.lines.cbegin(); it != t.lines.cend(); ++it) {
+        const QString line = it.key(), orb = lineOrb(line);
+        struct Cand { Component c; int id; };
+        QVector<Cand> cands;
+        QMap<int, Component> mate;   // main id -> partner
+        QSet<int> second;
+        int id = 0;
+        for (const Region &r : s.regions) {
+            if (r.name != base(r.name)) continue;
+            QVector<Component> mine;
+            for (const Component &c : r.components()) if (orbitalOf(c.name, r.name) == orb) mine << c;
+            const int start = id;
+            for (const Component &c : mine) cands << Cand{c, id++};
+            for (const auto &p : doubletPairs(mine, r.name))
+                for (const auto &pr : p.pairs) mate[start + pr.first] = mine[pr.second], second << start + pr.second;
+        }
+        if (cands.isEmpty()) continue;
+        const bool hasD = doubletTable().contains(orb);
+        const QString j2 = !hasD ? QString() : orb.endsWith('p') ? "1/2" : orb.endsWith('d') ? "3/2" : "5/2";
+        QVector<Cand> mains;
+        for (const Cand &c : cands) {
+            const QString tail = c.c.name.startsWith(orb) ? c.c.name.mid(orb.size()) : c.c.name;
+            if (!second.contains(c.id) && !(hasD && tail.contains(j2))) mains << c;
+        }
+        QVector<TableRow> rows = it.value();
+        std::sort(rows.begin(), rows.end(), [](const TableRow &a, const TableRow &b) { return a.be < b.be; });
+        struct P { TableRow row; Cand c; };
+        QVector<P> pairs;
+        QStringList missing;
+        QSet<int> taken;
+        for (const TableRow &row : rows) {
+            const Cand *best = nullptr;
+            for (const Cand &c : mains)
+                if (!taken.contains(c.id) && (!best || std::abs(c.c.centre - row.be) < std::abs(best->c.centre - row.be))) best = &c;
+            if (best && std::abs(best->c.centre - row.be) <= 0.15) pairs << P{row, *best}, taken << best->id;
+            else missing << QString::number(row.be, 'f', 1);
+        }
+        const QString where = QStringLiteral("%1 %2").arg(name, line);
+        if (!missing.isEmpty())
+            add(out, Finding::Warning, where, QStringLiteral("In the table but not in the fit: %1 eV.").arg(missing.join(", ")),
+                QStringLiteral("Use one fit for the table and the figures; check the table's positions."));
+        QStringList extra;
+        for (const Cand &c : mains) if (!taken.contains(c.id)) extra << QStringLiteral("%1 %2").arg(c.c.name).arg(c.c.centre, 0, 'f', 1);
+        if (!extra.isEmpty() && !pairs.isEmpty())
+            add(out, Finding::Note, where, QStringLiteral("In the fit but not in the table: %1 eV.").arg(extra.join(", ")),
+                QStringLiteral("Report every fitted component or remove it from the fit."));
+        QStringList bad;
+        int shifted = 0;
+        for (int k = 0; k < pairs.size(); ++k) {
+            const QString tg = tag(pairs[k].c.c.name, line), lab = pairs[k].row.label;
+            if (!tg.isEmpty() && !lab.isEmpty() && !sameLabel(tg, lab)) {
+                bad << QStringLiteral("%1 eV fit '%2', table '%3'").arg(pairs[k].row.be, 0, 'f', 1).arg(tg, lab);
+                for (int j : {k - 1, k + 1})
+                    if (j >= 0 && j < pairs.size() && sameLabel(tag(pairs[j].c.c.name, line), lab)) { ++shifted; break; }
+            }
+        }
+        if (!bad.isEmpty())
+            add(out, Finding::Warning, where, QStringLiteral("Labels differ: %1.%2").arg(bad.join("; "), shifted ? QStringLiteral(" The table's labels sit one row off the fit's.") : QString()),
+                QStringLiteral("Decide which assignment is meant and correct the other place."));
+        auto area = [&](const Cand &c) { return c.c.area + (mate.contains(c.id) ? mate[c.id].area : 0.0); };
+        double totT = 0, totF = 0;
+        bool allAt = true;
+        for (const P &p : pairs) std::isfinite(p.row.at) ? totT += p.row.at : allAt = false;
+        for (const Cand &c : mains) totF += area(c);
+        if (totT > 0 && totF > 0 && pairs.size() > 1 && allAt && pairs.size() == rows.size() && extra.isEmpty()) {
+            QStringList off;
+            for (const P &p : pairs) {
+                const double a = 100 * p.row.at / totT, b = 100 * area(p.c) / totF;
+                if (std::abs(a - b) > 5 && std::abs(a - b) > 0.25 * std::max(a, b))
+                    off << QStringLiteral("%1 eV table %2 %, fit %3 %").arg(p.row.be, 0, 'f', 1).arg(a, 0, 'f', 0).arg(b, 0, 'f', 0);
+            }
+            if (!off.isEmpty())
+                add(out, Finding::Warning, where, QStringLiteral("Shares of the line differ: %1.").arg(off.join("; ")), QStringLiteral("Recompute the table from the final fit."));
+        }
+    }
+    QVector<double> corr;
+    for (const Region &r : s.regions) if (std::isfinite(r.correction)) corr << r.correction;
+    std::sort(corr.begin(), corr.end());
+    if (std::isfinite(t.shift) && !corr.isEmpty()) {
+        const double mid = corr[corr.size() / 2];
+        if (std::abs(t.shift - mid) > 0.12)
+            add(out, Finding::Warning, name + QStringLiteral(" charge correction"),
+                QStringLiteral("The table states a BE shift of %1 eV; the fit files are shifted by %2 eV.")
+                    .arg(QString::asprintf("%+.2f", t.shift), QString::asprintf("%+.2f", mid)),
+                QStringLiteral("Check which correction the reported positions carry."));
+    }
+}
+
+void speciesChecks(const QString &name, const TableEntry &t, const Sample &s, QVector<Finding> &out) {
+    struct Sp { const char *name, *rx; QVector<QPair<QString, double>> need; };   // 0: needed, ratio varies
+    static const QVector<Sp> species{
+        {"LiF", "\\bLiF\\b|Li-F|F-Li", {{"Li", 1}, {"F", 1}}}, {"CaF2", "CaF2", {{"Ca", 1}, {"F", 2}}},
+        {"AlF3", "AlF3", {{"Al", 1}, {"F", 3}}}, {"Li2CO3", "Li2CO3", {{"Li", 2}, {"C", 1}}},
+        {"Li3PO4", "Li3PO4|Li-phosphate", {{"Li", 3}, {"P", 1}}}, {"LiFePO4", "LFP|LiFePO4", {{"Li", 1}, {"Fe", 1}, {"P", 1}}},
+        {"Cu(OH)2", "Cu\\(OH\\)2", {{"Cu", 1}}}, {"NaHCO3", "NaHCO3", {{"Na", 1}}},
+        {"TiO2", "TiO2", {{"Ti", 1}}}, {"Nb2O5", "Nb2O5", {{"Nb", 2}}}, {"WO3", "WO3|W18O49", {{"W", 1}}},
+        {"CF2 (PVDF)", "CF2", {{"F", 2}, {"C", 1}}}, {"NMC", "NMC", {{"Li", 0}, {"Ni", 0}, {"Mn", 0}, {"Co", 0}}}};
+    QSet<QString> have;
+    for (auto it = t.lines.cbegin(); it != t.lines.cend(); ++it) have << it.key().section(' ', 0, 0);
+    for (const Region &r : s.regions) if (r.hasFit()) have << r.name.section(' ', 0, 0);
+    for (const Sp &sp : species) {
+        const QRegularExpression rx(QLatin1String(sp.rx));
+        QStringList where;
+        for (auto it = t.lines.cbegin(); it != t.lines.cend(); ++it)
+            for (const TableRow &row : it.value())
+                if (!row.label.isEmpty() && rx.match(row.label).hasMatch()) where << QStringLiteral("%1 %2 eV").arg(it.key()).arg(row.be, 0, 'f', 1);
+        if (where.isEmpty()) continue;
+        const QString w = QStringLiteral("%1 %2").arg(name, QLatin1String(sp.name));
+        for (const auto &n : sp.need) {
+            if (have.contains(n.first)) continue;
+            const bool trace = t.traces.contains(n.first);
+            add(out, trace ? Finding::Note : Finding::Warning, w,
+                QStringLiteral("%1 is named (%2) but there is %3 %4 signal.").arg(QLatin1String(sp.name), where.join(", "), trace ? QStringLiteral("only traces of") : QStringLiteral("no"), n.first),
+                QStringLiteral("Keep the assignment only if %1 is measured; otherwise name it by what the data show.").arg(n.first));
+        }
+        QMap<QString, double> amount;
+        bool mixed = false;
+        for (const auto &n : sp.need)
+            for (auto it = t.lines.cbegin(); it != t.lines.cend(); ++it)
+                if (it.key().section(' ', 0, 0) == n.first)
+                    for (const TableRow &row : it.value())
+                        if (!row.label.isEmpty() && std::isfinite(row.at) && row.at > 0 && rx.match(row.label).hasMatch()) {
+                            amount[n.first] += row.at;
+                            mixed |= row.label.contains('/') || row.label.contains(" or ") || row.label.contains(',') || row.label.contains(" and ");
+                        }
+        bool fixed = true;
+        for (const auto &n : sp.need) if (amount.contains(n.first) && n.second == 0) fixed = false;
+        if (amount.size() < 2 || !fixed) continue;
+        auto want = [&](const QString &e) { for (const auto &n : sp.need) if (n.first == e) return n.second; return 0.0; };
+        const QStringList els = amount.keys();
+        for (int i = 0; i < els.size(); ++i)
+            for (int j = i + 1; j < els.size(); ++j) {
+                const double got = amount[els[j]] / amount[els[i]], exp = want(els[j]) / want(els[i]);
+                if (got / exp > 0.67 && got / exp < 1.5) continue;
+                add(out, Finding::Warning, w,
+                    QStringLiteral("%1:%2 in the components labelled %3 is %4 (expected %5%6).").arg(els[j], els[i], QLatin1String(sp.name))
+                        .arg(got, 0, 'f', 2).arg(exp, 0, 'f', 2).arg(mixed ? QStringLiteral("; the label names a mixture") : QString()),
+                    QStringLiteral("Either part of one line is another species or the assignment is wrong; split or rename by evidence."));
+            }
+    }
+    // oxides: lattice O (529-531 eV) against the metals assigned to an oxide
+    struct Ox { const char *rx, *el; double o; };
+    static const QVector<Ox> oxides{{"Nb2O5", "Nb", 2.5}, {"NbO2", "Nb", 2.0}, {"\\bNbO\\b", "Nb", 1.0}, {"WO3", "W", 3.0}, {"W18O49", "W", 49.0 / 18},
+                                    {"WO2", "W", 2.0}, {"TiO2", "Ti", 2.0}, {"V2O5", "V", 2.5}, {"VO2", "V", 2.0}, {"MoO3", "Mo", 3.0}};
+    double oLat = 0, needO = 0;
+    bool unassigned = false;
+    for (auto it = t.lines.cbegin(); it != t.lines.cend(); ++it) {
+        const QString el = it.key().section(' ', 0, 0);
+        for (const TableRow &row : it.value()) {
+            if (!std::isfinite(row.at) || row.at <= 0) continue;
+            if (it.key().startsWith(QLatin1String("O 1s")) && row.be >= 529 && row.be <= 531) oLat += row.at;
+            bool metal = false;
+            for (const Ox &o : oxides) metal |= el == QLatin1String(o.el);
+            if (!metal) continue;
+            double f = NAN;
+            for (const Ox &o : oxides)
+                if (el == QLatin1String(o.el) && !row.label.isEmpty() && QRegularExpression(QLatin1String(o.rx)).match(row.label).hasMatch()) { f = o.o; break; }
+            if (std::isnan(f) && QRegularExpression(QStringLiteral("metal|\\(0\\)"), QRegularExpression::CaseInsensitiveOption).match(row.label).hasMatch()) f = 0;
+            if (std::isnan(f)) unassigned = true;
+            else needO += f * row.at;
+        }
+    }
+    if (!unassigned && oLat > 0 && needO > 0 && !(oLat / needO > 0.67 && oLat / needO < 1.5))
+        add(out, Finding::Note, name + QStringLiteral(" oxide O"),
+            QStringLiteral("Lattice O (529-531 eV) is %1 at.%; the oxides named need about %2 at.% (O/metal %3 of the formula).").arg(oLat, 0, 'f', 1).arg(needO, 0, 'f', 1).arg(oLat / needO, 0, 'f', 2),
+            QStringLiteral("Check the oxide assignment, a missing metal, or O from another phase in that window."));
+}
+
+// Kratos AXIS library scale, F 1s = 1.000, whole doublets for 2p/3d/4f. Sources: C, N, O, F, B, S, P, Cl 2p: Phys. Chem.
+// Chem. Phys. 2014, 16, 15278, Table 2 ("Kratos Library"); K, Ca, Ti, V, Mn, Fe, Co, Ni, Cu 2p, Nb 3d, Cd 3d, W 4f, Bi 4f:
+// xpsfitting.com/2009/04/relative-sensitivity-factors-rsf.html, Table 1. Li 1s, Na 1s, Al 2p, Si 2p: no confirmed source.
+const QMap<QString, double> &publishedRsf() {
+    static const QMap<QString, double> t{
+        {"C 1s", 0.278}, {"N 1s", 0.477}, {"O 1s", 0.780}, {"F 1s", 1.000}, {"B 1s", 0.159}, {"S 2p", 0.668}, {"P 2p", 0.486},
+        {"Cl 2p", 0.891}, {"K 2p", 1.466}, {"Ca 2p", 1.833}, {"Ti 2p", 2.001}, {"V 2p", 2.116}, {"Mn 2p", 2.659}, {"Fe 2p", 2.957},
+        {"Co 2p", 3.590}, {"Ni 2p", 4.044}, {"Cu 2p", 5.321}, {"Nb 3d", 2.921}, {"Cd 3d", 6.623}, {"W 4f", 3.523}, {"Bi 4f", 9.140}};
+    return t;
+}
+
+QMap<QString, double> &rsf() {
+    static QMap<QString, double> t = publishedRsf();
+    return t;
+}
+
+bool loadRsf(const QString &path, QString *error) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        if (error) *error = f.errorString();
+        return false;
+    }
+    QTextStream in(&f);
+    int n = 0;
+    while (!in.atEnd()) {
+        const QStringList p = in.readLine().split(QLatin1Char(','));
+        bool ok = false;
+        const double v = p.value(1).toDouble(&ok);
+        if (p.size() >= 2 && ok && v > 0 && isLine(p[0])) rsf()[lineOrb(p[0])] = v, ++n;
+    }
+    if (!n && error) *error = QStringLiteral("no line,rsf rows");
+    return n > 0;
+}
+
+QMap<QString, double> lineAreas(const Sample &s, bool transmission) {
+    QMap<QString, double> out;
+    for (const Region &r : s.regions) {
+        if (r.name != base(r.name)) continue;
+        for (const Component &c : r.components()) out[orbitalOf(c.name, r.name)] += transmission ? c.areaT : c.area;
+    }
+    return out;
+}
+
+namespace {
+QMap<QString, double> tableAt(const TableEntry &t) {
+    QMap<QString, double> out;
+    for (auto it = t.lines.cbegin(); it != t.lines.cend(); ++it)
+        for (const TableRow &r : it.value())
+            if (std::isfinite(r.at)) out[lineOrb(it.key())] += r.at;
+    return out;
+}
+QMap<QString, double> quantify(const QMap<QString, double> &areas) {
+    QMap<QString, double> x;
+    double tot = 0;
+    for (auto it = areas.cbegin(); it != areas.cend(); ++it)
+        if (rsf().contains(it.key()) && it.value() > 0) x[it.key()] = it.value() / rsf()[it.key()], tot += x[it.key()];
+    for (double &v : x) v = tot > 0 ? 100 * v / tot : 0;
+    return x;
+}
+}  // namespace
+
+void compareQuant(const QString &name, const TableEntry &t, const Sample &s, QVector<Finding> &out, double tol) {
+    const QMap<QString, double> have = tableAt(t);
+    QMap<QString, double> areas;
+    const auto all = lineAreas(s);
+    for (auto it = all.cbegin(); it != all.cend(); ++it) if (have.contains(it.key())) areas[it.key()] = it.value();
+    const QMap<QString, double> calc = quantify(areas);
+    QStringList common;
+    for (auto it = calc.cbegin(); it != calc.cend(); ++it) if (have.value(it.key()) > 0) common << it.key();
+    if (common.size() < 2) return;
+    double tt = 0, tc = 0;
+    for (const QString &l : common) tt += have[l], tc += calc[l];
+    QStringList bad, missing;
+    for (const QString &l : common) {
+        const double a = 100 * have[l] / tt, b = 100 * calc[l] / tc;
+        if (std::abs(a - b) > 0.5 && std::abs(a - b) > tol * std::max(a, b)) bad << QStringLiteral("%1 table %2 %, areas/RSF %3 %").arg(l).arg(a, 0, 'f', 1).arg(b, 0, 'f', 1);
+    }
+    for (auto it = areas.cbegin(); it != areas.cend(); ++it) if (!rsf().contains(it.key())) missing << it.key();
+    if (!bad.isEmpty())
+        add(out, Finding::Warning, name + QStringLiteral(" quantification"),
+            QStringLiteral("At.% differs from the fit areas over the sensitivity factors (by more than %1 %): %2.%3").arg(100 * tol, 0, 'f', 0).arg(bad.join("; "),
+                missing.isEmpty() ? QString() : QStringLiteral(" No factor for %1: left out.").arg(missing.join(", "))),
+            QStringLiteral("Check which areas, factors and transmission correction the table used; recompute from the final fit."));
+}
+
+TableEntry tableFromAreas(const Sample &s) {
+    TableEntry t;
+    const QMap<QString, double> at = quantify(lineAreas(s));
+    for (const Region &r : s.regions) {
+        if (r.name != base(r.name)) continue;
+        const auto cs = r.components();
+        for (const Component &c : cs) {
+            const QString orb = orbitalOf(c.name, r.name);
+            double tot = 0;
+            for (const Component &o : cs) if (orbitalOf(o.name, r.name) == orb) tot += o.areaT;
+            if (at.contains(orb) && tot > 0) t.lines[orb].append(TableRow{c.centre, at[orb] * c.areaT / tot, tag(c.name, orb)});
+        }
+    }
+    return t;
+}
+
+QVector<RsfEstimate> estimateRsf(const QVector<QPair<Sample, TableEntry>> &data, const QString &ref) {
+    QMap<QString, QVector<double>> est;
+    for (const auto &d : data) {
+        const QMap<QString, double> have = tableAt(d.second), areas = lineAreas(d.first);
+        QMap<QString, double> raw;
+        for (auto it = have.cbegin(); it != have.cend(); ++it)
+            if (areas.value(it.key()) > 0 && it.value() > 0) raw[it.key()] = areas[it.key()] / it.value();
+        const QString r0 = raw.contains(ref) ? ref : raw.contains(QStringLiteral("C 1s")) ? QStringLiteral("C 1s") : QString();
+        if (r0.isEmpty() || !rsf().contains(r0)) continue;
+        for (auto it = raw.cbegin(); it != raw.cend(); ++it) est[it.key()] << it.value() / raw[r0] * rsf()[r0];
+    }
+    QVector<RsfEstimate> rows;
+    for (auto it = est.cbegin(); it != est.cend(); ++it) {
+        const auto &v = it.value();
+        double m = 0, ss = 0;
+        for (double x : v) m += x;
+        m /= v.size();
+        for (double x : v) ss += (x - m) * (x - m);
+        rows << RsfEstimate{it.key(), m, v.size() > 1 ? std::sqrt(ss / (v.size() - 1)) : 0.0, int(v.size()), publishedRsf().value(it.key(), NAN)};
+    }
+    return rows;
+}
+
+bool saveRsf(const QString &path, const QVector<RsfEstimate> &rows) {
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) return false;
+    QTextStream o(&f);
+    o << "line,rsf,sd,n,published\n";
+    for (const auto &r : rows)
+        o << r.line << ',' << QString::number(r.mean, 'g', 4) << ',' << QString::number(r.sd, 'g', 3) << ',' << r.n << ','
+          << (std::isfinite(r.published) ? QString::number(r.published) : QString()) << '\n';
+    return true;
+}
+
+QVector<TableMatch> applyTables(QVector<Sample> &samples, const QStringList &paths) {
+    struct T { QString dir, name; TableEntry e; };
+    QVector<T> tables;
+    for (const QString &p : paths) {
+        if (!p.endsWith(QLatin1String(".xlsx"), Qt::CaseInsensitive)) continue;
+        const auto m = loadSummary(p);
+        for (auto it = m.cbegin(); it != m.cend(); ++it) tables << T{QFileInfo(p).absolutePath(), it.key(), it.value()};
+    }
+    QVector<TableMatch> out(samples.size());
+    for (int k = 0; k < samples.size(); ++k) {
+        Sample &s = samples[k];
+        const QString here = s.regions.isEmpty() ? QString() : QFileInfo(s.regions.first().path).absolutePath();
+        const T *best = nullptr;
+        bool bestNear = false;
+        for (const T &t : tables) {
+            if (!tableMatches(t.name, s.name)) continue;
+            const bool near = here.startsWith(t.dir);
+            if (!best || (near && !bestNear) || (near == bestNear && norm(t.name).size() > norm(best->name).size())) best = &t, bestNear = near;
+        }
+        if (best) {
+            out[k] = TableMatch{best->name, best->e, true};
+            compareSummary(best->name, best->e, s, s.findings);
+            speciesChecks(best->name, best->e, s, s.findings);
+            compareQuant(best->name, best->e, s, s.findings);
+        } else speciesChecks(QStringLiteral("fit areas"), tableFromAreas(s), s, s.findings);
+        std::stable_sort(s.findings.begin(), s.findings.end(), [](const Finding &a, const Finding &b) { return a.level < b.level; });
+    }
+    return out;
+}
+
+}  // namespace xps
