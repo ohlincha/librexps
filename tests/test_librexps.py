@@ -46,7 +46,7 @@ def write_xlsx(path, regions):
     wb.save(path)
 
 
-def write_text(path, region, be, spec, bg, comps, corr=0.0, dwell=1.0, sweeps=1):
+def write_text(path, region, be, spec, bg, comps, corr=0.0, dwell=1.0, sweeps=1, trans=0.5):
     """text export: measured BE, components and envelope net of background on the corrected scale"""
     k = round(corr / 0.1)   # rows the fit sits away from the data
     move = lambda v: [v[i + k] if 0 <= i + k < len(v) else 0.0 for i in range(len(v))]
@@ -58,7 +58,7 @@ def write_text(path, region, be, spec, bg, comps, corr=0.0, dwell=1.0, sweeps=1)
                 *[c + "(cps)" for c in comps], *(["Envelope(cps)"] if comps else [])]
         f.write("\t".join(cols) + "\n")
         for i in range(len(be)):
-            row = [1486.6 - be[i], be[i], spec[i], 0.5, bg[i], *[v[i] for v in comps.values()], *([env[i]] if comps else [])]
+            row = [1486.6 - be[i], be[i], spec[i], trans, bg[i], *[v[i] for v in comps.values()], *([env[i]] if comps else [])]
             f.write("\t".join(f"{v:.6f}" for v in row) + "\n")
 
 
@@ -535,6 +535,84 @@ class SecondReviewFixes(Base):
         cu = {"Cu 2p 3/2 A": (935.0, 2.5, 3000), "Cu 2p 1/2 A": (954.8, 2.5, 1500)}
         f = self.run_xlsx({"Cu 2p": spectrum(925, 965, cu), "Cu 2p (2)": spectrum(925, 965, cu)}, "c.xlsx")["c.xlsx"]
         self.assertEqual(sum("satellites" in g for g in f), 2)
+
+
+class Sensitivity(Base):
+    """sensitivity factors: transmission, quantification, comparison with the table, estimation, CSV"""
+    W = 1.4   # FWHM of every synthetic line (eV)
+
+    def sample(self, folder, name, atpct, rsf, trans=0.5, table=True, labels=None, scale=1000.0):
+        """text exports of one sample whose areas ÷ transmission ÷ RSF follow atpct; plus a summary table"""
+        os.makedirs(os.path.join(self.d, folder), exist_ok=True)
+        centre = {"C 1s": 284.8, "O 1s": 531.0, "F 1s": 685.0, "Ca 2p": 347.5, "Nb 3d": 207.5, "Li 1s": 55.5}
+        files = []
+        for line, at in atpct.items():
+            c = centre[line]
+            h = at * rsf[line] * trans * scale / (self.W * 1.0645)
+            tag = (labels or {}).get(line, "A")
+            be, spec, bg, comps = spectrum(c - 8, c + 8, {f"{line} {tag}": (c, self.W, h)}, scale=10.0)
+            f = os.path.join(self.d, folder, f"{name}_{line.replace(' ', '')}")
+            write_text(f, line, be, spec, bg, comps, 0.0, sweeps=10, trans=trans)
+            files.append(f)
+        if table:
+            write_summary(os.path.join(self.d, folder, "table.xlsx"),
+                          {name: {"lines": [(l, centre[l], v, (labels or {}).get(l, "")) for l, v in atpct.items()]}})
+        return files
+
+    def test_area_is_divided_by_the_transmission(self):
+        f = self.sample("a", "S1", {"C 1s": 50.0}, x.PUBLISHED_RSF, trans=0.25, table=False)[0]
+        c = x.load_text(f).component("C 1s A")
+        self.assertAlmostEqual(c["area_t"], c["area"] / 0.25, places=6)
+
+    def test_quantify(self):
+        at = x.quantify({"C 1s": 0.278 * 60, "O 1s": 0.780 * 40}, x.PUBLISHED_RSF)
+        self.assertAlmostEqual(at["C 1s"], 60.0, places=6)
+
+    def test_table_against_areas_over_rsf(self):
+        good = self.sample("g", "S1", {"C 1s": 60.0, "O 1s": 40.0}, x.PUBLISHED_RSF)
+        self.lacks(texts(x.run([os.path.join(self.d, "g")]))["S1"], "quantification")
+        self.sample("b", "S1", {"C 1s": 60.0, "O 1s": 40.0}, x.PUBLISHED_RSF, table=False)
+        write_summary(os.path.join(self.d, "b", "table.xlsx"), {"S1": {"lines": [("C 1s", 284.8, 30.0, ""), ("O 1s", 531.0, 70.0, "")]}})
+        self.has(texts(x.run([os.path.join(self.d, "b")]))["S1"], "quantification", "O 1s table 70.0")
+        self.assertTrue(good)
+
+    def test_estimate_recovers_the_factors(self):
+        true = dict(x.PUBLISHED_RSF, **{"Li 1s": 0.03})
+        self.sample("s1", "S1", {"C 1s": 40.0, "O 1s": 30.0, "F 1s": 20.0, "Li 1s": 10.0}, true, trans=0.4)
+        self.sample("s2", "S2", {"C 1s": 50.0, "F 1s": 25.0, "Li 1s": 25.0, "Nb 3d": 5.0}, true, trans=0.6)
+        keep = []
+        x.run([self.d], keep)
+        rows = {l: (m, sd, n) for l, m, sd, n, _ in x.rsf_table(x.estimate_rsf([k for k in keep if k[3]]))}
+        self.assertAlmostEqual(rows["Li 1s"][0], 0.03, delta=0.002)
+        self.assertEqual(rows["Li 1s"][2], 2)
+        self.assertAlmostEqual(rows["O 1s"][0], 0.780, delta=0.02)
+        self.assertEqual(rows["F 1s"][:2], (1.0, 0.0))
+
+    def test_command_line_saves_and_uses_the_table(self):
+        true = dict(x.PUBLISHED_RSF, **{"Li 1s": 0.03})
+        self.sample("s1", "S1", {"C 1s": 40.0, "F 1s": 30.0, "Li 1s": 30.0}, true)
+        csv = self.path("rsf.csv")
+        import contextlib
+        import io
+        saved = dict(x.RSF)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as o:
+                x.main(["--rsf-from", os.path.join(self.d, "s1"), "--save-rsf", csv])
+            self.assertIn("Li 1s", o.getvalue())
+            self.assertAlmostEqual(x.load_rsf(csv)["Li 1s"], 0.03, delta=0.002)
+            with contextlib.redirect_stdout(io.StringIO()):
+                x.main(["--rsf", csv, os.path.join(self.d, "s1", "S1_C1s")])
+            self.assertAlmostEqual(x.RSF["Li 1s"], 0.03, delta=0.002)
+        finally:
+            x.RSF.clear()
+            x.RSF.update(saved)
+
+    def test_stoichiometry_from_fit_areas_without_a_table(self):
+        lab = {"F 1s": "CaF2", "Ca 2p": "CaF2"}
+        ok = self.sample("o", "S1", {"Ca 2p": 10.0, "F 1s": 20.0}, x.PUBLISHED_RSF, table=False, labels=lab)
+        bad = self.sample("w", "S2", {"Ca 2p": 10.0, "F 1s": 60.0}, x.PUBLISHED_RSF, table=False, labels=lab)
+        self.lacks(texts(x.run(ok))["S1"], "CaF2")
+        self.has(texts(x.run(bad))["S2"], "F:Ca", "CaF2")
 
 
 if __name__ == "__main__":

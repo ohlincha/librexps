@@ -39,6 +39,7 @@ class Region:
         self.correction = None   # charge correction (eV) found in a text export
         self.align = None   # why a text export's fit could not be lined up with its data
         self.from_text, self.path = False, None
+        self.trans = None   # analyser transmission per point (text exports), for quantification
         self.exposure = None   # s per point (dwell × sweeps) when the file gives it; else cps is taken as counts
                                # and the noise is only an estimate
         self.has_fit = any(env[i] is not None and bg[i] is not None and env[i] != bg[i] for i in range(len(be)))
@@ -81,7 +82,10 @@ class Region:
         top = max(y, key=lambda p: p[1])
         half = [b for b, v in y if v >= top[1] / 2]
         area = sum(v for _, v in y) * self.step
-        return {"name": name, "centre": top[0], "height": top[1], "area": area,
+        t = self.trans or [1.0] * len(self.be)   # area divided by the analyser transmission where the file gives it
+        area_t = sum((self.comps[name][i] - self.bg[i]) / (t[i] or 1.0) for i in self.fitted
+                     if self.comps[name][i] is not None) * self.step
+        return {"name": name, "centre": top[0], "height": top[1], "area": area, "area_t": area_t,
                 "fwhm": (max(half) - min(half)) if half else 0.0}
 
 
@@ -174,6 +178,9 @@ def load_text(path, hint=None):
     r.correction = corr if any(env) and problem is None else None   # no fit: unknown (taken from the other regions)
     r.align = problem
     r.path, r.from_text = path, True
+    if "Transmission Value" in cols:
+        t = col("Transmission Value")
+        r.trans = t if all(v and v > 0 for v in t) else None
     dwell, sweeps = finite(meta.get("Dwell Time (s)")), finite(meta.get("Number of sweeps"))
     if dwell and sweeps and dwell > 0 and sweeps > 0:   # counts per point = cps × dwell × sweeps: the true Poisson noise
         r.exposure = dwell * sweeps
@@ -685,6 +692,122 @@ def species_checks(sample, s, regions, out):
                     "Check the oxide assignment, a missing metal, or O from another phase in that window."))
 
 
+# --- relative sensitivity factors (Kratos AXIS library scale, F 1s = 1.000; whole doublets for 2p/3d/4f) -------------
+# C 1s, N 1s, O 1s, F 1s, B 1s, S 2p, P 2p, Cl 2p: "Kratos Library" row of Table 2 in Phys. Chem. Chem. Phys. 2014, 16,
+#   15278 (https://pubs.rsc.org/en/content/articlelanding/2014/cp/c4cp01901f); C 1s 0.278 also in the University of
+#   Maryland SAC CasaXPS workflow (https://sac.umd.edu/workflow-for-xps-analysis/).
+# K, Ca, Ti, V, Mn, Fe, Co, Ni, Cu 2p, Nb 3d, Cd 3d, W 4f, Bi 4f: Table 1 of "Relative Sensitivity Factors" for
+#   CasaXPS / Kratos Supra, Ultra, Nova, XPS Reference Pages (http://www.xpsfitting.com/2009/04/relative-sensitivity-factors-rsf.html).
+# Not confirmed from a citable source (no published value used): Li 1s, Na 1s, Al 2p, Si 2p. Estimate them from
+#   your own data with --rsf-from, or give a table with --rsf.
+PUBLISHED_RSF = {"C 1s": 0.278, "N 1s": 0.477, "O 1s": 0.780, "F 1s": 1.000, "B 1s": 0.159, "S 2p": 0.668,
+                 "P 2p": 0.486, "Cl 2p": 0.891, "K 2p": 1.466, "Ca 2p": 1.833, "Ti 2p": 2.001, "V 2p": 2.116,
+                 "Mn 2p": 2.659, "Fe 2p": 2.957, "Co 2p": 3.590, "Ni 2p": 4.044, "Cu 2p": 5.321, "Nb 3d": 2.921,
+                 "Cd 3d": 6.623, "W 4f": 3.523, "Bi 4f": 9.140}
+RSF = dict(PUBLISHED_RSF)   # the table in use; --rsf FILE replaces entries
+
+
+def load_rsf(path):
+    """CSV 'line,rsf[,...]' (as written by --save-rsf) -> {line: rsf}"""
+    import csv
+    out = {}
+    with open(path, newline="") as f:
+        for row in csv.reader(f):
+            if len(row) >= 2 and finite(row[1]) and is_line(row[0]):
+                out[" ".join(row[0].split()[:2])] = float(row[1])
+    return out
+
+
+def line_areas(regions, fit, use_t=True):
+    """{orbital: summed component area (÷ transmission where known)} over a sample's first scan of each region"""
+    out = {}
+    for r in regions:
+        if r.name != base(r.name):
+            continue
+        for c in fit.get(r.name, []):
+            orb = orbital(c["name"], r.name)
+            out[orb] = out.get(orb, 0.0) + (c["area_t"] if use_t else c["area"])
+    return out
+
+
+def table_atpct(s):
+    """{orbital: at.% summed over the table's rows of that line}"""
+    out = {}
+    for line, rows in s["lines"].items():
+        v = [ac for _, ac, _ in rows if ac is not None]
+        if v:
+            orb = " ".join(line.split()[:2])
+            out[orb] = out.get(orb, 0.0) + sum(v)
+    return out
+
+
+def quantify(areas, rsf):
+    """at.% from line areas and sensitivity factors; lines without a factor are left out"""
+    x = {l: a / rsf[l] for l, a in areas.items() if l in rsf and a > 0}
+    tot = sum(x.values())
+    return {l: 100 * v / tot for l, v in x.items()} if tot else {}
+
+
+def compare_quant(sample, s, regions, fit, out, tol=0.25):
+    """the table's at.% against the fit areas divided by the sensitivity factors in use"""
+    have = table_atpct(s)
+    areas = {l: a for l, a in line_areas(regions, fit).items() if l in have}
+    calc = quantify(areas, RSF)
+    common = [l for l in calc if have.get(l)]
+    if len(common) < 2:
+        return
+    tt = sum(have[l] for l in common)
+    tc = sum(calc[l] for l in common)
+    bad = []
+    for l in common:
+        a, b = 100 * have[l] / tt, 100 * calc[l] / tc
+        if abs(a - b) > 0.5 and abs(a - b) > tol * max(a, b):
+            bad.append(f"{l} table {a:.1f} %, areas/RSF {b:.1f} %")
+    if bad:
+        missing = sorted(set(areas) - set(RSF))
+        out.append(("Warning", f"{sample} quantification", "At.% differs from the fit areas over the sensitivity factors "
+                    f"(by more than {100 * tol:.0f} %): " + "; ".join(bad) + "."
+                    + (f" No factor for {', '.join(missing)}: left out." if missing else ""),
+                    "Check which areas, factors and transmission correction the table used; recompute from the final fit."))
+
+
+def estimate_rsf(samples, ref="F 1s", use_t=True):
+    """RSF per line from fit areas and the table's at.% (area / at.% ∝ RSF), each sample scaled so that the
+    reference line has its published value (C 1s when a sample has no reference line).
+    samples: [(title, regions, fit, table entry)] -> {line: [(title, rsf)]}"""
+    est = {}
+    for title, regions, fit, s in samples:
+        have = table_atpct(s)
+        areas = line_areas(regions, fit, use_t)
+        raw = {l: areas[l] / have[l] for l in have if areas.get(l, 0) > 0 and have[l] > 0}
+        r0 = ref if ref in raw else "C 1s" if "C 1s" in raw else None
+        if r0 is None or r0 not in RSF:
+            continue
+        for l, v in raw.items():
+            est.setdefault(l, []).append((title, v / raw[r0] * RSF[r0]))
+    return est
+
+
+def rsf_table(est):
+    """[(line, mean, sd, n, published)] sorted by line"""
+    rows = []
+    for l in sorted(est):
+        v = [x for _, x in est[l]]
+        m = sum(v) / len(v)
+        sd = (sum((x - m) ** 2 for x in v) / (len(v) - 1)) ** 0.5 if len(v) > 1 else 0.0
+        rows.append((l, m, sd, len(v), PUBLISHED_RSF.get(l)))
+    return rows
+
+
+def save_rsf(path, rows):
+    import csv
+    with open(path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["line", "rsf", "sd", "n", "published"])
+        for l, m, sd, n, pub in rows:
+            w.writerow([l, f"{m:.4g}", f"{sd:.3g}", n, "" if pub is None else pub])
+
+
 def report(path, out):
     order = {"Stop": 0, "Warning": 1, "Note": 2}
     out.sort(key=lambda f: order[f[0]])
@@ -718,9 +841,33 @@ def matches(sample, path):
     return bool(want) and any("".join(words[k:]) == want for k in range(len(words)))
 
 
-def run(paths):
-    """[(title, findings)] for each sample, then 'Across files'. A file that cannot be read gets its own report."""
-    paths, results = list(paths), []
+def expand(paths):
+    """folders become the fit exports, text exports and tables in them (and below); other files are skipped"""
+    out = []
+    for p in paths:
+        if not os.path.isdir(p):
+            out.append(p)
+            continue
+        for d, _, names in sorted(os.walk(p)):
+            for n in sorted(names):
+                f = os.path.join(d, n)
+                if n.lower().endswith((".xlsx", ".xlsm")) and not n.startswith("~$"):
+                    out.append(f)
+                elif "." not in n or n.lower().endswith(".txt"):
+                    try:
+                        with open(f, encoding="utf-8", errors="replace") as h:
+                            head = h.readline()
+                    except OSError:
+                        continue
+                    if head.startswith("Dataset") and "survey" not in n.lower() and not head.startswith("Dataset wide"):
+                        out.append(f)
+    return out
+
+
+def run(paths, keep=None):
+    """[(title, findings)] for each sample, then 'Across files'. A file that cannot be read gets its own report.
+    keep: a list that receives (title, regions, fit, table entry or None) per sample"""
+    paths, results = expand(paths), []
     files, groups, summaries = {}, {}, {}
     for p in list(paths):
         if p.lower().endswith((".xlsx", ".xlsm")):
@@ -734,7 +881,7 @@ def run(paths):
                 why = "neither a fit export (no sheet with 'Binding energy (eV)', 'Spectrum', 'Background') nor a summary table"
             paths.remove(p)
             if table:
-                summaries.update(table)
+                summaries.update({(os.path.dirname(os.path.abspath(p)), k): v for k, v in table.items()})
             else:
                 results.append((p, [("Stop", "file", f"Not read: {why}.", "Give the facility's fit export or the summary table.")]))
     for p in paths:   # text exports come one region per file: a sample's files make one report
@@ -782,10 +929,29 @@ def run(paths):
             out.append(("Note", "charge correction", f"All regions corrected by {sum(corr.values()) / len(corr):+.1f} eV.", "Report the reference used (e.g. C 1s 284.8 eV)."))
         ladders(fit, out)
         overlaps(regions, labels, out)
-        match = max((k for k in summaries if matches(k, p)), key=lambda k: len(norm(k)), default=None)
+        here = os.path.dirname(os.path.abspath(p))
+        cands = [k for k in summaries if matches(k[1], p)]
+        near = [k for k in cands if here.startswith(k[0])]   # a table in the same folder tree first
+        match = max(near or cands, key=lambda k: len(norm(k[1])), default=None)
         if match:
-            compare_summary(match, summaries[match], regions, fit, out)
-            species_checks(match, summaries[match], regions, out)
+            compare_summary(match[1], summaries[match], regions, fit, out)
+            species_checks(match[1], summaries[match], regions, out)
+            compare_quant(match[1], summaries[match], regions, fit, out)
+        else:   # no table: stoichiometry from the fit areas and the sensitivity factors
+            at = quantify(line_areas(regions, fit), RSF)
+            fake = {"lines": {}, "absent": set(), "traces": set(), "shift": None}
+            for r in regions:
+                if r.name != base(r.name):
+                    continue
+                cs = fit.get(r.name, [])
+                for c in cs:
+                    orb = orbital(c["name"], r.name)
+                    tot = sum(o["area_t"] for o in cs if orbital(o["name"], r.name) == orb)
+                    if orb in at and tot > 0:
+                        fake["lines"].setdefault(orb, []).append((c["centre"], at[orb] * c["area_t"] / tot, tag(c["name"], orb)))
+            species_checks("fit areas", fake, regions, out)
+        if keep is not None:
+            keep.append((p, regions, fit, summaries[match] if match else None))
         results.append((p, out))
         name = os.path.basename(p)
         files[name if name not in files else p] = fit
@@ -796,10 +962,38 @@ def run(paths):
     return results
 
 
-def main(paths):
-    for title, out in run(paths):
+def main(argv):
+    import argparse
+    ap = argparse.ArgumentParser(prog="librexps.py", description="Checks XPS peak fits; estimates sensitivity factors.")
+    ap.add_argument("paths", nargs="*", help="fit exports, text exports, summary tables, or folders of them")
+    ap.add_argument("--rsf", metavar="FILE", help="sensitivity factors to use (CSV line,rsf), replacing the published ones")
+    ap.add_argument("--rsf-from", nargs="+", metavar="PATH", help="estimate sensitivity factors from fit files and their "
+                    "summary tables (files or folders, any number of sessions) and print them")
+    ap.add_argument("--ref", default="F 1s", help="line that keeps its published factor when estimating (default F 1s)")
+    ap.add_argument("--save-rsf", metavar="FILE", help="write the estimated factors as CSV (use later with --rsf)")
+    ap.add_argument("--no-transmission", action="store_true", help="estimate from areas not divided by the transmission")
+    a = ap.parse_args(argv)
+    if a.rsf:
+        RSF.update(load_rsf(a.rsf))
+    if a.rsf_from:
+        keep = []
+        run(a.rsf_from, keep)
+        est = estimate_rsf([k for k in keep if k[3]], a.ref, not a.no_transmission)
+        rows = rsf_table(est)
+        print(f"Sensitivity factors from {len({k[0] for k in keep if k[3]})} samples (reference {a.ref} = {RSF.get(a.ref)})")
+        print(f"  {'line':7} {'estimate':>9} {'± sd':>7} {'n':>3} {'published':>9}")
+        for l, m, sd, n, pub in rows:
+            print(f"  {l:7} {m:9.3f} {sd:7.3f} {n:3d} {'' if pub is None else f'{pub:9.3f}':>9}")
+        if a.save_rsf:
+            save_rsf(a.save_rsf, rows)
+        if not a.paths:
+            return
+    if not a.paths:
+        ap.print_help()
+        return
+    for title, out in run(a.paths):
         report(title, out)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:] or sys.exit(__doc__))
+    main(sys.argv[1:])

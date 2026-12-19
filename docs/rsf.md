@@ -1,0 +1,28 @@
+# Relative sensitivity factors
+
+LibreXPS quantifies fitted areas as at.% ∝ (area ÷ transmission) ÷ RSF, on the Kratos AXIS library scale
+(F 1s = 1.000; 2p, 3d and 4f factors are for the whole doublet).
+
+## Published values used (`PUBLISHED_RSF` in librexps.py)
+
+| Line | RSF | Source |
+|---|---|---|
+| C 1s, N 1s, O 1s, F 1s, B 1s, S 2p, P 2p, Cl 2p | 0.278, 0.477, 0.780, 1.000, 0.159, 0.668, 0.486, 0.891 | "Kratos Library" row of Table 2, Phys. Chem. Chem. Phys. 2014, 16, 15278 ([link](https://pubs.rsc.org/en/content/articlelanding/2014/cp/c4cp01901f)); C 1s 0.278 also in the [UMD SAC CasaXPS workflow](https://sac.umd.edu/workflow-for-xps-analysis/) |
+| K 2p, Ca 2p, Ti 2p, V 2p, Mn 2p, Fe 2p, Co 2p, Ni 2p, Cu 2p | 1.466, 1.833, 2.001, 2.116, 2.659, 2.957, 3.590, 4.044, 5.321 | Table 1, [XPS Reference Pages: Relative Sensitivity Factors](http://www.xpsfitting.com/2009/04/relative-sensitivity-factors-rsf.html) (CasaXPS / Kratos Supra, Ultra, Nova) |
+| Nb 3d, Cd 3d, W 4f, Bi 4f | 2.921, 6.623, 3.523, 9.140 | same Table 1 |
+| Li 1s, Na 1s, Al 2p, Si 2p | — | no citable published value found; estimate them (below) or give them with `--rsf` |
+
+Transmission: the facility's text exports give the spectrum in cps *not* corrected for the analyser
+transmission and a `Transmission Value` column. Dividing the areas by it reproduces the analyst's at.% to
+within 1 % (without it the factors scatter by 5-25 %), so the instrument software quantifies area ÷ T ÷ RSF.
+The .xlsx fit exports tested reproduce their tables without a transmission column: their areas are taken as
+already corrected.
+
+## Estimating factors from your own data
+
+    python3 librexps.py --rsf-from FOLDER [FOLDER ...] [--ref "F 1s"] [--save-rsf rsf.csv]
+    python3 librexps.py --rsf rsf.csv FIT ...
+
+For every sample with a summary table, area ÷ table at.% is proportional to the factor the table used; each
+sample is scaled so the reference line keeps its published value (C 1s when the sample has no F 1s).
+
