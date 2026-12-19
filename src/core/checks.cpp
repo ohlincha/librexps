@@ -1,0 +1,325 @@
+#include "core/checks.h"
+
+#include <QRegularExpression>
+#include <QSet>
+#include <algorithm>
+
+namespace xps {
+
+// spin-orbit splitting (eV) and area ratio; checked against the Thermo Fisher XPS reference pages
+const QMap<QString, Doublet> &doubletTable() {
+    static const QMap<QString, Doublet> t{
+        {"P 2p", {0.84, 0.5}}, {"Al 2p", {0.44, 0.5}}, {"Si 2p", {0.61, 0.5}}, {"S 2p", {1.18, 0.5}},
+        {"Cu 2p", {19.8, 0.5}}, {"Fe 2p", {13.1, 0.5}}, {"Ni 2p", {17.3, 0.5}}, {"Co 2p", {15.0, 0.5}},
+        {"Mn 2p", {11.6, 0.5}}, {"V 2p", {7.4, 0.5}}, {"Ti 2p", {5.7, 0.5}}, {"Nb 3d", {2.78, 0.667}},
+        {"W 4f", {2.17, 0.75}}, {"Bi 4f", {5.3, 0.75}}, {"Cd 3d", {6.8, 0.667}}, {"K 2p", {2.8, 0.5}}};
+    return t;
+}
+
+namespace {
+const QSet<QString> kElements = [] {
+    QSet<QString> s;
+    for (const QString &e : QStringLiteral("H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga "
+                                           "Ge As Se Br Rb Sr Y Zr Nb Mo Ru Rh Pd Ag Cd In Sn Sb Te I Cs Ba La Ce Hf Ta W Re Ir "
+                                           "Pt Au Hg Pb Bi").split(QLatin1Char(' ')))
+        s.insert(e);
+    return s;
+}();
+
+void add(QVector<Finding> &out, Finding::Level l, const QString &where, const QString &what, const QString &todo) {
+    out.append(Finding{l, where, what, todo});
+}
+
+QString orbital(const QString &comp, const QString &region) {   // 'K 2p 3/2' in a C 1s window -> K 2p
+    static const QRegularExpression re(QStringLiteral("^([A-Z][a-z]?\\s+\\d[spdf])(\\s|$)"));
+    const auto m = re.match(comp);
+    return m.hasMatch() && kElements.contains(m.captured(1).section(QLatin1Char(' '), 0, 0).trimmed())
+               ? m.captured(1).simplified() : base(region);
+}
+
+struct Pairs { QVector<QPair<int, int>> pairs; QVector<int> lone; };
+
+// per orbital: named pairs (3/2+1/2, 5/2+3/2, 7/2+5/2) matched one to one, unnamed neighbours in BE order
+QMap<QString, Pairs> doublets(const QVector<Component> &cs, const QString &region) {
+    QMap<QString, QVector<int>> groups;
+    for (int i = 0; i < cs.size(); ++i) groups[orbital(cs[i].name, region)] << i;
+    QMap<QString, Pairs> out;
+    for (auto g = groups.cbegin(); g != groups.cend(); ++g) {
+        const QString orb = g.key();
+        if (!doubletTable().contains(orb)) continue;
+        const double split = doubletTable()[orb].split, win = std::max(1.5, 0.25 * split);
+        const QChar l = orb.back();
+        const QString j1 = l == 'p' ? "3/2" : l == 'd' ? "5/2" : "7/2", j2 = l == 'p' ? "1/2" : l == 'd' ? "3/2" : "5/2";
+        auto tail = [&](int i) { return cs[i].name.startsWith(orb) ? cs[i].name.mid(orb.size()) : cs[i].name; };
+        QVector<int> mains, parts, freeIdx;
+        for (int i : g.value()) {
+            if (tail(i).contains(j1)) mains << i;
+            else if (tail(i).contains(j2)) parts << i;
+            else freeIdx << i;
+        }
+        struct C { double d; int a, b; };
+        QVector<C> cand;
+        for (int a : mains)
+            for (int b : parts)
+                if (std::abs(cs[b].centre - cs[a].centre - split) <= win) cand << C{std::abs(cs[b].centre - cs[a].centre - split), a, b};
+        std::sort(cand.begin(), cand.end(), [](const C &x, const C &y) { return x.d < y.d; });
+        Pairs p;
+        QSet<int> used;
+        for (const C &c : cand)
+            if (!used.contains(c.a) && !used.contains(c.b)) p.pairs << qMakePair(c.a, c.b), used << c.a << c.b;
+        for (int a : mains)
+            if (!used.contains(a)) p.lone << a;
+        std::sort(freeIdx.begin(), freeIdx.end(), [&](int x, int y) { return cs[x].centre < cs[y].centre; });
+        for (int j = 0; j + 1 < freeIdx.size();) {
+            const int a = freeIdx[j], b = freeIdx[j + 1];
+            if (cs[b].centre > cs[a].centre && std::abs(cs[b].centre - cs[a].centre - split) <= win) p.pairs << qMakePair(a, b), j += 2;
+            else ++j;
+        }
+        out[orb] = p;
+    }
+    return out;
+}
+
+QString f1(double v) { return QString::number(v, 'f', 1); }
+
+void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Finding> &out) {
+    const QVector<int> fit = r.fitted();
+    if (fit.isEmpty()) return;
+    double net = 0;
+    for (int i : fit) net += r.spec[i] - r.bg[i];
+    net *= r.step;
+    QVector<Region::Lump> found = r.lumps();
+    double left = 0;
+    for (const auto &l : found) left += l.area;
+    std::sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.area > b.area; });
+    QStringList w;
+    for (int k = 0; k < std::min(3, int(found.size())); ++k) w << QStringLiteral("%1 eV (%2σ)").arg(f1(found[k].be)).arg(found[k].z, 0, 'f', 0);
+    const QString where = w.join(QStringLiteral(", "));
+    if (!r.hasFit()) {
+        if (!found.isEmpty())
+            add(out, Finding::Warning, r.name, QStringLiteral("Measured but not fitted, and it holds a peak above the noise: %1.").arg(where),
+                QStringLiteral("Fit it or say what it is; 'below detection limit' does not apply to a peak this clear."));
+        else add(out, Finding::Note, r.name, QStringLiteral("Measured, not fitted; no peak above the noise."), QStringLiteral("Report as below detection limit."));
+        return;
+    }
+    if (net > 0 && left / net > 0.08)
+        add(out, Finding::Warning, r.name, QStringLiteral("%1 % of the signal above background is not fitted (at %2).").arg(100 * left / net, 0, 'f', 0).arg(where),
+            QStringLiteral("Add the missing component or explain why it is left out; the quantification misses it."));
+    if (std::isfinite(r.exposure) && !comps.isEmpty() && net > 0) {
+        int i = fit[0];
+        for (int q : fit)
+            if (r.env[q] - r.bg[q] > r.env[i] - r.bg[i]) i = q;
+        const double snr = (r.env[i] - r.bg[i]) / r.sigma(i);
+        double var = 0;
+        for (int q : fit) var += r.sigma(q) * r.sigma(q);
+        const double err = std::sqrt(var) * r.step / net;
+        if (snr < 10)
+            add(out, Finding::Warning, r.name,
+                QStringLiteral("Weak signal: the main peak is %1× the counting noise per point; the area is ±%2 %%3")
+                    .arg(snr, 0, 'f', 0).arg(100 * err, 0, 'f', 0)
+                    .arg(comps.size() > 2 ? QStringLiteral(" and the fit follows the noise with %1 components.").arg(comps.size()) : QStringLiteral(".")),
+                QStringLiteral("Count longer (more sweeps) before fitting; otherwise report it as a trace with one doublet and fixed widths."));
+    }
+    const int dof = std::max(1, int(fit.size()) - 3 * int(comps.size()));
+    double chi = 0;
+    for (int i : fit) chi += (r.spec[i] - r.env[i]) * (r.spec[i] - r.env[i]) / (r.sigma(i) * r.sigma(i));
+    chi /= dof;
+    if (chi > 4)
+        add(out, Finding::Warning, r.name,
+            QStringLiteral("Residual %1× the counting noise (reduced χ² %2%3).").arg(std::sqrt(chi), 0, 'f', 1).arg(chi, 0, 'f', 1)
+                .arg(std::isfinite(r.exposure) ? QString() : QStringLiteral("; noise estimated from cps, the file gives no counting time")),
+            QStringLiteral("Look at the residual: a missing or misplaced component, or a wrong background."));
+    double lo = INFINITY, hi = -INFINITY;
+    for (int i : fit) lo = std::min(lo, r.be[i]), hi = std::max(hi, r.be[i]);
+    for (const Component &c : comps)
+        if (c.centre <= lo + 2 * r.step || c.centre >= hi - 2 * r.step)
+            add(out, Finding::Stop, r.name,
+                QStringLiteral("Component %1 peaks at the edge of the fitted window (%2 eV): its position and area are set by the window, not by the data.").arg(c.name, f1(c.centre)),
+                QStringLiteral("Remove it or widen the measured window."));
+    if (comps.size() > 6)
+        add(out, Finding::Warning, r.name, QStringLiteral("%1 components.").arg(comps.size()),
+            QStringLiteral("Use the fewest components the residual needs; tie widths and doublets."));
+    const auto ds = doublets(comps, base(r.name));
+    for (auto it = ds.cbegin(); it != ds.cend(); ++it) {
+        const Doublet d = doubletTable()[it.key()];
+        for (const auto &pr : it.value().pairs) {
+            const Component &a = comps[pr.first], &b = comps[pr.second];
+            const double gap = b.centre - a.centre, ratio = a.area ? b.area / a.area : 0;
+            const bool loose = it.key() == QLatin1String("V 2p");   // 2p1/2 broadened (Coster-Kronig)
+            if (std::abs(gap - d.split) > std::max(0.15, 0.05 * d.split) || (std::abs(ratio - d.ratio) > 0.15 && !(loose && ratio > 0.35 && ratio < 0.8)))
+                add(out, Finding::Warning, r.name,
+                    QStringLiteral("Doublet %1/%2: splitting %3 eV (expected %4), area ratio %5 (expected %6).")
+                        .arg(a.name, b.name).arg(gap, 0, 'f', 2).arg(d.split).arg(ratio, 0, 'f', 2).arg(d.ratio, 0, 'f', 2),
+                    QStringLiteral("Constrain splitting and ratio in the fit."));
+        }
+        for (int a : it.value().lone)
+            if (lo + r.step <= comps[a].centre + d.split && comps[a].centre + d.split <= hi - r.step)
+                add(out, Finding::Warning, r.name,
+                    QStringLiteral("%1 has no spin-orbit partner, though %2 eV is in the window.").arg(comps[a].name, f1(comps[a].centre + d.split)),
+                    QStringLiteral("Fit every component as a doublet with fixed splitting and ratio."));
+    }
+    if (base(r.name) == QLatin1String("Cu 2p") && lo <= 940 && hi >= 946) {
+        double sat = 0, var = 0;
+        for (int i : fit)
+            if (r.be[i] >= 940 && r.be[i] <= 946) sat += r.spec[i] - r.bg[i], var += r.sigma(i) * r.sigma(i);
+        if (std::any_of(comps.cbegin(), comps.cend(), [](const Component &c) { return c.centre > 933.5 && c.centre < 950; }) && sat <= 3 * std::sqrt(var))
+            add(out, Finding::Warning, r.name, QStringLiteral("A Cu²⁺ component without shake-up satellites (940-946 eV)."),
+                QStringLiteral("Cu²⁺ needs satellites; without them the component is not Cu²⁺."));
+    }
+}
+
+void ladders(const QMap<QString, QVector<Component>> &fit, QVector<Finding> &out) {
+    QMap<QString, QVector<double>> lines;
+    for (auto it = fit.cbegin(); it != fit.cend(); ++it) {
+        QSet<int> skip;
+        for (const auto &p : doublets(it.value(), it.key())) for (const auto &pr : p.pairs) skip << pr.second;
+        QVector<double> v;
+        for (int i = 0; i < it.value().size(); ++i)
+            if (!skip.contains(i)) v << it.value()[i].centre;
+        std::sort(v.begin(), v.end());
+        lines[it.key()] = v;
+    }
+    struct G { double g; QString n; };
+    QVector<G> gaps;
+    for (auto it = lines.cbegin(); it != lines.cend(); ++it)
+        for (int a = 0; a < it.value().size(); ++a)
+            for (int b = a + 1; b < it.value().size(); ++b) {
+                const double d = it.value()[b] - it.value()[a];
+                if (d > 0.8 && d < 4) gaps << G{d, it.key()};
+            }
+    auto rungs = [&](const QString &n, double g) {
+        const auto &c = lines[n];
+        for (int a = 0; a < c.size(); ++a)
+            for (int b = a + 1; b < c.size(); ++b)
+                for (int d = b + 1; d < c.size(); ++d)
+                    if (std::abs(c[b] - c[a] - g) <= 0.2 && std::abs(c[d] - c[b] - g) <= 0.2) return true;
+        return false;
+    };
+    int bestL = -1, bestH = -1;
+    QStringList bestHit;
+    double bestMean = 0;
+    for (const G &x : gaps) {
+        QSet<QString> hit;
+        double s = 0;
+        int n = 0;
+        for (const G &y : gaps)
+            if (std::abs(y.g - x.g) <= 0.2) hit << y.n, s += y.g, ++n;
+        if (hit.size() < 3) continue;
+        int nl = 0;
+        for (const QString &h : hit) nl += rungs(h, x.g);
+        if (nl > bestL || (nl == bestL && hit.size() > bestH)) {
+            bestL = nl, bestH = hit.size(), bestMean = s / n;
+            bestHit = QStringList(hit.cbegin(), hit.cend());
+            bestHit.sort();
+        }
+    }
+    if (bestL < 0) return;
+    if (bestL >= 2)
+        add(out, Finding::Stop, bestHit.join(QStringLiteral(", ")),
+            QStringLiteral("Components repeat about %1 eV apart in %2 regions, as ladders of three or more in %3: the same pattern in every element points to differential charging, not chemistry.")
+                .arg(f1(bestMean)).arg(bestH).arg(bestL),
+            QStringLiteral("Measure again with charge neutralisation (or a thinner/grounded sample); do not report the replicas as species."));
+    else
+        add(out, Finding::Note, bestHit.join(QStringLiteral(", ")), QStringLiteral("Components about %1 eV apart in %2 regions.").arg(f1(bestMean)).arg(bestH),
+            QStringLiteral("If the same species appears twice at this spacing, suspect differential charging."));
+}
+}  // namespace
+
+void checkSample(Sample *s) {
+    QVector<Finding> &out = s->findings;
+    out.clear();
+    QMap<QString, QVector<Component>> fit;
+    for (const Region &r : s->regions) {
+        const QVector<Component> comps = r.components();
+        checkRegion(r, comps, out);
+        fit[r.name] = comps;
+        if (!r.alignProblem.isEmpty())
+            add(out, r.alignProblem.startsWith(QLatin1String("offset taken")) ? Finding::Note : Finding::Warning, r.name,
+                QStringLiteral("Fit and data: %1.").arg(r.alignProblem), QStringLiteral("Check the region's charge correction by eye."));
+    }
+    // one sample, one charge correction
+    QMap<QString, double> corr;
+    for (const Region &r : s->regions)
+        if (std::isfinite(r.correction)) corr[r.name] = r.correction;
+    if (corr.size() > 1) {
+        double lo = INFINITY, hi = -INFINITY, sum = 0;
+        for (double v : corr) lo = std::min(lo, v), hi = std::max(hi, v), sum += v;
+        if (hi - lo > 0.25) {
+            QStringList l;
+            for (auto it = corr.cbegin(); it != corr.cend(); ++it) l << QStringLiteral("%1 %2").arg(it.key()).arg(it.value(), 0, 'f', 1);
+            add(out, Finding::Warning, QStringLiteral("charge correction"),
+                QStringLiteral("The regions of one sample are corrected by different amounts (%1 eV).").arg(l.join(QStringLiteral(", "))),
+                QStringLiteral("One sample takes one correction; different shifts mean differential charging or a region referenced on its own."));
+        } else
+            add(out, Finding::Note, QStringLiteral("charge correction"), QStringLiteral("All regions corrected by %1 eV.").arg(sum / corr.size(), 0, 'f', 1),
+                QStringLiteral("Report the reference used (e.g. C 1s 284.8 eV)."));
+    }
+    ladders(fit, out);
+    // overlaps: lines of one element in another region's window
+    QSet<QString> names, present;
+    for (const Region &r : s->regions) names << base(r.name), present << r.name.section(QLatin1Char(' '), 0, 0);
+    for (const QString &l : s->surveyLabels) present << l.section(QLatin1Char(' '), 0, 0);
+    struct O { const char *el, *region, *why; };
+    for (const O &o : {O{"Fe", "Li 1s", "Fe 3p (~53-56 eV) lies under Li 1s: fit Fe 3p with its area fixed from Fe 2p"},
+                       O{"Mn", "Li 1s", "Mn 3p (~48-50 eV) lies near Li 1s"}, O{"Co", "Li 1s", "Co 3p (~60-61 eV) lies near Li 1s"},
+                       O{"Ni", "Li 1s", "Ni 3p (~67-68 eV) lies near Li 1s"}, O{"F", "Ni 2p", "F KLL (Al Kα, ~830-870 eV BE) lies on Ni 2p"}})
+        if (names.contains(QLatin1String(o.region)) && present.contains(QLatin1String(o.el)))
+            add(out, Finding::Note, QLatin1String(o.region), QLatin1String(o.why) + QLatin1Char('.'), QStringLiteral("Check the fit allows for it."));
+    std::stable_sort(out.begin(), out.end(), [](const Finding &a, const Finding &b) { return a.level < b.level; });
+}
+
+QVector<Finding> checkAcross(const QVector<Sample> &samples) {
+    QVector<Finding> out;
+    for (int x = 0; x < samples.size(); ++x)
+        for (int y = x + 1; y < samples.size(); ++y) {
+            const Sample &a = samples[x], &b = samples[y];
+            QMap<QString, QPair<double, double>> shifts;   // region -> (shift, BE in a)
+            for (const Region &ra : a.regions)
+                for (const Region &rb : b.regions) {
+                    if (ra.name != rb.name) continue;
+                    const auto ca = ra.components(), cb = rb.components();
+                    if (ca.isEmpty() || cb.isEmpty()) continue;
+                    const Component *ma = &ca[0];
+                    for (const Component &c : ca) if (c.area > ma->area) ma = &c;
+                    const Component *mb = nullptr;
+                    for (const Component &c : cb) if (c.name == ma->name) mb = &c;
+                    if (!mb) for (const Component &c : cb) if (!mb || std::abs(c.centre - ma->centre) < std::abs(mb->centre - ma->centre)) mb = &c;
+                    if (std::abs(mb->centre - ma->centre) <= 2.0) shifts[ra.name] = {mb->centre - ma->centre, ma->centre};
+                }
+            QSet<QString> done;
+            const QStringList keys = shifts.keys();
+            for (const QString &n : keys) {
+                const double s0 = shifts[n].first;
+                QStringList group;
+                for (const QString &m : keys) if (std::abs(shifts[m].first - s0) < 0.15) group << m;
+                if (std::abs(s0) <= 0.3 || group.size() < 2 || done.contains(group.join('|'))) continue;
+                done << group.join('|');
+                QStringList moves, rest;
+                for (const QString &m : group) moves << QStringLiteral("%1 %2").arg(m).arg(shifts[m].first, 0, 'f', 1);
+                for (const QString &m : keys) if (!group.contains(m)) rest << QStringLiteral("%1 %2").arg(m).arg(shifts[m].first, 0, 'f', 1);
+                const QString gap = f1(shifts[group[1]].second - shifts[group[0]].second);
+                const QString ab = QStringLiteral("%1 → %2").arg(a.name, b.name);
+                if (rest.isEmpty())
+                    add(out, Finding::Warning, group.join(", "),
+                        QStringLiteral("%1: every common region moves the same (%2 eV); the gaps between them stay (e.g. %3–%4 %5 eV): a rigid shift (charge referencing), not a new species.")
+                            .arg(ab, moves.join(", "), group[0], group[1], gap),
+                        QStringLiteral("Reference both samples the same way before assigning a shift to chemistry."));
+                else
+                    add(out, Finding::Warning, group.join(", "),
+                        QStringLiteral("%1: %2 eV move together (gap %3–%4 %5 eV stays) while %6 eV do not: one phase shifted as a whole (differential charging or referencing), not new species in it.")
+                            .arg(ab, moves.join(", "), group[0], group[1], gap, rest.join(", ")),
+                        QStringLiteral("Check with neutraliser settings and a common reference before assigning these shifts to chemistry."));
+            }
+            for (int i = 0; i < keys.size(); ++i)
+                for (int j = i + 1; j < keys.size(); ++j) {
+                    const double s1 = shifts[keys[i]].first, s2 = shifts[keys[j]].first;
+                    if (std::abs(s1 - s2) > 0.3 && std::min(std::abs(s1), std::abs(s2)) < 0.1)
+                        add(out, Finding::Note, keys[i] + ", " + keys[j],
+                            QStringLiteral("%1 → %2: %3 moves %4 eV, %5 %6 eV.").arg(a.name, b.name, keys[i]).arg(s1, 0, 'f', 1).arg(keys[j]).arg(s2, 0, 'f', 1),
+                            QStringLiteral("One line moving while another stays can be differential charging; check with neutraliser settings."));
+                }
+        }
+    return out;
+}
+
+}  // namespace xps

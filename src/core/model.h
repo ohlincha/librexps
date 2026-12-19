@@ -1,0 +1,51 @@
+#pragma once
+// LibreXPS data: one region (spectrum, background, fitted components, envelope) and the findings about it.
+// Components and envelope are absolute (background included); a missing point is NaN.
+#include <QMap>
+#include <QString>
+#include <QStringList>
+#include <QVector>
+#include <cmath>
+
+namespace xps {
+
+struct Component {
+    QString name;
+    double centre = NAN, height = 0, area = 0, areaT = 0, fwhm = 0;   // areaT: area ÷ analyser transmission
+};
+
+struct Region {
+    QString name, path, sample;
+    QVector<double> be, spec, bg, env, trans;
+    QVector<QPair<QString, QVector<double>>> comps;   // in file order
+    double step = 0.1;
+    double correction = NAN;   // charge correction found in a text export (eV)
+    QString alignProblem;
+    double exposure = NAN;     // s per point (dwell × sweeps); NaN: cps taken as counts (noise estimated)
+    bool fromText = false;
+
+    QVector<int> fitted() const;   // points with spectrum, background and envelope
+    bool hasFit() const;
+    double sigma(int i) const;     // counting noise of point i (cps)
+    Component component(int k) const;
+    QVector<Component> components() const;
+    struct Lump { double be, area, z; };
+    QVector<Lump> lumps() const;   // stretches above the fit beyond the noise
+};
+
+struct Finding {
+    enum Level { Stop, Warning, Note } level = Note;
+    QString where, what, todo;
+};
+
+struct Sample {
+    QString name;
+    QVector<Region> regions;
+    QStringList surveyLabels;
+    QVector<Finding> findings;
+    QString verdict() const;   // Not reportable / Usable, with care / Usable
+};
+
+QString base(const QString &region);   // without the " (2)" of a second scan
+
+}  // namespace xps
