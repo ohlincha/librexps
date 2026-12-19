@@ -192,15 +192,16 @@ def load(path):
         r = load_text(path)
         return [r], []
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    sheets = [(ws.title, list(ws.iter_rows(values_only=True))) for ws in wb.worksheets]
+    wb.close()   # read-only workbooks keep the file open (Windows cannot delete it then)
     regions, survey_labels = [], []
-    for ws in wb.worksheets:
-        rows = list(ws.iter_rows(values_only=True))
+    for title, rows in sheets:
         head = next((r for r in rows if r and isinstance(r[0], str) and r[0].strip() == "Binding energy (eV)"), None)
         if head is None:
             continue
         hi = rows.index(head)
         head = [c.strip() if isinstance(c, str) else c for c in head]
-        if ws.title.lower().startswith("survey") or "Background" not in head:
+        if title.lower().startswith("survey") or "Background" not in head:
             for r in rows:   # labels written on the survey
                 if r and len(r) > 7 and isinstance(r[5], str) and r[5] != "Label":
                     survey_labels.append(r[5].strip())
@@ -219,7 +220,7 @@ def load(path):
         for k, c in names:   # duplicate component names stay apart
             seen[c] = seen.get(c, 0) + 1
             comps[c if seen[c] == 1 else f"{c} ({seen[c]})"] = col(k)
-        regions.append(Region(ws.title.strip(), col(0), col(isp), col(ibg), comps, env))
+        regions.append(Region(title.strip(), col(0), col(isp), col(ibg), comps, env))
     return regions, survey_labels
 
 
@@ -457,6 +458,7 @@ def load_summary(path):
     None when the workbook is not a summary table"""
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     rows = [list(r) for r in wb.worksheets[0].iter_rows(values_only=True)]
+    wb.close()
     hi = next((k for k, r in enumerate(rows) if any(isinstance(c, str) and c.strip().startswith("BE, eV") for c in r)), None)
     if hi is None or hi == 0:
         return None
