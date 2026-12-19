@@ -242,14 +242,14 @@ void compareSummary(const QString &name, const TableEntry &t, const Sample &s, Q
             for (const Cand &c : mains)
                 if (!taken.contains(c.id) && (!best || std::abs(c.c.centre - row.be) < std::abs(best->c.centre - row.be))) best = &c;
             if (best && std::abs(best->c.centre - row.be) <= 0.15) pairs << P{row, *best}, taken << best->id;
-            else missing << QString::number(row.be, 'f', 1);
+            else missing << fixed(row.be, 1);
         }
         const QString where = QStringLiteral("%1 %2").arg(name, line);
         if (!missing.isEmpty())
             add(out, Finding::Warning, where, QStringLiteral("In the table but not in the fit: %1 eV.").arg(missing.join(", ")),
                 QStringLiteral("Use one fit for the table and the figures; check the table's positions."));
         QStringList extra;
-        for (const Cand &c : mains) if (!taken.contains(c.id)) extra << QStringLiteral("%1 %2").arg(c.c.name).arg(c.c.centre, 0, 'f', 1);
+        for (const Cand &c : mains) if (!taken.contains(c.id)) extra << QStringLiteral("%1 %2").arg(c.c.name).arg(fixed(c.c.centre, 1));
         if (!extra.isEmpty() && !pairs.isEmpty())
             add(out, Finding::Note, where, QStringLiteral("In the fit but not in the table: %1 eV.").arg(extra.join(", ")),
                 QStringLiteral("Report every fitted component or remove it from the fit."));
@@ -258,7 +258,7 @@ void compareSummary(const QString &name, const TableEntry &t, const Sample &s, Q
         for (int k = 0; k < pairs.size(); ++k) {
             const QString tg = tag(pairs[k].c.c.name, line), lab = pairs[k].row.label;
             if (!tg.isEmpty() && !lab.isEmpty() && !sameLabel(tg, lab)) {
-                bad << QStringLiteral("%1 eV fit '%2', table '%3'").arg(pairs[k].row.be, 0, 'f', 1).arg(tg, lab);
+                bad << QStringLiteral("%1 eV fit '%2', table '%3'").arg(fixed(pairs[k].row.be, 1)).arg(tg, lab);
                 for (int j : {k - 1, k + 1})
                     if (j >= 0 && j < pairs.size() && sameLabel(tag(pairs[j].c.c.name, line), lab)) { ++shifted; break; }
             }
@@ -276,7 +276,7 @@ void compareSummary(const QString &name, const TableEntry &t, const Sample &s, Q
             for (const P &p : pairs) {
                 const double a = 100 * p.row.at / totT, b = 100 * area(p.c) / totF;
                 if (std::abs(a - b) > 5 && std::abs(a - b) > 0.25 * std::max(a, b))
-                    off << QStringLiteral("%1 eV table %2 %, fit %3 %").arg(p.row.be, 0, 'f', 1).arg(a, 0, 'f', 0).arg(b, 0, 'f', 0);
+                    off << QStringLiteral("%1 eV table %2 %, fit %3 %").arg(fixed(p.row.be, 1)).arg(fixed(a, 0)).arg(fixed(b, 0));
             }
             if (!off.isEmpty())
                 add(out, Finding::Warning, where, QStringLiteral("Shares of the line differ: %1.").arg(off.join("; ")), QStringLiteral("Recompute the table from the final fit."));
@@ -312,7 +312,7 @@ void speciesChecks(const QString &name, const TableEntry &t, const Sample &s, QV
         QStringList where;
         for (auto it = t.lines.cbegin(); it != t.lines.cend(); ++it)
             for (const TableRow &row : it.value())
-                if (!row.label.isEmpty() && rx.match(row.label).hasMatch()) where << QStringLiteral("%1 %2 eV").arg(it.key()).arg(row.be, 0, 'f', 1);
+                if (!row.label.isEmpty() && rx.match(row.label).hasMatch()) where << QStringLiteral("%1 %2 eV").arg(it.key()).arg(fixed(row.be, 1));
         if (where.isEmpty()) continue;
         const QString w = QStringLiteral("%1 %2").arg(name, QLatin1String(sp.name));
         for (const auto &n : sp.need) {
@@ -332,9 +332,9 @@ void speciesChecks(const QString &name, const TableEntry &t, const Sample &s, QV
                             amount[n.first] += row.at;
                             mixed |= row.label.contains('/') || row.label.contains(" or ") || row.label.contains(',') || row.label.contains(" and ");
                         }
-        bool fixed = true;
-        for (const auto &n : sp.need) if (amount.contains(n.first) && n.second == 0) fixed = false;
-        if (amount.size() < 2 || !fixed) continue;
+        bool ratioKnown = true;
+        for (const auto &n : sp.need) if (amount.contains(n.first) && n.second == 0) ratioKnown = false;
+        if (amount.size() < 2 || !ratioKnown) continue;
         auto want = [&](const QString &e) { for (const auto &n : sp.need) if (n.first == e) return n.second; return 0.0; };
         const QStringList els = amount.keys();
         for (int i = 0; i < els.size(); ++i)
@@ -343,7 +343,7 @@ void speciesChecks(const QString &name, const TableEntry &t, const Sample &s, QV
                 if (got / exp > 0.67 && got / exp < 1.5) continue;
                 add(out, Finding::Warning, w,
                     QStringLiteral("%1:%2 in the components labelled %3 is %4 (expected %5%6).").arg(els[j], els[i], QLatin1String(sp.name))
-                        .arg(got, 0, 'f', 2).arg(exp, 0, 'f', 2).arg(mixed ? QStringLiteral("; the label names a mixture") : QString()),
+                        .arg(fixed(got, 2)).arg(fixed(exp, 2)).arg(mixed ? QStringLiteral("; the label names a mixture") : QString()),
                     QStringLiteral("Either part of one line is another species or the assignment is wrong; split or rename by evidence."));
             }
     }
@@ -371,7 +371,7 @@ void speciesChecks(const QString &name, const TableEntry &t, const Sample &s, QV
     }
     if (!unassigned && oLat > 0 && needO > 0 && !(oLat / needO > 0.67 && oLat / needO < 1.5))
         add(out, Finding::Note, name + QStringLiteral(" oxide O"),
-            QStringLiteral("Lattice O (529-531 eV) is %1 at.%; the oxides named need about %2 at.% (O/metal %3 of the formula).").arg(oLat, 0, 'f', 1).arg(needO, 0, 'f', 1).arg(oLat / needO, 0, 'f', 2),
+            QStringLiteral("Lattice O (529-531 eV) is %1 at.%; the oxides named need about %2 at.% (O/metal %3 of the formula).").arg(fixed(oLat, 1)).arg(fixed(needO, 1)).arg(fixed(oLat / needO, 2)),
             QStringLiteral("Check the oxide assignment, a missing metal, or O from another phase in that window."));
 }
 
@@ -465,12 +465,12 @@ void compareQuant(const QString &name, const TableEntry &t, const Sample &s, QVe
     QStringList bad, missing;
     for (const QString &l : common) {
         const double a = 100 * have[l] / tt, b = 100 * calc[l] / tc;
-        if (std::abs(a - b) > 0.5 && std::abs(a - b) > tol * std::max(a, b)) bad << QStringLiteral("%1 table %2 %, areas/RSF %3 %").arg(l).arg(a, 0, 'f', 1).arg(b, 0, 'f', 1);
+        if (std::abs(a - b) > 0.5 && std::abs(a - b) > tol * std::max(a, b)) bad << QStringLiteral("%1 table %2 %, areas/RSF %3 %").arg(l).arg(fixed(a, 1)).arg(fixed(b, 1));
     }
     for (auto it = areas.cbegin(); it != areas.cend(); ++it) if (!rsf().contains(it.key())) missing << it.key();
     if (!bad.isEmpty())
         add(out, Finding::Warning, name + QStringLiteral(" quantification"),
-            QStringLiteral("At.% differs from the fit areas over the sensitivity factors (by more than %1 %): %2.%3").arg(100 * tol, 0, 'f', 0).arg(bad.join("; "),
+            QStringLiteral("At.% differs from the fit areas over the sensitivity factors (by more than %1 %): %2.%3").arg(fixed(100 * tol, 0)).arg(bad.join("; "),
                 missing.isEmpty() ? QString() : QStringLiteral(" No factor for %1: left out.").arg(missing.join(", "))),
             QStringLiteral("Check which areas, factors and transmission correction the table used; recompute from the final fit."));
 }

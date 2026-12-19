@@ -322,7 +322,7 @@ void MainWindow::updateSummary() {
     const QString v = smp.verdict();
     verdict_->setText(v);
     verdict_->setStyleSheet(QStringLiteral("color:%1").arg(v.startsWith(QLatin1String("Not")) ? "#e5534b" : v.contains(QLatin1String("care")) ? "#d4a72c" : "#3fb950"));
-    summary_->setText(html(smp.findings.mid(0, 3)) + (smp.findings.size() > 3 ? QStringLiteral("<p style='color:#8b949e'>%1 more in the region tabs.</p>").arg(smp.findings.size() - 3) : QString()));
+    summary_->setText(html(smp.findings.mid(0, 3)) + (smp.findings.size() > 3 ? QStringLiteral("<p style='color:#8b949e'>%1 more under the regions and in Quantify.</p>").arg(smp.findings.size() - 3) : QString()));
 }
 
 void MainWindow::clearAll() {

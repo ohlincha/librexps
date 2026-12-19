@@ -753,7 +753,7 @@ def compare_quant(sample, s, regions, fit, out, tol=0.25):
     have = table_atpct(s)
     areas = {l: a for l, a in line_areas(regions, fit).items() if l in have}
     calc = quantify(areas, RSF)
-    common = [l for l in calc if have.get(l)]
+    common = sorted(l for l in calc if have.get(l))
     if len(common) < 2:
         return
     tt = sum(have[l] for l in common)

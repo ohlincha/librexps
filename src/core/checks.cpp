@@ -85,7 +85,7 @@ QMap<QString, DoubletPairs> doubletPairs(const QVector<Component> &cs, const QSt
 
 namespace {
 
-QString f1(double v) { return QString::number(v, 'f', 1); }
+QString f1(double v) { return fixed(v, 1); }
 
 void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Finding> &out) {
     const QVector<int> fit = r.fitted();
@@ -98,7 +98,7 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
     for (const auto &l : found) left += l.area;
     std::sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.area > b.area; });
     QStringList w;
-    for (int k = 0; k < std::min(3, int(found.size())); ++k) w << QStringLiteral("%1 eV (%2σ)").arg(f1(found[k].be)).arg(found[k].z, 0, 'f', 0);
+    for (int k = 0; k < std::min(3, int(found.size())); ++k) w << QStringLiteral("%1 eV (%2σ)").arg(f1(found[k].be)).arg(fixed(found[k].z, 0));
     const QString where = w.join(QStringLiteral(", "));
     if (!r.hasFit()) {
         if (!found.isEmpty())
@@ -108,7 +108,7 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
         return;
     }
     if (net > 0 && left / net > 0.08)
-        add(out, Finding::Warning, r.name, QStringLiteral("%1 % of the signal above background is not fitted (at %2).").arg(100 * left / net, 0, 'f', 0).arg(where),
+        add(out, Finding::Warning, r.name, QStringLiteral("%1 % of the signal above background is not fitted (at %2).").arg(fixed(100 * left / net, 0)).arg(where),
             QStringLiteral("Add the missing component or explain why it is left out; the quantification misses it."));
     if (std::isfinite(r.exposure) && !comps.isEmpty() && net > 0) {
         int i = fit[0];
@@ -121,8 +121,8 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
         if (snr < 10)
             add(out, Finding::Warning, r.name,
                 QStringLiteral("Weak signal: the main peak is %1× the counting noise per point; the area is ±%2 %%3")
-                    .arg(snr, 0, 'f', 0).arg(100 * err, 0, 'f', 0)
-                    .arg(comps.size() > 2 ? QStringLiteral(" and the fit follows the noise with %1 components.").arg(comps.size()) : QStringLiteral(".")),
+                    .arg(fixed(snr, 0)).arg(fixed(100 * err, 0))
+                    .arg(comps.size() > 2 ? QStringLiteral(" and the fit follows the noise with %1 components.").arg(comps.size()) : QStringLiteral(" and the fit follows the noise.")),
                 QStringLiteral("Count longer (more sweeps) before fitting; otherwise report it as a trace with one doublet and fixed widths."));
     }
     const int dof = std::max(1, int(fit.size()) - 3 * int(comps.size()));
@@ -131,7 +131,7 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
     chi /= dof;
     if (chi > 4)
         add(out, Finding::Warning, r.name,
-            QStringLiteral("Residual %1× the counting noise (reduced χ² %2%3).").arg(std::sqrt(chi), 0, 'f', 1).arg(chi, 0, 'f', 1)
+            QStringLiteral("Residual %1× the counting noise (reduced χ² %2%3).").arg(fixed(std::sqrt(chi), 1)).arg(fixed(chi, 1))
                 .arg(std::isfinite(r.exposure) ? QString() : QStringLiteral("; noise estimated from cps, the file gives no counting time")),
             QStringLiteral("Look at the residual: a missing or misplaced component, or a wrong background."));
     double lo = INFINITY, hi = -INFINITY;
@@ -154,7 +154,7 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
             if (std::abs(gap - d.split) > std::max(0.15, 0.05 * d.split) || (std::abs(ratio - d.ratio) > 0.15 && !(loose && ratio > 0.35 && ratio < 0.8)))
                 add(out, Finding::Warning, r.name,
                     QStringLiteral("Doublet %1/%2: splitting %3 eV (expected %4), area ratio %5 (expected %6).")
-                        .arg(a.name, b.name).arg(gap, 0, 'f', 2).arg(d.split).arg(ratio, 0, 'f', 2).arg(d.ratio, 0, 'f', 2),
+                        .arg(a.name, b.name).arg(fixed(gap, 2)).arg(d.split).arg(fixed(ratio, 2)).arg(fixed(d.ratio, 2)),
                     QStringLiteral("Constrain splitting and ratio in the fit."));
         }
         for (int a : it.value().lone)
@@ -239,14 +239,20 @@ void checkSample(Sample *s) {
         checkRegion(r, comps, out);
         fit[r.name] = comps;
         if (!r.alignProblem.isEmpty())
-            add(out, r.alignProblem.startsWith(QLatin1String("offset taken")) ? Finding::Note : Finding::Warning, r.name,
-                QStringLiteral("Fit and data: %1.").arg(r.alignProblem), QStringLiteral("Check the region's charge correction by eye."));
+        {
+            if (r.alignProblem.startsWith(QLatin1String("offset taken")))
+                add(out, Finding::Note, r.name, QStringLiteral("Fit lined up with the data using the other regions' charge correction (the region alone gives no clear offset)."),
+                    QStringLiteral("Check this region's fit by eye."));
+            else
+                add(out, Finding::Warning, r.name, QStringLiteral("Fit and data could not be lined up (%1); positions are on the measured scale.").arg(r.alignProblem),
+                    QStringLiteral("Check the export: the envelope may be flat or the charge correction larger than the window allows."));
+        }
     }
     // one sample, one charge correction
     QMap<QString, double> corr;
     for (const Region &r : s->regions)
         if (std::isfinite(r.correction)) corr[r.name] = r.correction;
-    if (corr.size() > 1) {
+    if (!corr.isEmpty()) {
         double lo = INFINITY, hi = -INFINITY, sum = 0;
         for (double v : corr) lo = std::min(lo, v), hi = std::max(hi, v), sum += v;
         if (hi - lo > 0.25) {
@@ -306,7 +312,7 @@ QVector<Finding> checkAcross(const QVector<Sample> &samples) {
                 for (const QString &m : group) moves << QStringLiteral("%1 %2").arg(m, QString::asprintf("%+.1f", shifts[m].first));
                 for (const QString &m : keys) if (!group.contains(m)) rest << QStringLiteral("%1 %2").arg(m, QString::asprintf("%+.1f", shifts[m].first));
                 const QString gap = f1(shifts[group[1]].second - shifts[group[0]].second);
-                const QString ab = QStringLiteral("%1 → %2").arg(a.name, b.name);
+                const QString ab = QStringLiteral("%1 → %2").arg(a.file, b.file);
                 if (rest.isEmpty())
                     add(out, Finding::Warning, group.join(", "),
                         QStringLiteral("%1: every common region moves the same (%2 eV); the gaps between them stay (e.g. %3–%4 %5 eV): a rigid shift (charge referencing), not a new species.")
@@ -323,7 +329,7 @@ QVector<Finding> checkAcross(const QVector<Sample> &samples) {
                     const double s1 = shifts[keys[i]].first, s2 = shifts[keys[j]].first;
                     if (std::abs(s1 - s2) > 0.3 && std::min(std::abs(s1), std::abs(s2)) < 0.1)
                         add(out, Finding::Note, keys[i] + ", " + keys[j],
-                            QStringLiteral("%1 → %2: %3 moves %4 eV, %5 %6 eV.").arg(a.name, b.name, keys[i], QString::asprintf("%+.1f", s1), keys[j], QString::asprintf("%+.1f", s2)),
+                            QStringLiteral("%1 → %2: %3 moves %4 eV, %5 %6 eV.").arg(a.file, b.file, keys[i], QString::asprintf("%+.1f", s1), keys[j], QString::asprintf("%+.1f", s2)),
                             QStringLiteral("One line moving while another stays can be differential charging; check with neutraliser settings."));
                 }
         }

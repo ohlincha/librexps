@@ -17,6 +17,36 @@ import librexps as x  # noqa: E402
 
 BG = 1000.0
 
+# LIBREXPS_CLI=path/to/librexps-cli: every check run here also runs the C++ engine on the same files, and the
+# two reports must agree line for line (titles aside: Python names the file, C++ the sample)
+CLI = os.environ.get("LIBREXPS_CLI")
+
+
+def _body(text):
+    return sorted(l.rstrip() for l in text.splitlines() if l.startswith("  ") or l in ("Usable", "Usable, with care", "Not reportable"))
+
+
+if CLI:
+    import contextlib
+    import io
+    import subprocess
+    _run = x.run
+
+    def _parity_run(paths, keep=None):
+        res = _run(paths, keep)
+        if keep is None and x.RSF == x.PUBLISHED_RSF and not any(o and o[0][1] == "file" or any(f[2].startswith("Not read") for f in o) for _, o in res):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                for t, out in res:
+                    x.report(t, list(out))
+            py = _body(buf.getvalue())
+            cc = _body(subprocess.run([CLI, *paths], capture_output=True, text=True).stdout)
+            if py != cc:
+                raise AssertionError("C++ and Python differ:\n  only Python: %s\n  only C++: %s"
+                                     % ([l for l in py if l not in cc], [l for l in cc if l not in py]))
+        return res
+    x.run = _parity_run
+
 
 def peak(e, c, w, h):
     return h * math.exp(-4 * math.log(2) * (e - c) ** 2 / w ** 2)
@@ -223,7 +253,7 @@ class TextExport(Base):
 class SummaryTable(Base):
     def setUp(self):
         super().setUp()
-        self.c1s = {"C 1s C-C": (284.5, 1.0, 3000), "C 1s C-O": (286.3, 1.2, 1000), "C 1s COO": (288.6, 1.2, 500)}
+        self.c1s = {"C 1s C-C": (284.5, 1.0, 3000), "C 1s C-O": (286.3, 1.2, 1000), "C 1s COO": (288.6, 1.2, 520)}   # not 5:2:1 in area (a 62.5 % share rounds either way)
 
     def sample(self, table, fit=None, shift=None, extra_regions=None):
         regions = {"C 1s": spectrum(280, 293, fit or self.c1s)}

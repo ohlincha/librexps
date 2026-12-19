@@ -9,6 +9,9 @@
 
 namespace xps {
 
+// v with d decimals, rounded as printf (and Python) do: exact halves to even, unlike QString::number
+inline QString fixed(double v, int d) { return QString::asprintf("%.*f", d, v); }
+
 struct Component {
     QString name;
     double centre = NAN, height = 0, area = 0, areaT = 0, fwhm = 0;   // areaT: area ÷ analyser transmission
@@ -40,6 +43,7 @@ struct Finding {
 
 struct Sample {
     QString name;
+    QString file;   // shown across samples: the xlsx file's name, or the text exports' common stem
     QVector<Region> regions;
     QStringList surveyLabels;
     QVector<Finding> findings;

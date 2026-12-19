@@ -234,6 +234,7 @@ QVector<Sample> loadSamples(const QStringList &paths, QStringList *errors) {
             if (isSummaryTable(p)) continue;   // tables are read by the summary check
             Sample s;
             s.name = fi.completeBaseName();
+            s.file = fi.fileName();
             QString e;
             if (!loadXlsxFit(p, &s.regions, &s.surveyLabels, &e)) errors->append(QStringLiteral("%1: %2").arg(fi.fileName(), e));
             else if (s.regions.isEmpty()) errors->append(QStringLiteral("%1: no fitted regions").arg(fi.fileName()));
@@ -248,6 +249,7 @@ QVector<Sample> loadSamples(const QStringList &paths, QStringList *errors) {
     for (const QString &key : order) {
         Sample s;
         s.name = key;
+        s.file = key;
         QVector<Region> rs;
         for (const QString &p : groups[key]) {
             Region r;
@@ -274,6 +276,12 @@ QVector<Sample> loadSamples(const QStringList &paths, QStringList *errors) {
                     }
                 }
         }
+        QVector<double> known;
+        for (const Region &r : rs) if (std::isfinite(r.correction)) known << r.correction;
+        std::sort(known.begin(), known.end());
+        for (Region &r : rs)
+            if (!r.hasFit() && r.fromText && !known.isEmpty())
+                for (double &b : r.be) b += known[known.size() / 2];
         s.regions = rs;
         if (!rs.isEmpty()) out << s;
     }

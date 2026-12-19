@@ -2,24 +2,51 @@
 
 (Called XPSChecker until December 2026.)
 
-Checks XPS peak fits of battery materials and says what is wrong and what to do: unfitted signal, residuals,
-components outside the data, doublet rules, satellites, line overlaps, replica peaks from differential charging,
-and rigid shifts between samples. It flags; it never removes a species.
+**XPS fit checker, analysis only.** It controls no instrument. It reads finished peak fits of battery materials
+and says what is wrong and what to do: unfitted signal, residuals, components outside the data, doublet rules,
+satellites, line overlaps, replica peaks from differential charging, and rigid shifts between samples. It flags;
+it never removes or renames a species.
 
-    python3 librexps.py [SUMMARY.xlsx] FIT.xlsx [FIT2.xlsx ...] [REGION_TEXT_EXPORTS ...]
+![LibreXPS checking a synthetic demo sample](docs/screenshot.png)
 
-Reads the facility's .xlsx fit exports, its text exports (one region per file) and the analyst's summary table,
-and also compares the table with the fits: positions, labels, shares, stated charge correction, species named
-without their element, and the stoichiometry of labelled species (LiF, CaF2, AlF3, Li2CO3, Li3PO4, LiFePO4,
-PVDF CF2, oxide O). With the Kratos-library sensitivity factors (docs/rsf.md) it quantifies the fit areas,
-checks the table's at.% against them, and checks stoichiometry from the areas when there is no table.
+The screenshot shows synthetic data (`tests/make_demo.py`).
 
-    python3 librexps.py FOLDER ...                       folders are searched for fit files and tables
-    python3 librexps.py --rsf-from FOLDER ... [--save-rsf rsf.csv]   estimate sensitivity factors from your data
-    python3 librexps.py --rsf rsf.csv FIT ...            use your own factors
+## What it reads
 
-    python3 -m unittest discover tests      synthetic tests
+- The facility's .xlsx fit exports (one sheet per region).
+- Kratos text exports, one region per file, grouped by sample. The fit is lined up with the data, which is
+  stored on the measured scale.
+- The analyst's summary table (.xlsx: BE, FWHM and at.% per sample). Each fit is compared with its table:
+  positions, labels (including labels one row off), shares within a line, the stated charge correction, species
+  named without their element, and the stoichiometry of labelled species (LiF, CaF2, AlF3, Li2CO3, Li3PO4,
+  LiFePO4, PVDF CF2, oxide O).
 
-Status: command-line engine, tested on synthetic spectra and fit files; no GUI yet.
+## Sensitivity factors
+
+Published Kratos-library factors (sources in `docs/rsf.md`) turn fit areas into at.%. The table's at.% is
+checked against them, and stoichiometry is checked from the areas when there is no table. Factors can also be
+estimated from your own fit files plus their tables, saved as CSV and used instead (see `docs/rsf.md`).
+
+## Use
+
+The window has four modes: Check fits, Compare samples, Quantify, and Estimate sensitivity factors. Open files
+or a folder, or drag them onto the window. File ▸ Save report writes the findings as text.
+
+On the command line:
+
+    librexps-cli FOLDER|FILE ...                               one report per sample, then across samples
+    librexps-cli --rsf-from FOLDER ... [--save-rsf rsf.csv]    estimate sensitivity factors
+    librexps-cli --rsf rsf.csv FOLDER ...                      use your own factors
+
+## Build
+
+C++17 and Qt 6:
+
+    cmake -B build -G Ninja && cmake --build build
+    ctest --test-dir build      # synthetic tests (Python + openpyxl) run through both engines
+
+`librexps.py` is the original Python engine. It is kept as the reference for the tests.
+
+Status: engine and window done; tested on synthetic spectra and fit files. No installers yet.
 
 C. André Ohlin, Umeå University.

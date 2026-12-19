@@ -26,3 +26,11 @@ set_target_properties(librexps PROPERTIES OUTPUT_NAME LibreXPS)
 qt_add_resources(librexps res PREFIX "/" BASE resources FILES resources/theme.qss
                  resources/fonts/Inter-Regular.ttf resources/fonts/Inter-Medium.ttf resources/fonts/Inter-SemiBold.ttf
                  resources/fonts/Inter-Bold.ttf resources/fonts/JetBrainsMono-Regular.ttf resources/fonts/JetBrainsMono-SemiBold.ttf)
+
+# tests: the synthetic suite (Python + openpyxl) with every check also run through librexps-cli, reports compared
+enable_testing()
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+  add_test(NAME parity COMMAND ${Python3_EXECUTABLE} -m unittest discover tests WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+  set_tests_properties(parity PROPERTIES ENVIRONMENT "LIBREXPS_CLI=$<TARGET_FILE:librexps-cli>")
+endif()
