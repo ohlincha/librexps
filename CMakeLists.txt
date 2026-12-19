@@ -29,13 +29,16 @@ qt_add_resources(librexps res PREFIX "/" BASE resources FILES resources/theme.qs
 
 # tests: the synthetic suite (Python + openpyxl) with every check also run through librexps-cli, reports compared
 enable_testing()
+if(DEFINED ENV{pythonLocation})   # CI: the interpreter actions/setup-python installed (with openpyxl)
+  set(Python3_ROOT_DIR $ENV{pythonLocation})
+endif()
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
   execute_process(COMMAND ${Python3_EXECUTABLE} -c "import openpyxl" RESULT_VARIABLE NO_OPENPYXL OUTPUT_QUIET ERROR_QUIET)
 endif()
 if(Python3_FOUND AND NOT NO_OPENPYXL)
   add_test(NAME parity COMMAND ${Python3_EXECUTABLE} -m unittest discover tests WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-  set_tests_properties(parity PROPERTIES ENVIRONMENT "LIBREXPS_CLI=$<TARGET_FILE:librexps-cli>")
+  set_tests_properties(parity PROPERTIES ENVIRONMENT "LIBREXPS_CLI=$<TARGET_FILE:librexps-cli>;PYTHONUTF8=1")
 endif()
 
 include(cmake/Install.cmake)

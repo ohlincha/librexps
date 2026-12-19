@@ -54,7 +54,7 @@ private:
     QPushButton *open_ = nullptr, *clear_ = nullptr, *again_ = nullptr;
     QLabel *verdict_ = nullptr, *summary_ = nullptr, *status_ = nullptr;
     QTabBar *tabs_ = nullptr;
-    Plot *plot_ = nullptr;
+    Plot *plot_ = nullptr, *resid_ = nullptr;
     QTableWidget *table_ = nullptr;
     QTextBrowser *findings_ = nullptr;
 };

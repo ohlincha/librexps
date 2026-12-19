@@ -48,7 +48,7 @@ int main(int argc, char **argv) {
         std::printf("Sensitivity factors from %d samples (reference %s = %g)\n", int(data.size()), qPrintable(ref), xps::rsf().value(ref, NAN));
         std::printf("  %-7s %9s %8s %3s %9s\n", "line", "estimate", "± sd", "n", "published");
         for (const auto &r : rows)
-            std::printf("  %-7s %9.3f %7.3f %3d %9s\n", qPrintable(r.line), r.mean, r.sd, r.n,
+            std::printf("  %-7s %9.3f %7.3f %3d %9s\n", r.line.toUtf8().constData(), r.mean, r.sd, r.n,
                         std::isfinite(r.published) ? qPrintable(QString::number(r.published, 'f', 3)) : "");
         if (!save.isEmpty() && !xps::saveRsf(save, rows)) std::fprintf(stderr, "%s: not written\n", qPrintable(save));
         if (paths.isEmpty()) return 0;
@@ -56,6 +56,7 @@ int main(int argc, char **argv) {
     QVector<xps::TableMatch> t;
     QVector<xps::Sample> samples = run(xps::expandPaths(paths), &t);
     const QVector<xps::Finding> across = samples.size() > 1 ? xps::checkAcross(samples) : QVector<xps::Finding>();
-    std::fputs(qPrintable(xps::reportText(samples, across)), stdout);
+    const QByteArray out = xps::reportText(samples, across).toUtf8();   // UTF-8 on every platform (σ, →, χ²)
+    std::fwrite(out.constData(), 1, size_t(out.size()), stdout);
     return 0;
 }

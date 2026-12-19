@@ -34,7 +34,7 @@ jobs:
           echo "LX_VERSION=$(packaging/version.sh)" >> "$GITHUB_ENV"
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
       - run: cmake --build build
-      - run: ctest --test-dir build --output-on-failure
+      - run: ctest --test-dir build --output-on-failure --no-tests=error
       - name: Package
         run: |
           (cd build && cpack)
@@ -61,18 +61,18 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - run: pip install openpyxl
       - uses: jurplel/install-qt-action@v4
         with: { version: "${{ env.QT_VERSION }}", arch: win64_msvc2022_64, cache: true }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: python -m pip install openpyxl
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Version
         shell: bash
         run: echo "LX_VERSION=$(packaging/version.sh)" >> "$GITHUB_ENV"
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build
-      - run: ctest --test-dir build --output-on-failure
+      - run: ctest --test-dir build --output-on-failure --no-tests=error
       - run: cmake --install build --prefix dist/LibreXPS
       - name: Deploy Qt
         run: |
@@ -117,11 +117,11 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: "12.0"
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - run: pip install openpyxl
       - uses: jurplel/install-qt-action@v4
         with: { version: "${{ env.QT_VERSION }}", cache: true }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: python -m pip install openpyxl
       - run: brew install ninja
       - name: Version
         run: echo "LX_VERSION=$(packaging/version.sh)" >> "$GITHUB_ENV"
@@ -129,7 +129,7 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
           -DCMAKE_OSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET
       - run: cmake --build build
-      - run: ctest --test-dir build --output-on-failure
+      - run: ctest --test-dir build --output-on-failure --no-tests=error
       - run: cmake --install build --prefix dist-mac
       - name: Deploy Qt, sign ad hoc, test
         run: |

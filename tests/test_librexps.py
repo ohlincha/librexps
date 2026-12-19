@@ -40,7 +40,7 @@ if CLI:
                 for t, out in res:
                     x.report(t, list(out))
             py = _body(buf.getvalue())
-            cc = _body(subprocess.run([CLI, *paths], capture_output=True, text=True).stdout)
+            cc = _body(subprocess.run([CLI, *paths], capture_output=True, encoding="utf-8").stdout)
             if py != cc:
                 raise AssertionError("C++ and Python differ:\n  only Python: %s\n  only C++: %s"
                                      % ([l for l in py if l not in cc], [l for l in cc if l not in py]))
@@ -117,7 +117,7 @@ def write_summary(path, blocks, shared_label=False):
 
 
 def texts(results):
-    return {t.rsplit("/", 1)[-1]: [" ".join(f[:3]) for f in out] for t, out in results}
+    return {os.path.basename(t): [" ".join(f[:3]) for f in out] for t, out in results}
 
 
 class Base(unittest.TestCase):

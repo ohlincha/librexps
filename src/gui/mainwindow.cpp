@@ -99,10 +99,26 @@ MainWindow::MainWindow() {
     tabs_->setExpanding(false);
     plot_ = new Plot(centre);
     plot_->setReverseX(true);
-    plot_->setLabels(QStringLiteral("Binding energy (eV)"), QStringLiteral("Intensity (cps)"));
+    plot_->setLabels(QString(), QStringLiteral("Intensity (cps)"));
     plot_->setPlaceholder(QStringLiteral("Open fit files (xlsx or text exports) and, if you have it, the summary table."));
+    resid_ = new Plot(centre);   // residual in units of the counting noise, under the spectrum
+    resid_->setReverseX(true);
+    resid_->setInteractionEnabled(false);
+    resid_->setLabels(QStringLiteral("Binding energy (eV)"), QStringLiteral("Residual (σ)"));
+    resid_->setYBand(true, -2, 2, QStringLiteral("±2σ of the counting noise"));
+    resid_->setMinYSpan(8);
+    resid_->setMinimumHeight(120);
+    plot_->setFixedLeftMargin(96);
+    resid_->setFixedLeftMargin(96);
+    resid_->setMaximumHeight(150);
+    auto *plots = new QWidget(centre);
+    auto *pl = new QVBoxLayout(plots);
+    pl->setContentsMargins(0, 0, 0, 0);
+    pl->setSpacing(0);
+    pl->addWidget(plot_, 1);
+    pl->addWidget(resid_);
     auto *split = new QSplitter(Qt::Vertical, centre);
-    split->addWidget(plot_);
+    split->addWidget(plots);
     auto *lower = new QSplitter(Qt::Horizontal, split);
     table_ = new QTableWidget(0, 4, lower);
     table_->setHorizontalHeaderLabels({QStringLiteral("Component"), QStringLiteral("BE (eV)"), QStringLiteral("FWHM (eV)"), QStringLiteral("Area")});
@@ -274,6 +290,7 @@ void MainWindow::showRegion(int k) {
     table_->setRowCount(0);
     if (s < 0 || s >= samples_.size() || k < 0 || k >= samples_[s].regions.size()) {
         plot_->clear();
+        resid_->clear();
         findings_->setHtml(modes_ && modes_->currentRow() == 1 && !across_.isEmpty() ? html(across_) : QString());
         return;
     }
@@ -293,6 +310,13 @@ void MainWindow::showRegion(int k) {
     ser << series(r.env, th.accent, true, QStringLiteral("Fit"));
     plot_->resetView();
     plot_->setSeries(ser);
+    Plot::Series res;
+    for (int i : r.fitted()) res.pts << QPointF(r.be[i], (r.spec[i] - r.env[i]) / r.sigma(i));
+    res.color = th.accent, res.size = 2;
+    Plot::Series zero;   // the zero line over the whole window, so both plots span the same energies
+    zero.pts = {QPointF(r.be.first(), 0), QPointF(r.be.last(), 0)};
+    zero.color = th.muted, zero.line = true, zero.markers = false;
+    resid_->setSeries(res.pts.isEmpty() ? QVector<Plot::Series>() : QVector<Plot::Series>{zero, res});
     const auto comps = r.components();
     table_->setRowCount(comps.size());
     for (int i = 0; i < comps.size(); ++i) {

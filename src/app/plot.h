@@ -34,6 +34,7 @@ public:
     void zoomTo(double x0, double x1, double y0, double y1);   // axis units as drawn (remote control)
     void setLabels(const QString &x, const QString &y);
     void setLog(bool x, bool y);
+    void setFixedLeftMargin(int px) { m_fixedLeft = px; update(); }   // > 0: plots stacked on one x axis line up
     void setReverseX(bool on) { m_reverseX = on; update(); }   // x grows to the left (XPS binding energy)
     void setRightLinear(bool on) { m_rightLinear = on; update(); }   // the right axis stays linear when y is log (Bode phase)
     void setEqualScale(bool on);   // same units per pixel on both axes (Nyquist)
@@ -66,7 +67,7 @@ private:
     QRectF area() const;
     int tickLabelWidth(double lo, double hi) const;   // px of the widest y tick label
     void updateMargins();
-    int m_leftMargin = 78, m_rightMargin = 78;
+    int m_leftMargin = 78, m_rightMargin = 78, m_fixedLeft = 0;
     double tx(double v) const { return m_logX ? std::log10(v) : v; }
     double ty(double v) const { return m_logY ? std::log10(v) : v; }
     bool usable(const QPointF &p, bool right = false) const;
