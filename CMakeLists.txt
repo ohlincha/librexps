@@ -23,3 +23,6 @@ file(GLOB GUI_SOURCES CONFIGURE_DEPENDS src/gui/*.cpp src/gui/*.h src/app/*.cpp 
 qt_add_executable(librexps WIN32 MACOSX_BUNDLE ${GUI_SOURCES})
 target_link_libraries(librexps PRIVATE xps_core Qt6::Widgets)
 set_target_properties(librexps PROPERTIES OUTPUT_NAME LibreXPS)
+qt_add_resources(librexps res PREFIX "/" BASE resources FILES resources/theme.qss
+                 resources/fonts/Inter-Regular.ttf resources/fonts/Inter-Medium.ttf resources/fonts/Inter-SemiBold.ttf
+                 resources/fonts/Inter-Bold.ttf resources/fonts/JetBrainsMono-Regular.ttf resources/fonts/JetBrainsMono-SemiBold.ttf)

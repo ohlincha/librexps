@@ -176,7 +176,8 @@ void Plot::setYBand(bool on, double lo, double hi, const QString &tip) {
 
 double Plot::px(double x) const {
     const QRectF r = area();
-    return r.left() + (tx(x) - m_x0) / (m_x1 - m_x0) * r.width();
+    const double f = (tx(x) - m_x0) / (m_x1 - m_x0);
+    return r.left() + (m_reverseX ? 1 - f : f) * r.width();
 }
 double Plot::py(double y, bool right) const {
     const QRectF r = area();
@@ -308,7 +309,8 @@ void Plot::paintEvent(QPaintEvent *) {
                 decimals = 0;
         }
         for (const auto &[v, lab] : t) {
-            const double pos = horizontal ? r.left() + (v - lo) / (hi - lo) * r.width() : r.bottom() - (v - lo) / (hi - lo) * r.height();
+            const double f = (v - lo) / (hi - lo);
+            const double pos = horizontal ? r.left() + (m_reverseX ? 1 - f : f) * r.width() : r.bottom() - f * r.height();
             p.setPen(QPen(grid, lab ? 1 : 0.5));
             if (horizontal) p.drawLine(QPointF(pos, r.top()), QPointF(pos, r.bottom()));
             else p.drawLine(QPointF(r.left(), pos), QPointF(r.right(), pos));

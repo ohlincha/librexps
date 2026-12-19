@@ -34,6 +34,7 @@ public:
     void zoomTo(double x0, double x1, double y0, double y1);   // axis units as drawn (remote control)
     void setLabels(const QString &x, const QString &y);
     void setLog(bool x, bool y);
+    void setReverseX(bool on) { m_reverseX = on; update(); }   // x grows to the left (XPS binding energy)
     void setRightLinear(bool on) { m_rightLinear = on; update(); }   // the right axis stays linear when y is log (Bode phase)
     void setEqualScale(bool on);   // same units per pixel on both axes (Nyquist)
     void setMinYSpan(double span) { m_minYSpan = span; update(); }   // > 0: the left y axis spans at least this (noise stays flat)
@@ -83,7 +84,7 @@ private:
     QPointF m_latest;
     QStringList m_cat;
     QString m_xl, m_yl, m_rightLabel, m_placeholder;
-    bool m_logX = false, m_logY = false, m_equal = false;
+    bool m_logX = false, m_logY = false, m_equal = false, m_reverseX = false;
     double m_xMax = 0;
     double m_x0 = 0, m_x1 = 1, m_y0 = 0, m_y1 = 1;
     double m_right0 = 0, m_right1 = 1;
