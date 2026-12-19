@@ -20,7 +20,10 @@ bool tableMatches(const QString &tableSample, const QString &sampleName);   // '
 void compareSummary(const QString &name, const TableEntry &t, const Sample &s, QVector<Finding> &out);
 void speciesChecks(const QString &name, const TableEntry &t, const Sample &s, QVector<Finding> &out);
 void compareQuant(const QString &name, const TableEntry &t, const Sample &s, QVector<Finding> &out, double tol = 0.25);
-TableEntry tableFromAreas(const Sample &s);   // no table: at.% from the fit areas and the factors in use
+TableEntry tableFromAreas(const Sample &s);
+QMap<QString, double> tableAt(const TableEntry &t);              // at.% per line (rows summed)
+QMap<QString, double> quantify(const QMap<QString, double> &areas);   // at.% from areas ÷ the factors in use
+QString reportText(const QVector<Sample> &samples, const QVector<Finding> &across);   // as librexps-cli prints it   // no table: at.% from the fit areas and the factors in use
 
 // sensitivity factors
 const QMap<QString, double> &publishedRsf();

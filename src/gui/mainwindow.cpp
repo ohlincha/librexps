@@ -6,6 +6,10 @@
 #include "core/summary.h"
 
 #include <QApplication>
+#include <QClipboard>
+#include <QFile>
+#include <QStackedWidget>
+#include <QTextStream>
 #include <QComboBox>
 #include <QDragEnterEvent>
 #include <QFileDialog>
@@ -83,7 +87,7 @@ MainWindow::MainWindow() {
     lv->setContentsMargins(12, 12, 12, 12);
     lv->addWidget(section(QStringLiteral("Mode"), left));
     modes_ = new QListWidget(left);
-    modes_->addItems({QStringLiteral("Check fits"), QStringLiteral("Compare samples")});
+    modes_->addItems({QStringLiteral("Check fits"), QStringLiteral("Compare samples"), QStringLiteral("Quantify"), QStringLiteral("Estimate sensitivity factors")});
     modes_->setCurrentRow(0);
     lv->addWidget(modes_, 1);
     body->addWidget(left);
@@ -93,12 +97,11 @@ MainWindow::MainWindow() {
     cv->setContentsMargins(10, 10, 10, 10);
     tabs_ = new QTabBar(centre);
     tabs_->setExpanding(false);
-    cv->addWidget(tabs_);
     plot_ = new Plot(centre);
     plot_->setReverseX(true);
     plot_->setInteractionEnabled(false);
     plot_->setLabels(QStringLiteral("Binding energy (eV)"), QStringLiteral("Intensity (cps)"));
-    plot_->setPlaceholder(QStringLiteral("Open fit files (xlsx or text exports); a folder of text exports works too."));
+    plot_->setPlaceholder(QStringLiteral("Open fit files (xlsx or text exports) and, if you have it, the summary table."));
     auto *split = new QSplitter(Qt::Vertical, centre);
     split->addWidget(plot_);
     auto *lower = new QSplitter(Qt::Horizontal, split);
@@ -113,7 +116,30 @@ MainWindow::MainWindow() {
     lower->setSizes({380, 520});
     split->addWidget(lower);
     split->setSizes({480, 260});
-    cv->addWidget(split, 1);
+    stack_ = new QStackedWidget(centre);
+    auto *regionPage = new QWidget(stack_);
+    auto *rp = new QVBoxLayout(regionPage);
+    rp->setContentsMargins(0, 0, 0, 0);
+    rp->addWidget(tabs_);
+    rp->addWidget(split, 1);
+    stack_->addWidget(regionPage);
+    auto *gridPage = new QWidget(stack_);
+    auto *gp = new QVBoxLayout(gridPage);
+    gp->setContentsMargins(0, 0, 0, 0);
+    grid_ = new QTableWidget(0, 0, gridPage);
+    grid_->verticalHeader()->hide();
+    grid_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    gridNote_ = new QTextBrowser(gridPage);
+    gridNote_->setMaximumHeight(200);
+    saveRsf_ = new QPushButton(QStringLiteral("Save factors…"), gridPage);
+    auto *gr = new QHBoxLayout;
+    gr->addStretch(1);
+    gr->addWidget(saveRsf_);
+    gp->addWidget(grid_, 1);
+    gp->addWidget(gridNote_);
+    gp->addLayout(gr);
+    stack_->addWidget(gridPage);
+    cv->addWidget(stack_, 1);
     body->addWidget(centre, 1);
     // right: sample, then the run controls, then the summary
     auto *right = new QFrame(root);
@@ -138,6 +164,11 @@ MainWindow::MainWindow() {
     row->addWidget(again_);
     rv->addLayout(row);
     rv->addSpacing(10);
+    rv->addWidget(section(QStringLiteral("Sensitivity factors"), right));
+    rsfSource_ = new QComboBox(right);
+    rsfSource_->addItems({QStringLiteral("Published (Kratos)"), QStringLiteral("From file…"), QStringLiteral("Estimated from these files")});
+    rv->addWidget(rsfSource_);
+    rv->addSpacing(10);
     rv->addWidget(section(QStringLiteral("Summary"), right));
     verdict_ = new QLabel(right);
     verdict_->setProperty("role", "title");
@@ -159,6 +190,11 @@ MainWindow::MainWindow() {
         if (!d.isEmpty()) openFiles({d});
     });
     file->addSeparator();
+    save_ = file->addAction(QStringLiteral("Save report…"), QKeySequence::Save, this, &MainWindow::saveReport);
+    copy_ = file->addAction(QStringLiteral("Copy result"), QKeySequence(QStringLiteral("Ctrl+Shift+C")), this, [this] {
+        QApplication::clipboard()->setText(xps::reportText(samples_, across_));
+    });
+    file->addSeparator();
     file->addAction(QStringLiteral("Quit"), QKeySequence::Quit, this, &QWidget::close);
     Theme::addAppearanceMenu(menuBar(), this);
     auto *help = menuBar()->addMenu(QStringLiteral("&Help"));
@@ -173,7 +209,13 @@ MainWindow::MainWindow() {
     connect(again_, &QPushButton::clicked, this, &MainWindow::check);
     connect(sample_, &QComboBox::currentIndexChanged, this, &MainWindow::showSample);
     connect(tabs_, &QTabBar::currentChanged, this, &MainWindow::showRegion);
-    connect(modes_, &QListWidget::currentRowChanged, this, [this] { showRegion(tabs_->currentIndex()); });
+    connect(modes_, &QListWidget::currentRowChanged, this, &MainWindow::showMode);
+    connect(rsfSource_, &QComboBox::activated, this, &MainWindow::setRsfSource);
+    connect(saveRsf_, &QPushButton::clicked, this, [this] {
+        const QString f = QFileDialog::getSaveFileName(this, QStringLiteral("Save factors"), QSettings().value("dir").toString() + "/rsf.csv",
+                                                       QStringLiteral("CSV (*.csv)"));
+        if (!f.isEmpty() && !xps::saveRsf(f, estimate_)) status_->setText(QStringLiteral("Not saved: ") + f);
+    });
     clearAll();
 }
 
@@ -191,7 +233,10 @@ void MainWindow::check() {
     QStringList errors;
     samples_ = xps::loadSamples(paths_, &errors);
     for (auto &s : samples_) xps::checkSample(&s);
-    xps::applyTables(samples_, paths_);
+    tables_ = xps::applyTables(samples_, paths_);
+    QVector<QPair<xps::Sample, xps::TableEntry>> data;
+    for (int k = 0; k < samples_.size(); ++k) if (tables_[k].found) data << qMakePair(samples_[k], tables_[k].entry);
+    estimate_ = xps::estimateRsf(data);
     across_ = samples_.size() > 1 ? xps::checkAcross(samples_) : QVector<xps::Finding>();
     const QSignalBlocker b(sample_);
     sample_->clear();
@@ -199,10 +244,13 @@ void MainWindow::check() {
     sample_->setEnabled(!samples_.isEmpty());
     clear_->setEnabled(!paths_.isEmpty());
     again_->setEnabled(!paths_.isEmpty());
+    save_->setEnabled(!samples_.isEmpty());
+    copy_->setEnabled(!samples_.isEmpty());
     status_->setText(samples_.isEmpty() ? QStringLiteral("No fit files among those opened")
                                         : QStringLiteral("%1 sample(s), %2 file(s)%3").arg(samples_.size()).arg(paths_.size())
                                               .arg(errors.isEmpty() ? QString() : QStringLiteral(" · not read: ") + errors.join(QStringLiteral("; "))));
     showSample(samples_.isEmpty() ? -1 : 0);
+    showMode();
 }
 
 void MainWindow::showSample(int k) {
@@ -219,6 +267,7 @@ void MainWindow::showSample(int k) {
         }
     updateSummary();
     showRegion(tabs_->count() ? 0 : -1);
+    if (modes_->currentRow() == 2) fillQuant();
 }
 
 void MainWindow::showRegion(int k) {
@@ -226,7 +275,7 @@ void MainWindow::showRegion(int k) {
     table_->setRowCount(0);
     if (s < 0 || s >= samples_.size() || k < 0 || k >= samples_[s].regions.size()) {
         plot_->clear();
-        findings_->setHtml(modes_->currentRow() == 1 && !across_.isEmpty() ? html(across_) : QString());
+        findings_->setHtml(modes_ && modes_->currentRow() == 1 && !across_.isEmpty() ? html(across_) : QString());
         return;
     }
     const xps::Region &r = samples_[s].regions[k];
@@ -255,7 +304,7 @@ void MainWindow::showRegion(int k) {
             table_->setItem(i, j, it);
         }
     }
-    if (modes_->currentRow() == 1) findings_->setHtml(across_.isEmpty() ? QStringLiteral("Open two or more samples to compare them.") : html(across_));
+    if (modes_->currentRow() == 1) findings_->setHtml(across_.isEmpty() ? QStringLiteral("<span style='color:#8b949e'>Nothing to compare: open two or more samples.</span>") : html(across_));
     else {
         const QString h = html(samples_[s].findings, r.name);
         findings_->setHtml(h.isEmpty() ? QStringLiteral("<span style='color:#8b949e'>Nothing to note about %1.</span>").arg(r.name.toHtmlEscaped()) : h);
@@ -284,8 +333,123 @@ void MainWindow::clearAll() {
     sample_->setEnabled(false);
     clear_->setEnabled(false);
     again_->setEnabled(false);
+    save_->setEnabled(false);
+    copy_->setEnabled(false);
     status_->setText(QStringLiteral("No files open"));
+    tables_.clear();
+    estimate_.clear();
     showSample(-1);
+    showMode();
+}
+
+void MainWindow::showMode() {
+    const int m = modes_->currentRow();
+    stack_->setCurrentIndex(m >= 2 ? 1 : 0);
+    saveRsf_->setVisible(m == 3);
+    if (m == 2) fillQuant();
+    else if (m == 3) fillRsf();
+    else showRegion(tabs_->currentIndex());
+}
+
+namespace {
+void setRow(QTableWidget *t, int r, const QStringList &v) {
+    for (int j = 0; j < v.size(); ++j) {
+        auto *it = new QTableWidgetItem(v[j]);
+        if (j) it->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        t->setItem(r, j, it);
+    }
+}
+QString num(double v, int d) { return std::isfinite(v) ? QString::number(v, 'f', d) : QStringLiteral("—"); }
+}  // namespace
+
+void MainWindow::fillQuant() {
+    const int s = sample_->currentIndex();
+    grid_->clear();
+    grid_->setColumnCount(5);
+    grid_->setHorizontalHeaderLabels({QStringLiteral("Line"), QStringLiteral("Area ÷ T"), QStringLiteral("Factor"), QStringLiteral("At.% (areas)"), QStringLiteral("At.% (table)")});
+    grid_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    grid_->setRowCount(0);
+    if (s < 0 || s >= samples_.size()) {
+        gridNote_->clear();
+        return;
+    }
+    const auto areas = xps::lineAreas(samples_[s]);
+    const auto calc = xps::quantify(areas);
+    const auto table = tables_.value(s).found ? xps::tableAt(tables_[s].entry) : QMap<QString, double>();
+    double tt = 0, tc = 0;   // the table's at.% over the lines both have, scaled to the same total
+    for (auto it = calc.cbegin(); it != calc.cend(); ++it) if (table.value(it.key()) > 0) tt += table[it.key()], tc += it.value();
+    grid_->setRowCount(areas.size());
+    int r = 0;
+    for (auto it = areas.cbegin(); it != areas.cend(); ++it, ++r)
+        setRow(grid_, r, {it.key(), num(it.value(), 0), xps::rsf().contains(it.key()) ? num(xps::rsf()[it.key()], 3) : QStringLiteral("none"),
+                          num(calc.value(it.key(), NAN), 1), tt > 0 && table.value(it.key()) > 0 && calc.contains(it.key()) ? num(table[it.key()] / tt * tc, 1) : QStringLiteral("—")});
+    QString note = tables_.value(s).found ? QStringLiteral("Table: %1. Its at.% is scaled to the lines both list.").arg(tables_[s].name.toHtmlEscaped())
+                                           : QStringLiteral("No summary table for this sample.");
+    QVector<xps::Finding> q;
+    for (const auto &f : samples_[s].findings)
+        if (f.where.endsWith(QLatin1String("quantification")) || f.where.startsWith(QLatin1String("fit areas")) || f.where.contains(QLatin1String("oxide O"))
+            || f.what.contains(QLatin1String(" in the components labelled ")) || f.what.contains(QLatin1String(" is named (")))
+            q << f;
+    gridNote_->setHtml(QStringLiteral("<p style='color:#8b949e'>%1</p>").arg(note) + html(q));
+}
+
+void MainWindow::fillRsf() {
+    grid_->clear();
+    grid_->setColumnCount(5);
+    grid_->setHorizontalHeaderLabels({QStringLiteral("Line"), QStringLiteral("Estimate"), QStringLiteral("± sd"), QStringLiteral("Samples"), QStringLiteral("Published")});
+    grid_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    grid_->setRowCount(estimate_.size());
+    for (int r = 0; r < estimate_.size(); ++r) {
+        const auto &e = estimate_[r];
+        setRow(grid_, r, {e.line, num(e.mean, 3), e.n > 1 ? num(e.sd, 3) : QStringLiteral("—"), QString::number(e.n), num(e.published, 3)});
+    }
+    saveRsf_->setEnabled(!estimate_.isEmpty());
+    int n = 0;
+    for (const auto &t : tables_) n += t.found;
+    gridNote_->setHtml(estimate_.isEmpty()
+        ? QStringLiteral("<span style='color:#8b949e'>Needs fit files together with the summary table that gives their at.%.</span>")
+        : QStringLiteral("<p>From %1 sample(s) with a table: area ÷ at.% per line, scaled so that F 1s (or C 1s) keeps its published factor.</p>"
+                         "<p style='color:#8b949e'>A single sample gives no spread; lines with a large spread or far from the published factor point to "
+                         "a fit or table problem rather than a new factor.</p>").arg(n));
+}
+
+void MainWindow::setRsfSource(int k) {
+    if (k == 1) {
+        const QString f = QFileDialog::getOpenFileName(this, QStringLiteral("Sensitivity factors"), QSettings().value("dir").toString(), QStringLiteral("CSV (*.csv)"));
+        if (f.isEmpty()) {
+            rsfSource_->setCurrentIndex(rsfFile_.isEmpty() ? 0 : 1);
+            return;
+        }
+        xps::rsf() = xps::publishedRsf();
+        QString e;
+        if (!xps::loadRsf(f, &e)) {
+            status_->setText(QStringLiteral("Not read: %1 (%2)").arg(QFileInfo(f).fileName(), e));
+            rsfSource_->setCurrentIndex(0);
+            return;
+        }
+        rsfFile_ = f;
+        rsfSource_->setToolTip(f);
+    } else {
+        xps::rsf() = xps::publishedRsf();
+        rsfFile_.clear();
+        rsfSource_->setToolTip(QString());
+        if (k == 2)
+            for (const auto &e : estimate_) xps::rsf()[e.line] = e.mean;
+    }
+    if (!paths_.isEmpty()) check();
+}
+
+void MainWindow::saveReport() {
+    const QString f = QFileDialog::getSaveFileName(this, QStringLiteral("Save report"), QSettings().value("dir").toString() + "/librexps-report.txt",
+                                                   QStringLiteral("Text (*.txt)"));
+    if (f.isEmpty()) return;
+    QFile out(f);
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        status_->setText(QStringLiteral("Not saved: ") + out.errorString());
+        return;
+    }
+    QTextStream(&out) << QStringLiteral("LibreXPS %1 · sensitivity factors: %2\n").arg(QStringLiteral(LIBREXPS_VERSION), rsfSource_->currentText())
+                      << xps::reportText(samples_, across_);
 }
 
 void MainWindow::about() {

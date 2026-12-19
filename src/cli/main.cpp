@@ -55,17 +55,7 @@ int main(int argc, char **argv) {
     }
     QVector<xps::TableMatch> t;
     QVector<xps::Sample> samples = run(xps::expandPaths(paths), &t);
-    const char *lv[] = {"Stop", "Warning", "Note"};
-    auto print = [&](const QString &title, const QString &verdict, const QVector<xps::Finding> &fs) {
-        std::printf("\n%s\n%s\n", qPrintable(title), qPrintable(verdict));
-        for (const auto &f : fs)
-            std::printf("  %-7s %s: %s\n          What to do: %s\n", lv[f.level], qPrintable(f.where), qPrintable(f.what), qPrintable(f.todo));
-    };
-    for (const auto &s : samples) print(s.name, s.verdict(), s.findings);
-    if (samples.size() > 1) {
-        xps::Sample across;
-        across.findings = xps::checkAcross(samples);
-        print(QStringLiteral("Across files"), across.verdict(), across.findings);
-    }
+    const QVector<xps::Finding> across = samples.size() > 1 ? xps::checkAcross(samples) : QVector<xps::Finding>();
+    std::fputs(qPrintable(xps::reportText(samples, across)), stdout);
     return 0;
 }

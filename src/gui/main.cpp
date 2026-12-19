@@ -3,6 +3,7 @@
 #include "gui/mainwindow.h"
 
 #include <QApplication>
+#include <QListWidget>
 #include <QTabBar>
 #include <QTimer>
 
@@ -16,6 +17,8 @@ int main(int argc, char **argv) {
     w.resize(1536, 864);
     w.show();
     if (app.arguments().size() > 1) w.openFiles(app.arguments().mid(1));
+    if (qEnvironmentVariableIsSet("LIBREXPS_MODE"))
+        if (auto *m = w.findChild<QListWidget *>()) m->setCurrentRow(qEnvironmentVariableIntValue("LIBREXPS_MODE"));
     const QString shot = qEnvironmentVariable("LIBREXPS_SHOT");
     if (!shot.isEmpty()) {
         const int tab = shot.section(',', 2, 2).isEmpty() ? -1 : shot.section(',', 2, 2).toInt();

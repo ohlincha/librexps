@@ -1,5 +1,6 @@
 #pragma once
 #include "core/model.h"
+#include "core/summary.h"
 
 #include <QMainWindow>
 
@@ -11,6 +12,8 @@ class QTabBar;
 class QTableWidget;
 class QTextBrowser;
 class QComboBox;
+class QAction;
+class QStackedWidget;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -29,9 +32,23 @@ private:
     void clearAll();
     void updateSummary();
     void about();
+    void showMode();          // the centre for the mode chosen on the left
+    void fillQuant();
+    void fillRsf();
+    void setRsfSource(int k); // 0 published, 1 from file, 2 estimated from these files
+    void saveReport();
     QStringList paths_;
     QVector<xps::Sample> samples_;
     QVector<xps::Finding> across_;
+    QVector<xps::TableMatch> tables_;
+    QVector<xps::RsfEstimate> estimate_;
+    QString rsfFile_;
+    QStackedWidget *stack_ = nullptr;
+    QTableWidget *grid_ = nullptr;      // Quantify / Estimate
+    QTextBrowser *gridNote_ = nullptr;
+    QPushButton *saveRsf_ = nullptr;
+    QComboBox *rsfSource_ = nullptr;
+    QAction *save_ = nullptr, *copy_ = nullptr;
     QListWidget *modes_ = nullptr;
     QComboBox *sample_ = nullptr;
     QPushButton *open_ = nullptr, *clear_ = nullptr, *again_ = nullptr;

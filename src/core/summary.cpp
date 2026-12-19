@@ -418,7 +418,6 @@ QMap<QString, double> lineAreas(const Sample &s, bool transmission) {
     return out;
 }
 
-namespace {
 QMap<QString, double> tableAt(const TableEntry &t) {
     QMap<QString, double> out;
     for (auto it = t.lines.cbegin(); it != t.lines.cend(); ++it)
@@ -434,7 +433,23 @@ QMap<QString, double> quantify(const QMap<QString, double> &areas) {
     for (double &v : x) v = tot > 0 ? 100 * v / tot : 0;
     return x;
 }
-}  // namespace
+
+QString reportText(const QVector<Sample> &samples, const QVector<Finding> &across) {
+    QString o;
+    const char *lv[] = {"Stop", "Warning", "Note"};
+    auto one = [&](const QString &title, const QString &verdict, const QVector<Finding> &fs) {
+        o += QStringLiteral("\n%1\n%2\n").arg(title, verdict);
+        for (const auto &f : fs)
+            o += QStringLiteral("  %1 %2: %3\n          What to do: %4\n").arg(QLatin1String(lv[f.level]), -7).arg(f.where, f.what, f.todo);
+    };
+    for (const auto &s : samples) one(s.name, s.verdict(), s.findings);
+    if (samples.size() > 1) {
+        Sample a;
+        a.findings = across;
+        one(QStringLiteral("Across files"), a.verdict(), across);
+    }
+    return o;
+}
 
 void compareQuant(const QString &name, const TableEntry &t, const Sample &s, QVector<Finding> &out, double tol) {
     const QMap<QString, double> have = tableAt(t);
