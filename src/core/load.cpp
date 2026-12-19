@@ -120,20 +120,27 @@ bool loadText(const QString &path, Region *r, QString *error, int hint) {
         if (lines[k].startsWith(QLatin1String("Kinetic Energy"))) head = k;
     if (head < 0) return fail(QStringLiteral("no column header"));
     QStringList cols;
-    for (const QString &c : lines[head].split(QLatin1Char('\t'))) cols << strip(c);
+    QString hl = lines[head];
+    if (hl.endsWith(QLatin1Char('\r'))) hl.chop(1);
+    for (const QString &c : hl.split(QLatin1Char('\t'))) cols << strip(c);
+    while (!cols.isEmpty() && cols.last().isEmpty()) cols.removeLast();
     for (const char *need : {"Binding Energy", "Intensity", "Background"})
         if (!cols.contains(QLatin1String(need))) return fail(QStringLiteral("no '%1' column").arg(QLatin1String(need)));
     QVector<QVector<double>> data;
     for (int k = head + 1; k < lines.size(); ++k) {
-        const QStringList p = lines[k].trimmed().split(QLatin1Char('\t'));
-        if (p.size() < cols.size()) continue;
+        QString l = lines[k];
+        if (l.endsWith(QLatin1Char('\r'))) l.chop(1);
+        const QStringList p = l.split(QLatin1Char('\t'));
         QVector<double> row;
-        bool ok = true;
-        for (int c = 0; c < cols.size() && ok; ++c) {
-            row << p[c].toDouble(&ok);
-            ok = ok && std::isfinite(row.last());
+        for (int c = 0; c < cols.size(); ++c) {   // a blank or non-numeric cell is NaN
+            bool ok = false;
+            const double v = p.value(c).trimmed().toDouble(&ok);
+            row << (ok && std::isfinite(v) ? v : NAN);
         }
-        if (ok) data << row;
+        bool need = true;   // the row counts when its energy, intensity and background are numbers
+        for (const char *c : {"Binding Energy", "Intensity", "Background", "Envelope"})
+            if (cols.contains(QLatin1String(c))) need = need && std::isfinite(row[cols.indexOf(QLatin1String(c))]);
+        if (need) data << row;
     }
     if (data.size() < 5) return fail(QStringLiteral("fewer than 5 data rows"));
     auto col = [&](int c) {
@@ -196,10 +203,14 @@ bool isSummaryTable(const QString &path) {
     if (!path.endsWith(QLatin1String(".xlsx"), Qt::CaseInsensitive)) return false;
     QVector<Sheet> sheets;
     if (!readXlsx(path, &sheets, nullptr)) return false;
+    bool table = false;   // a summary table has a 'BE, eV' column header; a fit export a 'Binding energy (eV)' sheet
     for (const Sheet &s : sheets)
-        for (int r = 0; r < std::min(40, int(s.rows.size())); ++r)
-            if (s.at(r, 0).toString().trimmed() == QLatin1String("Binding energy (eV)")) return false;
-    return true;
+        for (int r = 0; r < s.rows.size(); ++r) {
+            if (r < 40 && s.at(r, 0).toString().trimmed() == QLatin1String("Binding energy (eV)")) return false;
+            for (int c = 0; c < s.rows[r].size() && !table; ++c)
+                table = s.rows[r][c].typeId() == QMetaType::QString && s.rows[r][c].toString().trimmed().startsWith(QLatin1String("BE, eV"));
+        }
+    return table;
 }
 
 bool isTextExport(const QString &path) {
@@ -290,7 +301,7 @@ QVector<Sample> loadSamples(const QStringList &paths, QStringList *errors) {
         for (const Region &r : rs) if (std::isfinite(r.correction)) known << r.correction;
         std::sort(known.begin(), known.end());
         if (!known.isEmpty()) {
-            const double mid = known[known.size() / 2];
+            const double mid = known.size() % 2 ? known[known.size() / 2] : (known[known.size() / 2 - 1] + known[known.size() / 2]) / 2;   // median
             for (Region &r : rs)
                 if (!r.alignProblem.isEmpty() && r.be.size() > 1 && r.be[0] != r.be[1]) {
                     const double signedStep = r.be[0] - r.be[1];   // as loadText: correction = -k × step

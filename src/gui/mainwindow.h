@@ -55,7 +55,10 @@ private:
     QListWidget *modes_ = nullptr;
     QComboBox *sample_ = nullptr;
     QPushButton *open_ = nullptr, *clear_ = nullptr, *again_ = nullptr;
-    QLabel *verdict_ = nullptr, *summary_ = nullptr, *status_ = nullptr;
+    QLabel *verdict_ = nullptr, *status_ = nullptr;
+    QTextBrowser *summary_ = nullptr;
+    QString rsfLabel() const;
+    QString compareText() const;   // the factors actually in use, for the report and the status line
     QTabBar *tabs_ = nullptr;
     Plot *plot_ = nullptr, *resid_ = nullptr;
     QTableWidget *table_ = nullptr;

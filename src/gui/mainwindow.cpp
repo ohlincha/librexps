@@ -42,10 +42,15 @@ QString levelColour(xps::Finding::Level l) {
 QString levelWord(xps::Finding::Level l) {
     return l == xps::Finding::Stop ? QStringLiteral("Stop") : l == xps::Finding::Warning ? QStringLiteral("Warning") : QStringLiteral("Note");
 }
+bool concerns(const xps::Finding &f, const QString &region) {
+    for (const QString &w : f.where.split(QStringLiteral(", ")))
+        if (w == region || w.endsWith(QLatin1Char(' ') + region)) return true;
+    return false;
+}
 QString html(const QVector<xps::Finding> &fs, const QString &only = QString()) {
     QString h;
     for (const auto &f : fs) {
-        if (!only.isEmpty() && !f.where.split(QStringLiteral(", ")).contains(only)) continue;
+        if (!only.isEmpty() && !concerns(f, only)) continue;
         h += QStringLiteral("<p style='margin:0 0 6px 0'><b style='color:%1'>%2</b> %3%4<br><span style='color:#4493f8'>What to do:</span> %5</p>")
                  .arg(levelColour(f.level), levelWord(f.level), only.isEmpty() ? QStringLiteral("<b>%1:</b> ").arg(f.where.toHtmlEscaped()) : QString(),
                       f.what.toHtmlEscaped(), f.todo.toHtmlEscaped());
@@ -188,10 +193,11 @@ MainWindow::MainWindow() {
     rv->addWidget(section(QStringLiteral("Summary"), right));
     verdict_ = new QLabel(right);
     verdict_->setProperty("role", "title");
-    summary_ = new QLabel(right);
-    summary_->setWordWrap(true);
-    summary_->setTextFormat(Qt::RichText);
-    summary_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    summary_ = new QTextBrowser(right);   // long findings stay inside the panel
+    summary_->setOpenLinks(false);
+    summary_->setFrameShape(QFrame::NoFrame);
+    summary_->viewport()->setAutoFillBackground(false);
+    summary_->setStyleSheet(QStringLiteral("background: transparent"));
     rv->addWidget(verdict_);
     rv->addWidget(summary_, 1);
     body->addWidget(right);
@@ -227,7 +233,7 @@ MainWindow::MainWindow() {
     connect(tabs_, &QTabBar::currentChanged, this, &MainWindow::showRegion);
     connect(modes_, &QListWidget::currentRowChanged, this, &MainWindow::showMode);
     connect(rsfSource_, &QComboBox::activated, this, &MainWindow::setRsfSource);
-    connect(summary_, &QLabel::linkActivated, this, [this] {   // every finding of the sample, under the plot
+    connect(summary_, &QTextBrowser::anchorClicked, this, [this] {   // every finding of the sample, under the plot
         const int s = sample_->currentIndex();
         if (s < 0 || s >= samples_.size()) return;
         if (modes_->currentRow() != 0) modes_->setCurrentRow(0);
@@ -275,8 +281,9 @@ void MainWindow::check() {
     save_->setEnabled(!samples_.isEmpty());
     copy_->setEnabled(!samples_.isEmpty());
     status_->setText(samples_.isEmpty() ? QStringLiteral("No fit files among those opened")
-                                        : QStringLiteral("%1 sample(s), %2 file(s)%3").arg(samples_.size()).arg(paths_.size())
-                                              .arg(errors.isEmpty() ? QString() : QStringLiteral(" · not read: ") + errors.join(QStringLiteral("; "))));
+                                        : QStringLiteral("%1 sample(s), %2 file(s)%3%4").arg(samples_.size()).arg(paths_.size())
+                                              .arg(rsfMode_ == 2 && estimate_.isEmpty() ? QStringLiteral(" · no estimate from these files: published factors in use") : QString(),
+                                                   errors.isEmpty() ? QString() : QStringLiteral(" · not read: ") + errors.join(QStringLiteral("; "))));
     showSample(samples_.isEmpty() ? -1 : 0);
     showMode();
 }
@@ -289,7 +296,7 @@ void MainWindow::showSample(int k) {
             xps::Finding::Level worst = xps::Finding::Note;
             bool any = false;
             for (const auto &f : samples_[k].findings)
-                if (f.where.split(QStringLiteral(", ")).contains(r.name)) worst = any ? std::min(worst, f.level) : f.level, any = true;
+                if (concerns(f, r.name)) worst = any ? std::min(worst, f.level) : f.level, any = true;
             const int t = tabs_->addTab(r.name + (any && worst == xps::Finding::Stop ? QStringLiteral(" ✕") : any && worst == xps::Finding::Warning ? QStringLiteral(" ⚠") : QString()));
             tabs_->setTabToolTip(t, r.path);
         }
@@ -304,7 +311,8 @@ void MainWindow::showRegion(int k) {
     if (s < 0 || s >= samples_.size() || k < 0 || k >= samples_[s].regions.size()) {
         plot_->clear();
         resid_->clear();
-        findings_->setHtml(modes_ && modes_->currentRow() == 1 && !across_.isEmpty() ? html(across_) : QString());
+        if (modes_ && modes_->currentRow() == 1) findings_->setHtml(compareText());
+        else findings_->setHtml(s >= 0 && s < samples_.size() ? html(samples_[s].findings) : QString());   // e.g. every sheet unreadable
         return;
     }
     const xps::Region &r = samples_[s].regions[k];
@@ -341,7 +349,7 @@ void MainWindow::showRegion(int k) {
             table_->setItem(i, j, it);
         }
     }
-    if (modes_->currentRow() == 1) findings_->setHtml(across_.isEmpty() ? QStringLiteral("<span style='color:#8b949e'>Nothing to compare: open two or more samples.</span>") : html(across_));
+    if (modes_->currentRow() == 1) findings_->setHtml(compareText());
     else {
         const QString h = html(samples_[s].findings, r.name);
         findings_->setHtml(h.isEmpty() ? QStringLiteral("<span style='color:#8b949e'>Nothing to note about %1.</span>").arg(r.name.toHtmlEscaped()) : h);
@@ -359,10 +367,16 @@ void MainWindow::updateSummary() {
     const QString v = smp.verdict();
     verdict_->setText(v);
     verdict_->setStyleSheet(QStringLiteral("color:%1").arg(v.startsWith(QLatin1String("Not")) ? "#e5534b" : v.contains(QLatin1String("care")) ? "#d4a72c" : "#3fb950"));
-    summary_->setText(html(smp.findings.mid(0, 3)) + (smp.findings.size() > 3 ? QStringLiteral("<p><a href='all' style='color:#4493f8'>All %1 findings</a></p>").arg(smp.findings.size()) : QString()));
+    summary_->setHtml(html(smp.findings.mid(0, 3)) + (smp.findings.size() > 3 ? QStringLiteral("<p><a href='all' style='color:#4493f8'>All %1 findings</a></p>").arg(smp.findings.size()) : QString()));
+}
+
+QString MainWindow::compareText() const {
+    if (samples_.size() < 2) return QStringLiteral("<span style='color:#8b949e'>Open two or more samples to compare.</span>");
+    return across_.isEmpty() ? QStringLiteral("<span style='color:#8b949e'>Nothing to note across the samples.</span>") : html(across_);
 }
 
 void MainWindow::clearAll() {
+    resid_->unlockX();
     paths_.clear();
     samples_.clear();
     across_.clear();
@@ -451,6 +465,13 @@ void MainWindow::fillRsf() {
                          "a fit or table problem rather than a new factor.</p>").arg(n));
 }
 
+QString MainWindow::rsfLabel() const {
+    if (rsfMode_ == 1) return QStringLiteral("from ") + QFileInfo(rsfFile_).fileName() + QStringLiteral(" (published for lines it lacks)");
+    if (rsfMode_ == 2) return estimate_.isEmpty() ? QStringLiteral("Published (Kratos); no estimate from these files")
+                                                  : QStringLiteral("estimated from these files (published for lines without an estimate)");
+    return QStringLiteral("Published (Kratos)");
+}
+
 void MainWindow::applyRsf() {
     xps::rsf() = xps::publishedRsf();
     if (rsfMode_ == 1)
@@ -488,7 +509,7 @@ void MainWindow::saveReport() {
         return;
     }
     QTextStream ts(&out);
-    ts << QStringLiteral("LibreXPS %1 · sensitivity factors: %2\n").arg(QStringLiteral(LIBREXPS_VERSION), rsfSource_->currentText())
+    ts << QStringLiteral("LibreXPS %1 · sensitivity factors: %2\n").arg(QStringLiteral(LIBREXPS_VERSION), rsfLabel())
        << xps::reportText(samples_, across_);
     ts.flush();
     if (ts.status() != QTextStream::Ok || !out.commit()) status_->setText(QStringLiteral("Not saved: ") + out.errorString());

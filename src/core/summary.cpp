@@ -203,7 +203,7 @@ bool tableMatches(const QString &tableSample, const QString &sampleName) {
     QStringList words;
     for (const QString &w : sampleName.split(QRegularExpression(QStringLiteral("[^0-9A-Za-z]+")), Qt::SkipEmptyParts)) words << w.toLower();
     for (int k = 0; k < words.size(); ++k)
-        if (words.mid(k).join(QString()) == want) return !want.isEmpty();
+        if (norm(words.mid(k).join(QString())) == want) return !want.isEmpty();   // 'sample' dropped on both sides
     return false;
 }
 
@@ -287,7 +287,7 @@ void compareSummary(const QString &name, const TableEntry &t, const Sample &s, Q
     for (const Region &r : s.regions) if (std::isfinite(r.correction)) corr << r.correction;
     std::sort(corr.begin(), corr.end());
     if (std::isfinite(t.shift) && !corr.isEmpty()) {
-        const double mid = corr[corr.size() / 2];
+        const double mid = corr.size() % 2 ? corr[corr.size() / 2] : (corr[corr.size() / 2 - 1] + corr[corr.size() / 2]) / 2;   // median
         if (std::abs(t.shift - mid) > 0.12)
             add(out, Finding::Warning, name + QStringLiteral(" charge correction"),
                 QStringLiteral("The table states a BE shift of %1 eV; the fit files are shifted by %2 eV.")
@@ -493,10 +493,20 @@ TableEntry tableFromAreas(const Sample &s) {
     for (const Region &r : s.regions) {
         if (r.name != base(r.name)) continue;
         const auto cs = r.components();
-        for (const Component &c : cs) {
+        // a doublet is one species: the partner's area goes to the main peak, as in a table, and has no row of its own
+        QMap<int, int> mate;
+        QSet<int> partner;
+        for (const auto &p : doubletPairs(cs, r.name))
+            for (const auto &pr : p.pairs) mate[pr.first] = pr.second, partner << pr.second;
+        for (int i = 0; i < cs.size(); ++i) {
+            if (partner.contains(i)) continue;
+            const Component &c = cs[i];
             const QString orb = orbitalOf(c.name, r.name);
             const double tot = areas.value(orb);   // the whole sample's area of this line (it may span regions)
-            if (at.contains(orb) && tot > 0) t.lines[orb].append(TableRow{c.centre, at[orb] * c.areaT / tot, tag(c.name, orb)});
+            const double a = c.areaT + (mate.contains(i) ? cs[mate[i]].areaT : 0);
+            QString label = tag(c.name, orb);
+            if (label.isEmpty() && mate.contains(i)) label = tag(cs[mate[i]].name, orb);   // the species may be named on either peak
+            if (at.contains(orb) && tot > 0) t.lines[orb].append(TableRow{c.centre, at[orb] * a / tot, label});
         }
     }
     return t;

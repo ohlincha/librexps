@@ -90,6 +90,12 @@ QString f1(double v) { return fixed(v, 1); }
 void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Finding> &out) {
     const QVector<int> fit = r.fitted();
     if (fit.isEmpty()) return;
+    QStringList empty;
+    for (int k = 0; k < r.comps.size(); ++k)
+        if (!std::isfinite(r.component(k).centre)) empty << r.comps[k].first;
+    if (!empty.isEmpty())
+        add(out, Finding::Warning, r.name, QStringLiteral("No intensity above the background in %1.").arg(empty.join(QStringLiteral(", "))),
+            QStringLiteral("Remove the empty components or fit them again; they carry no area."));
     double net = 0;
     for (int i : fit) net += r.spec[i] - r.bg[i];
     net *= r.step;
@@ -239,11 +245,13 @@ void checkSample(Sample *s) {
             QStringLiteral("Export the region again with Spectrum, Background, the components and the Envelope."));
     for (const Region &r : s->regions) {
         const QVector<Component> comps = r.components();
-        if (r.hasFit() && r.fitted().size() < 5)
+        if (r.hasFit() && r.fitted().size() < 5) {
             add(out, Finding::Stop, r.name, QStringLiteral("Fewer than 5 points have data, background and fit: not checked."),
                 QStringLiteral("Export the region again; the fit columns are empty or not numbers."));
+            continue;
+        }
         checkRegion(r, comps, out);
-        fit[r.name] = comps;
+        if (r.name == base(r.name)) fit[r.name] = comps;   // a repeated scan of a region is not a second region (ladder test)
         if (r.transMissing > 0 && r.hasFit())
             add(out, Finding::Warning, r.name, QStringLiteral("%1 points have no transmission value; their areas are not corrected for it.").arg(r.transMissing),
                 QStringLiteral("Export the region again with the transmission column, or quantify from the facility's own areas."));

@@ -2,6 +2,7 @@
 #include "core/inflate.h"
 
 #include <QXmlStreamReader>
+#include <algorithm>
 #include <cmath>
 
 namespace xps {
@@ -68,12 +69,35 @@ bool readXlsx(const QString &path, QVector<Sheet> *sheets, QString *error) {
             return false;
         }
         QXmlStreamReader x(xml);
-        qint64 cells = 0;
+        qint64 allocated = 0;   // cells allocated (sparse references to far columns count in full)
         int r = -1, c = -1;
-        QString type;
+        bool inData = false, inCell = false;
+        QString type, inl;
+        bool haveInl = false;
+        auto store = [&](const QVariant &val) {
+            const qint64 add = qint64(std::max(0, r + 1 - int(s.rows.size()))) + (s.rows.size() > r ? std::max(0, c + 1 - int(s.rows[r].size())) : c + 1);
+            if ((allocated += add) > 20000000) {   // far beyond any fit export: a damaged or hostile file
+                if (error) *error = QStringLiteral("worksheet '%1' too large").arg(s.name);
+                return false;
+            }
+            if (s.rows.size() <= r) s.rows.resize(r + 1);
+            if (s.rows[r].size() <= c) s.rows[r].resize(c + 1);
+            s.rows[r][c] = val;
+            return true;
+        };
         while (!x.atEnd()) {
             x.readNext();
+            if (x.isEndElement()) {
+                if (x.name() == QLatin1String("sheetData")) inData = false, r = -1, c = -1;
+                else if (x.name() == QLatin1String("c") && inCell) {
+                    inCell = false;
+                    if (haveInl && !store(inl)) return false;   // an inline string: all its runs
+                }
+                continue;
+            }
             if (!x.isStartElement()) continue;
+            if (x.name() == QLatin1String("sheetData")) inData = true;
+            if (!inData) continue;
             if (x.name() == QLatin1String("row")) {
                 const auto ra = x.attributes().value(QLatin1String("r"));
                 r = ra.isEmpty() ? r + 1 : ra.toInt() - 1;
@@ -90,7 +114,10 @@ bool readXlsx(const QString &path, QVector<Sheet> *sheets, QString *error) {
                     return false;
                 }
                 type = x.attributes().value(QLatin1String("t")).toString();
-            } else if ((x.name() == QLatin1String("v") || x.name() == QLatin1String("t")) && r >= 0 && c >= 0) {
+                inCell = true, inl.clear(), haveInl = false;
+            } else if (inCell && r >= 0 && c >= 0 && x.name() == QLatin1String("t") && type == QLatin1String("inlineStr")) {
+                inl += x.readElementText(), haveInl = true;   // rich text: one <t> per run
+            } else if (inCell && r >= 0 && c >= 0 && x.name() == QLatin1String("v")) {
                 const QString v = x.readElementText();
                 QVariant val;
                 if (type == QLatin1String("s")) val = shared.value(v.toInt());
@@ -101,13 +128,7 @@ bool readXlsx(const QString &path, QVector<Sheet> *sheets, QString *error) {
                     const double d = v.toDouble(&ok);
                     val = ok && std::isfinite(d) ? QVariant(d) : QVariant(v);
                 }
-                if (++cells > 20000000) {   // far beyond any fit export: a damaged or hostile file
-                    if (error) *error = QStringLiteral("worksheet '%1' too large").arg(s.name);
-                    return false;
-                }
-                if (s.rows.size() <= r) s.rows.resize(r + 1);
-                if (s.rows[r].size() <= c) s.rows[r].resize(c + 1);
-                s.rows[r][c] = val;
+                if (!store(val)) return false;
             }
         }
         if (x.hasError()) {

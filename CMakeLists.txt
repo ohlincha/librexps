@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(LibreXPS VERSION 0.1.0 LANGUAGES CXX)
+project(LibreXPS VERSION 0.1.1 LANGUAGES CXX)
 # LibreXPS: checks XPS peak fits (analysis only).  src/core: files + checks (Qt Core)
 #   src/cli: librexps-cli    src/gui + src/app: the window (Qt Widgets)
 set(CMAKE_CXX_STANDARD 17)

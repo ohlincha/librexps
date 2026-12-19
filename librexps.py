@@ -7,7 +7,10 @@ removes or renames a species.
     python3 librexps.py [SUMMARY.xlsx] FIT.xlsx [FIT2.xlsx ...] [TEXT_EXPORTS ...]
         one report per sample, then checks across files
 """
+import math
 import os
+import re
+import statistics
 import sys
 from itertools import combinations
 
@@ -80,6 +83,8 @@ class Region:
         if not y:
             return None
         top = max(y, key=lambda p: p[1])
+        if not top[1] > 0:   # nothing above the background: no position or width to speak of
+            return None
         half = [b for b, v in y if v >= top[1] / 2]
         area = sum(v for _, v in y) * self.step
         t = self.trans or [1.0] * len(self.be)   # area divided by the analyser transmission where the file gives it
@@ -138,13 +143,16 @@ def load_text(path, hint=None):
     if head is None:
         raise ValueError("no column header")
     cols = [c.replace("(cps)", "").replace("(eV)", "").strip() for c in lines[head].split("\t")]
+    while cols and not cols[-1]:
+        cols.pop()
     for need in ("Binding Energy", "Intensity", "Background"):
         if need not in cols:
             raise ValueError(f"no '{need}' column")
     data = []
     for l in lines[head + 1:]:
-        row = [finite(x) for x in l.split("\t")]
-        if len(row) >= len(cols) and all(v is not None for v in row[:len(cols)]):
+        row = [finite(x) for x in l.split("\t")][:len(cols)]
+        row += [None] * (len(cols) - len(row))   # a blank or non-numeric cell is None
+        if all(row[cols.index(c)] is not None for c in ("Binding Energy", "Intensity", "Background", "Envelope") if c in cols):
             data.append(row)
     if len(data) < 5:
         raise ValueError("fewer than 5 data rows")
@@ -180,7 +188,9 @@ def load_text(path, hint=None):
     r.path, r.from_text = path, True
     if "Transmission Value" in cols:
         t = col("Transmission Value")
-        r.trans = t if all(v and v > 0 for v in t) else None
+        r.trans = [v if v and v > 0 else None for v in t]   # per point; a missing value leaves that point uncorrected
+        if not any(r.trans):
+            r.trans = None
     dwell, sweeps = finite(meta.get("Dwell Time (s)")), finite(meta.get("Number of sweeps"))
     if dwell and sweeps and dwell > 0 and sweeps > 0:   # counts per point = cps × dwell × sweeps: the true Poisson noise
         r.exposure = dwell * sweeps
@@ -285,6 +295,10 @@ def check_region(r, out):
     comps = [c for c in (r.component(n) for n in r.comps) if c]
     if not r.fitted:
         return comps
+    empty = [n for n in r.comps if not r.component(n)]
+    if empty:
+        out.append(("Warning", r.name, f"No intensity above the background in {', '.join(empty)}.",
+                    "Remove the empty components or fit them again; they carry no area."))
     net = sum(r.spec[i] - r.bg[i] for i in r.fitted) * r.step
     found = r.lumps()
     left = sum(a for _, a, _ in found)
@@ -625,7 +639,7 @@ def compare_summary(sample, s, regions, fit, out):
                     "Recompute the table from the final fit."))
     corr = sorted(r.correction for r in regions if r.correction is not None)
     if s["shift"] is not None and corr:
-        mid = corr[len(corr) // 2]
+        mid = statistics.median(corr)
         if abs(s["shift"] - mid) > 0.12:
             out.append(("Warning", f"{sample} charge correction", f"The table states a BE shift of {s['shift']:+.2f} eV; "
                         f"the fit files are shifted by {mid:+.2f} eV.", "Check which correction the reported positions carry."))
@@ -840,7 +854,7 @@ def matches(sample, path):
     import re
     want = norm(sample)
     words = [w.lower() for w in re.split(r"[^0-9A-Za-z]+", stem(path)) if w]
-    return bool(want) and any("".join(words[k:]) == want for k in range(len(words)))
+    return bool(want) and any(norm("".join(words[k:])) == want for k in range(len(words)))   # 'sample' dropped on both sides
 
 
 def expand(paths):
@@ -907,7 +921,8 @@ def run(paths, keep=None):
         known = sorted(r.correction for r in regions if r.correction is not None)
         for j, r in enumerate(regions):   # no clear offset: try the one the sample's other regions give
             if r.align and known:
-                r2 = load_text(r.path, hint=round(-known[len(known) // 2] / r.step))
+                h = -statistics.median(known) / r.step
+                r2 = load_text(r.path, hint=int(math.copysign(math.floor(abs(h) + 0.5), h)))   # halves away from zero, as C++ lround
                 if r2.align is None:
                     r2.name = r.name
                     regions[j] = r2
@@ -915,13 +930,15 @@ def run(paths, keep=None):
                                 "(the region alone gives no clear offset).", "Check this region's fit by eye."))
         for r in regions:   # an unfitted text export: put it on the sample's corrected scale
             if not r.has_fit and known and r.from_text:
-                r.be = [x + known[len(known) // 2] for x in r.be]
+                r.be = [x + statistics.median(known) for x in r.be]
             if r.align:
                 out.append(("Warning", r.name, f"Fit and data could not be lined up ({r.align}); positions are on the measured scale.",
                             "Check the export: the envelope may be flat or the charge correction larger than the window allows."))
         fit = {}
         for r in regions:
-            fit[r.name] = check_region(r, out)
+            comps = check_region(r, out)
+            if not re.search(r" \(\d+\)$", r.name):   # a repeated scan of a region is not a second region (ladder test)
+                fit[r.name] = comps
         corr = {r.name: r.correction for r in regions if r.correction is not None}
         if len(corr) > 1 and max(corr.values()) - min(corr.values()) > 0.25:
             listing = ", ".join(f"{k} {v:+.1f}" for k, v in sorted(corr.items(), key=lambda x: x[1]))

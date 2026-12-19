@@ -41,6 +41,10 @@ Component Region::component(int k) const {
         c.areaT += v / (trans.size() == be.size() && trans[i] > 0 ? trans[i] : 1.0);
     }
     if (!std::isfinite(c.centre)) return c;
+    if (!(top > 0)) {   // nothing above the background: no position or width to speak of
+        c.centre = NAN;
+        return c;
+    }
     c.height = top;
     double lo = INFINITY, hi = -INFINITY;
     for (int i : fitted())

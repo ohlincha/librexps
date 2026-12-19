@@ -47,7 +47,7 @@ C++17 and Qt 6:
 
 `librexps.py` is the original Python engine. It is kept as the reference for the tests.
 
-Latest release: [v0.1.0](https://github.com/ohlincha/librexps/releases/tag/v0.1.0): installers for Windows, macOS and Linux (.deb; also in the APT repository).
+Latest release: [v0.1.1](https://github.com/ohlincha/librexps/releases/tag/v0.1.1): installers for Windows, macOS and Linux (.deb; also in the APT repository).
 
 Status: tested on synthetic spectra and fit files.
 

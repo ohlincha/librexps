@@ -214,6 +214,38 @@ class Charging(Base):
         self.has(f, "rigid shift", "610.5")
 
 
+class ReviewFixes(Base):
+    def test_empty_component_is_flagged_not_an_edge_peak(self):
+        p = {"C 1s A": (284.8, 1.2, 3000), "C 1s none": (286.0, 1.2, 0)}
+        f = self.run_xlsx({"C 1s": spectrum(280, 292, p)})["s.xlsx"]
+        self.has(f, "Warning", "No intensity above the background", "C 1s none")
+        self.lacks(f, "edge")
+
+    def test_table_name_with_sample_in_it(self):
+        self.assertTrue(x.matches("Sample1", "/d/Sample1.xlsx"))
+        self.assertTrue(x.matches("A@B", "/d/X_A_B.xlsx"))
+        self.assertFalse(x.matches("A@B", "/d/X_A.xlsx"))
+
+    def test_text_export_blank_cells_and_trailing_tab(self):
+        tx = TextExport()
+        tx.path = self.path
+        p = tx.write("T", "C 1s", {"C 1s A": (282.3, 1.2, 3000)}, 2.5)
+        with open(p) as fh:
+            lines = fh.read().splitlines()
+        head = next(k for k, l in enumerate(lines) if l.startswith("Kinetic"))
+        out = lines[:head] + [lines[head] + "\t"]
+        for k, l in enumerate(lines[head + 1:]):
+            c = l.split("\t")
+            if k % 7 == 3:
+                c[3] = ""   # transmission missing here
+            out.append("\t".join(c))
+        with open(p, "w") as fh:
+            fh.write("\n".join(out) + "\n")
+        r = x.load_text(p)
+        self.assertEqual(len(r.be), len(lines) - head - 1)
+        self.assertAlmostEqual(r.correction, 2.5, places=6)
+
+
 class TextExport(Base):
     def write(self, sample, region, true, corr, fitted=None, scale=10.0, lo=None, hi=None):
         c = list(true.values())[0][0] if true else 207.0
