@@ -1,0 +1,117 @@
+<html><body style="font-family: sans-serif">
+<h2>What the findings mean</h2>
+<p>LibreXPS checks an XPS peak fit the way an experienced reader would. Each finding has a level:</p>
+<ul>
+<li><b style="color:#e5534b">Stop</b>: the numbers are wrong as they stand. The sample is <i>Not reportable</i> until this is fixed.</li>
+<li><b style="color:#d4a72c">Warning</b>: the numbers can be used, but part of them may be off; the finding says which part.
+The sample is <i>Usable, with care</i>.</li>
+<li><b style="color:#8b949e">Note</b>: for information; nothing is wrong.</li>
+</ul>
+<p>A sample is <i>Usable</i> when there is no Stop and no Warning.</p>
+
+<h3 id="charging"><a name="charging"></a>Differential charging (ladders)</h3>
+<p><b>What it is.</b> XPS knocks electrons out of the sample, so a sample that does not conduct well becomes positively
+charged. The charge slows the outgoing electrons, and every peak appears at a higher binding energy than it should. A
+charge neutraliser (flood gun) and a reference peak (usually C 1s at 284.8 eV) correct for this, <i>if the whole
+sample charges by the same amount</i>.</p>
+<p>In battery materials it often does not: the conducting carbon and the insulating particles, a surface film and the
+material under it, or a binder and the active material can sit at different potentials. Each part then shifts by its
+own amount. This is <i>differential charging</i>.</p>
+<p><b>How it shows.</b> The same species appears twice or more, a fixed distance apart (for example 1.8 eV), and that
+distance is the same in every element measured, C, O, F, P, Li alike. Fitted, this looks like a ladder of components
+with equal steps. Chemistry does not do this: real chemical shifts differ from element to element.</p>
+<p><b>What it does to the numbers.</b> The fit gives each copy a name of its own (C-O, C=O, COO…), so the report lists
+species that are not in the sample, and the shares between species are wrong. Any story built on them (an SEI
+component that grows, an oxidation that appears) is built on a measurement artefact. The total amount of each element
+is usually still roughly right.</p>
+<p><b>What to do.</b> Measure again with the charge neutraliser on (or set differently), with a thinner sample, or with
+the sample better grounded (conducting tape, mask). If you cannot measure again, report element totals only and say
+that charging prevented species assignment.</p>
+<p>The same checks also compare regions and samples: when the regions of one sample need different charge corrections,
+or when every peak of a sample moves by the same amount between two samples, that is charging or referencing, not
+chemistry.</p>
+
+<h3 id="edge"><a name="edge"></a>A component at the edge of the window</h3>
+<p>The fit placed a peak where the measured window ends. The data cannot show a peak there, so its position and size are
+set by the fit alone. The species and amount it stands for are not real. Remove it, or measure a wider window.</p>
+
+<h3 id="notchecked"><a name="notchecked"></a>Not checked</h3>
+<p>The file for this region could not be read completely (columns missing or not numbers), so nothing about it has been
+checked. Export the region again with the spectrum, the background, every component and the envelope.</p>
+
+<h3 id="unfitted"><a name="unfitted"></a>Signal not fitted</h3>
+<p>The composition (at.%) is calculated from the fitted areas only. Signal left outside the fit is simply lost: that
+element comes out too low and all others slightly too high. A clear peak that is not fitted at all removes an element
+from the result.</p>
+
+<h3 id="weak"><a name="weak"></a>Weak signal</h3>
+<p>When the peak is not much larger than the counting noise, many different fits describe the data equally well. The
+total amount is still meaningful (within the ± given); the split into components and their positions are not. Count
+longer, or report one component as a trace.</p>
+
+<h3 id="residual"><a name="residual"></a>The fit does not follow the data</h3>
+<p>The residual (data minus fit) should look like noise. When it is several times larger than the counting noise,
+something real in the spectrum is not described: a missing component, one in the wrong place, or a wrong background.
+The total area is usually close; the shares between components may not be.</p>
+
+<h3 id="components"><a name="components"></a>Too many components</h3>
+<p>Every component added makes the fit match better, whether or not it is real. With many components, very different
+sets of species fit the data equally well, so the share of each is not decided by the data. Use the fewest the residual
+needs, and tie widths and doublets.</p>
+
+<h3 id="doublets"><a name="doublets"></a>Doublets (p, d and f lines)</h3>
+<p>Lines from p, d and f levels (Cu 2p, P 2p, Fe 2p, Si 2p…) always come as a pair with a spacing and an area ratio fixed by
+physics (for example Cu 2p<sub>3/2</sub> and 2p<sub>1/2</sub>: 19.8 eV, ratio 2:1). A fit that lets the pair drift, or
+leaves out the partner, moves signal between species, so the shares in that region are wrong. Fix the spacing and the
+ratio in the fit.</p>
+
+<h3 id="cu"><a name="cu"></a>Cu<sup>2+</sup> without satellites</h3>
+<p>Cu<sup>2+</sup> always shows strong "shake-up" satellites between 940 and 946 eV. If they are absent, there is no
+Cu<sup>2+</sup>: the component is more likely Cu<sup>+</sup> or metallic Cu.</p>
+
+<h3 id="empty"><a name="empty"></a>Empty components</h3>
+<p>Components with no area change no number, but a reader takes every component in a figure as a species found.
+Remove them.</p>
+
+<h3 id="detection"><a name="detection"></a>Below the detection limit</h3>
+<p>A region measured but showing no peak above the noise. Reporting the element as below the detection limit is correct.</p>
+
+<h3 id="transmission"><a name="transmission"></a>Transmission</h3>
+<p>The spectrometer detects electrons of some energies more efficiently than others. The transmission value in the
+export corrects the areas for this. Areas without it are not on the same scale as the rest, so at.% calculated from
+them is off.</p>
+
+<h3 id="alignment"><a name="alignment"></a>Fit and data lined up</h3>
+<p>The fit file and the data can carry different energy scales (one charge-corrected, one not). LibreXPS lines them up
+before checking; when that is uncertain, the checks of that region rest on an estimate.</p>
+
+<h3 id="reference"><a name="reference"></a>Charge reference</h3>
+<p>Binding energies are only comparable when everyone corrects them to the same reference (usually adventitious carbon
+C 1s at 284.8 eV). Say which reference you used. When two samples differ only by a shift of every peak, the reference
+differs, not the chemistry.</p>
+
+<h3 id="overlap"><a name="overlap"></a>Overlapping lines</h3>
+<p>Another element has a line inside this region's window (for example Fe 3p under Li 1s). If the fit does not include
+it, its signal is counted as the element of the region.</p>
+
+<h3 id="table"><a name="table"></a>Table and fit disagree</h3>
+<p>The summary table (at.% and species) should come from the same final fit as the figures. When components, names or
+shares differ, at least one of them is out of date or wrong, and readers cannot tell which.</p>
+
+<h3 id="unsupported"><a name="unsupported"></a>A species without its element</h3>
+<p>A component is named after a compound whose other element is not measured (for example LiF with no F signal). The
+name has no support in the data; the component is something else.</p>
+
+<h3 id="stoichiometry"><a name="stoichiometry"></a>Formula does not match</h3>
+<p>If components really are a compound, its elements appear in the ratio of its formula (LiF: as much Li as F). When the
+measured ratio is far off, part of the peak belongs to another species, or the name is wrong, and the amount of that
+compound is overstated.</p>
+
+<h3 id="oxide"><a name="oxide"></a>Oxide oxygen</h3>
+<p>Metal oxides need lattice oxygen (529-531 eV) in proportion to the metal. When the measured lattice O does not match
+the oxides named, the oxide or its amount is probably wrong, or a metal is missing.</p>
+
+<h3 id="quant"><a name="quant"></a>Composition cannot be reproduced</h3>
+<p>at.% = area ÷ sensitivity factor, scaled to 100 %. When the table's at.% does not follow from the fit's areas and the
+factors, the table used other areas, factors or corrections, and the composition may be off by about the difference.</p>
+</body></html>

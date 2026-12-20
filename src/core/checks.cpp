@@ -30,8 +30,8 @@ const QSet<QString> &elements() {
 
 namespace {
 
-void add(QVector<Finding> &out, Finding::Level l, const QString &where, const QString &what, const QString &todo) {
-    out.append(Finding{l, where, what, todo});
+void add(QVector<Finding> &out, Finding::Level l, const QString &where, const QString &what, const QString &todo, const QString &means = QString(), const QString &topic = QString()) {
+    out.append(Finding{l, where, what, todo, means, topic});
 }
 
 }  // namespace
@@ -95,7 +95,7 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
         if (!std::isfinite(r.component(k).centre)) empty << r.comps[k].first;
     if (!empty.isEmpty())
         add(out, Finding::Warning, r.name, QStringLiteral("No intensity above the background in %1.").arg(empty.join(QStringLiteral(", "))),
-            QStringLiteral("Remove the empty components or fit them again; they carry no area."));
+            QStringLiteral("Remove the empty components or fit them again; they carry no area."), QStringLiteral("These components hold no area, so they change no number, but readers will take them as species that were found."), QStringLiteral("empty"));
     double net = 0;
     for (int i : fit) net += r.spec[i] - r.bg[i];
     net *= r.step;
@@ -109,13 +109,13 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
     if (!r.hasFit()) {
         if (!found.isEmpty())
             add(out, Finding::Warning, r.name, QStringLiteral("Measured but not fitted, and it holds a peak above the noise: %1.").arg(where),
-                QStringLiteral("Fit it or say what it is; 'below detection limit' does not apply to a peak this clear."));
-        else add(out, Finding::Note, r.name, QStringLiteral("Measured, not fitted; no peak above the noise."), QStringLiteral("Report as below detection limit."));
+                QStringLiteral("Fit it or say what it is; 'below detection limit' does not apply to a peak this clear."), QStringLiteral("There is a clear peak but no species is reported for it: this element is missing from the composition, so every other at.% comes out too high."), QStringLiteral("unfitted"));
+        else add(out, Finding::Note, r.name, QStringLiteral("Measured, not fitted; no peak above the noise."), QStringLiteral("Report as below detection limit."), QStringLiteral("Nothing measurable here; reporting it as below the detection limit is correct."), QStringLiteral("detection"));
         return;
     }
     if (net > 0 && left / net > 0.08)
         add(out, Finding::Warning, r.name, QStringLiteral("%1 % of the signal above background is not fitted (at %2).").arg(fixed(100 * left / net, 0)).arg(where),
-            QStringLiteral("Add the missing component or explain why it is left out; the quantification misses it."));
+            QStringLiteral("Add the missing component or explain why it is left out; the quantification misses it."), QStringLiteral("The composition counts only fitted signal. The unfitted part is lost, so this element's at.% is too low by about that share (and the others slightly too high)."), QStringLiteral("unfitted"));
     if (std::isfinite(r.exposure) && !comps.isEmpty() && net > 0) {
         int i = fit[0];
         for (int q : fit)
@@ -129,7 +129,7 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
                 QStringLiteral("Weak signal: the main peak is %1× the counting noise per point; the area is ±%2 %%3")
                     .arg(fixed(snr, 0)).arg(fixed(100 * err, 0))
                     .arg(comps.size() > 2 ? QStringLiteral(" and the fit follows the noise with %1 components.").arg(comps.size()) : QStringLiteral(" and the fit follows the noise.")),
-                QStringLiteral("Count longer (more sweeps) before fitting; otherwise report it as a trace with one doublet and fixed widths."));
+                QStringLiteral("Count longer (more sweeps) before fitting; otherwise report it as a trace with one doublet and fixed widths."), QStringLiteral("The noise is as large as the features the fit draws. The data support the total amount (within the ± given), not the split into components or their positions."), QStringLiteral("weak"));
     }
     const int dof = std::max(1, int(fit.size()) - 3 * int(comps.size()));
     double chi = 0;
@@ -139,17 +139,17 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
         add(out, Finding::Warning, r.name,
             QStringLiteral("Residual %1× the counting noise (reduced χ² %2%3).").arg(fixed(std::sqrt(chi), 1)).arg(fixed(chi, 1))
                 .arg(std::isfinite(r.exposure) ? QString() : QStringLiteral("; noise estimated from cps, the file gives no counting time")),
-            QStringLiteral("Look at the residual: a missing or misplaced component, or a wrong background."));
+            QStringLiteral("Look at the residual: a missing or misplaced component, or a wrong background."), QStringLiteral("The fit misses something real in the spectrum. The total area is usually close, but the positions and shares of the components may be wrong."), QStringLiteral("residual"));
     double lo = INFINITY, hi = -INFINITY;
     for (int i : fit) lo = std::min(lo, r.be[i]), hi = std::max(hi, r.be[i]);
     for (const Component &c : comps)
         if (c.centre <= lo + 2 * r.step || c.centre >= hi - 2 * r.step)
             add(out, Finding::Stop, r.name,
                 QStringLiteral("Component %1 peaks at the edge of the fitted window (%2 eV): its position and area are set by the window, not by the data.").arg(c.name, f1(c.centre)),
-                QStringLiteral("Remove it or widen the measured window."));
+                QStringLiteral("Remove it or widen the measured window."), QStringLiteral("The data do not show this peak; the fit placed it where the measured window ends. Its position and area are invented by the fit, so any species or amount taken from it is not real."), QStringLiteral("edge"));
     if (comps.size() > 6)
         add(out, Finding::Warning, r.name, QStringLiteral("%1 components.").arg(comps.size()),
-            QStringLiteral("Use the fewest components the residual needs; tie widths and doublets."));
+            QStringLiteral("Use the fewest components the residual needs; tie widths and doublets."), QStringLiteral("With this many components, many different fits match the data equally well. The total is reliable; the share of each species is not."), QStringLiteral("components"));
     const auto ds = doubletPairs(comps, base(r.name));
     for (auto it = ds.cbegin(); it != ds.cend(); ++it) {
         const Doublet d = doubletTable()[it.key()];
@@ -161,13 +161,13 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
                 add(out, Finding::Warning, r.name,
                     QStringLiteral("Doublet %1/%2: splitting %3 eV (expected %4), area ratio %5 (expected %6).")
                         .arg(a.name, b.name).arg(fixed(gap, 2)).arg(d.split).arg(fixed(ratio, 2)).arg(fixed(d.ratio, 2)),
-                    QStringLiteral("Constrain splitting and ratio in the fit."));
+                    QStringLiteral("Constrain splitting and ratio in the fit."), QStringLiteral("p, d and f lines always come as two peaks with a fixed spacing and area ratio, set by physics. If they drift, the pair takes signal that belongs to something else, so the shares of species in this region are wrong."), QStringLiteral("doublets"));
         }
         for (int a : it.value().lone)
             if (lo + r.step <= comps[a].centre + d.split && comps[a].centre + d.split <= hi - r.step)
                 add(out, Finding::Warning, r.name,
                     QStringLiteral("%1 has no spin-orbit partner, though %2 eV is in the window.").arg(comps[a].name, f1(comps[a].centre + d.split)),
-                    QStringLiteral("Fit every component as a doublet with fixed splitting and ratio."));
+                    QStringLiteral("Fit every component as a doublet with fixed splitting and ratio."), QStringLiteral("Every p, d or f species has a second peak at a fixed distance. Without it, part of its area is missing or counted as another species, so the shares are wrong."), QStringLiteral("doublets"));
     }
     if (base(r.name) == QLatin1String("Cu 2p") && lo <= 940 && hi >= 946) {
         double sat = 0, var = 0;
@@ -175,7 +175,7 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
             if (r.be[i] >= 940 && r.be[i] <= 946) sat += r.spec[i] - r.bg[i], var += r.sigma(i) * r.sigma(i);
         if (std::any_of(comps.cbegin(), comps.cend(), [](const Component &c) { return c.centre > 933.5 && c.centre < 950; }) && sat <= 3 * std::sqrt(var))
             add(out, Finding::Warning, r.name, QStringLiteral("A Cu²⁺ component without shake-up satellites (940-946 eV)."),
-                QStringLiteral("Cu²⁺ needs satellites; without them the component is not Cu²⁺."));
+                QStringLiteral("Cu²⁺ needs satellites; without them the component is not Cu²⁺."), QStringLiteral("Cu²⁺ always shows strong satellites at 940-946 eV. Without them there is no Cu²⁺: the component is more likely Cu⁺ or Cu metal, so the oxidation state reported is wrong."), QStringLiteral("cu"));
     }
 }
 
@@ -229,10 +229,10 @@ void ladders(const QMap<QString, QVector<Component>> &fit, QVector<Finding> &out
         add(out, Finding::Stop, bestHit.join(QStringLiteral(", ")),
             QStringLiteral("Components repeat about %1 eV apart in %2 regions, as ladders of three or more in %3: the same pattern in every element points to differential charging, not chemistry.")
                 .arg(f1(bestMean)).arg(bestH).arg(bestL),
-            QStringLiteral("Measure again with charge neutralisation (or a thinner/grounded sample); do not report the replicas as species."));
+            QStringLiteral("Measure again with charge neutralisation (or a thinner/grounded sample); do not report the replicas as species."), QStringLiteral("Parts of the sample charged differently during the measurement, so each real species appears several times, shifted by the same few eV in every element. The fit names these copies as different species (e.g. C-O, C=O, COO) that are not in the sample. The species, their shares and the chemistry drawn from them are wrong; only element totals may survive."), QStringLiteral("charging"));
     else
         add(out, Finding::Note, bestHit.join(QStringLiteral(", ")), QStringLiteral("Components about %1 eV apart in %2 regions.").arg(f1(bestMean)).arg(bestH),
-            QStringLiteral("If the same species appears twice at this spacing, suspect differential charging."));
+            QStringLiteral("If the same species appears twice at this spacing, suspect differential charging."), QStringLiteral("This could be chance, or the first sign of uneven charging, which creates copies of real species."), QStringLiteral("charging"));
 }
 }  // namespace
 
@@ -242,27 +242,27 @@ void checkSample(Sample *s) {
     QMap<QString, QVector<Component>> fit;
     for (const QString &k : s->skipped)
         add(out, Finding::Stop, k.section(QStringLiteral(": "), 0, 0), QStringLiteral("Not checked: %1.").arg(k.section(QStringLiteral(": "), 1)),
-            QStringLiteral("Export the region again with Spectrum, Background, the components and the Envelope."));
+            QStringLiteral("Export the region again with Spectrum, Background, the components and the Envelope."), QStringLiteral("LibreXPS could not read this region's fit, so nothing about it has been checked."), QStringLiteral("notchecked"));
     for (const Region &r : s->regions) {
         const QVector<Component> comps = r.components();
         if (r.hasFit() && r.fitted().size() < 5) {
             add(out, Finding::Stop, r.name, QStringLiteral("Fewer than 5 points have data, background and fit: not checked."),
-                QStringLiteral("Export the region again; the fit columns are empty or not numbers."));
+                QStringLiteral("Export the region again; the fit columns are empty or not numbers."), QStringLiteral("LibreXPS could not read this region's fit, so nothing about it has been checked."), QStringLiteral("notchecked"));
             continue;
         }
         checkRegion(r, comps, out);
         if (r.name == base(r.name)) fit[r.name] = comps;   // a repeated scan of a region is not a second region (ladder test)
         if (r.transMissing > 0 && r.hasFit())
             add(out, Finding::Warning, r.name, QStringLiteral("%1 points have no transmission value; their areas are not corrected for it.").arg(r.transMissing),
-                QStringLiteral("Export the region again with the transmission column, or quantify from the facility's own areas."));
+                QStringLiteral("Export the region again with the transmission column, or quantify from the facility's own areas."), QStringLiteral("The spectrometer detects some energies more efficiently than others; the transmission value corrects for that. Without it these areas are not on the same scale as the other regions, so the at.% from them is off."), QStringLiteral("transmission"));
         if (!r.alignProblem.isEmpty())
         {
             if (r.alignProblem.startsWith(QLatin1String("offset taken")))
                 add(out, Finding::Note, r.name, QStringLiteral("Fit lined up with the data using the other regions' charge correction (the region alone gives no clear offset)."),
-                    QStringLiteral("Check this region's fit by eye."));
+                    QStringLiteral("Check this region's fit by eye."), QStringLiteral("The checks of this region rest on an estimate of where the fit lines up with the data."), QStringLiteral("alignment"));
             else
                 add(out, Finding::Warning, r.name, QStringLiteral("Fit and data could not be lined up (%1); positions are on the measured scale.").arg(r.alignProblem),
-                    QStringLiteral("Check the export: the envelope may be flat or the charge correction larger than the window allows."));
+                    QStringLiteral("Check the export: the envelope may be flat or the charge correction larger than the window allows."), QStringLiteral("The fit could not be matched to the data, so the checks of this region may mislead."), QStringLiteral("alignment"));
         }
     }
     // one sample, one charge correction
@@ -280,10 +280,10 @@ void checkSample(Sample *s) {
             for (const auto &v : byValue) l << QStringLiteral("%1 %2").arg(v.second, QString::asprintf("%+.1f", v.first));
             add(out, Finding::Warning, QStringLiteral("charge correction"),
                 QStringLiteral("The regions of one sample are corrected by different amounts (%1 eV).").arg(l.join(QStringLiteral(", "))),
-                QStringLiteral("One sample takes one correction; different shifts mean differential charging or a region referenced on its own."));
+                QStringLiteral("One sample takes one correction; different shifts mean differential charging or a region referenced on its own."), QStringLiteral("Charging moves every peak of a sample by the same amount, so one correction should fit all regions. Different amounts mean uneven charging or one region referenced on its own: those binding energies cannot be compared with the other regions or with the literature, and assignments based on them may be wrong."), QStringLiteral("charging"));
         } else
             add(out, Finding::Note, QStringLiteral("charge correction"), QStringLiteral("All regions corrected by %1 eV.").arg(QString::asprintf("%+.1f", sum / corr.size())),
-                QStringLiteral("Report the reference used (e.g. C 1s 284.8 eV)."));
+                QStringLiteral("Report the reference used (e.g. C 1s 284.8 eV)."), QStringLiteral("Normal. Readers need the reference to compare your binding energies with theirs."), QStringLiteral("reference"));
     }
     ladders(fit, out);
     // overlaps: lines of one element in another region's window
@@ -295,7 +295,7 @@ void checkSample(Sample *s) {
                        O{"Mn", "Li 1s", "Mn 3p (~48-50 eV) lies near Li 1s"}, O{"Co", "Li 1s", "Co 3p (~60-61 eV) lies near Li 1s"},
                        O{"Ni", "Li 1s", "Ni 3p (~67-68 eV) lies near Li 1s"}, O{"F", "Ni 2p", "F KLL (Al Kα, ~830-870 eV BE) lies on Ni 2p"}})
         if (names.contains(QLatin1String(o.region)) && present.contains(QLatin1String(o.el)))
-            add(out, Finding::Note, QLatin1String(o.region), QLatin1String(o.why) + QLatin1Char('.'), QStringLiteral("Check the fit allows for it."));
+            add(out, Finding::Note, QLatin1String(o.region), QLatin1String(o.why) + QLatin1Char('.'), QStringLiteral("Check the fit allows for it."), QStringLiteral("Another element's line lies in this window. If the fit does not include it, that signal is counted as this element."), QStringLiteral("overlap"));
     std::stable_sort(out.begin(), out.end(), [](const Finding &a, const Finding &b) { return a.level < b.level; });
 }
 
@@ -334,12 +334,12 @@ QVector<Finding> checkAcross(const QVector<Sample> &samples) {
                     add(out, Finding::Warning, group.join(", "),
                         QStringLiteral("%1: every common region moves the same (%2 eV); the gaps between them stay (e.g. %3–%4 %5 eV): a rigid shift (charge referencing), not a new species.")
                             .arg(ab, moves.join(", "), group[0], group[1], gap),
-                        QStringLiteral("Reference both samples the same way before assigning a shift to chemistry."));
+                        QStringLiteral("Reference both samples the same way before assigning a shift to chemistry."), QStringLiteral("All peaks moved together, which is what a different charge reference does, not a chemical change. Calling this shift a new species would be wrong."), QStringLiteral("reference"));
                 else
                     add(out, Finding::Warning, group.join(", "),
                         QStringLiteral("%1: %2 eV move together (gap %3–%4 %5 eV stays) while %6 eV do not: one phase shifted as a whole (differential charging or referencing), not new species in it.")
                             .arg(ab, moves.join(", "), group[0], group[1], gap, rest.join(", ")),
-                        QStringLiteral("Check with neutraliser settings and a common reference before assigning these shifts to chemistry."));
+                        QStringLiteral("Check with neutraliser settings and a common reference before assigning these shifts to chemistry."), QStringLiteral("One part of the sample moved as a whole, which charging or referencing does, not chemistry. Reading these shifts as new species would be wrong."), QStringLiteral("charging"));
             }
             for (int i = 0; i < keys.size(); ++i)
                 for (int j = i + 1; j < keys.size(); ++j) {
@@ -347,7 +347,7 @@ QVector<Finding> checkAcross(const QVector<Sample> &samples) {
                     if (std::abs(s1 - s2) > 0.3 && std::min(std::abs(s1), std::abs(s2)) < 0.1)
                         add(out, Finding::Note, keys[i] + ", " + keys[j],
                             QStringLiteral("%1 → %2: %3 moves %4 eV, %5 %6 eV.").arg(a.file, b.file, keys[i], QString::asprintf("%+.1f", s1), keys[j], QString::asprintf("%+.1f", s2)),
-                            QStringLiteral("One line moving while another stays can be differential charging; check with neutraliser settings."));
+                            QStringLiteral("One line moving while another stays can be differential charging; check with neutraliser settings."), QStringLiteral("This can be chemistry or uneven charging; it needs checking before it is interpreted."), QStringLiteral("charging"));
                 }
         }
     return out;

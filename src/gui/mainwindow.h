@@ -11,6 +11,7 @@ class QPushButton;
 class QTabBar;
 class QTableWidget;
 class QTextBrowser;
+class QDialog;
 class QComboBox;
 class QAction;
 class QStackedWidget;
@@ -26,12 +27,15 @@ protected:
     void dropEvent(QDropEvent *e) override;
 
 private:
+    QDialog *help_ = nullptr;
+    QTextBrowser *helpText_ = nullptr;
     void check();             // all checks on what is open
     void showSample(int k);   // its regions as tabs
     void showRegion(int k);
     void clearAll();
     void updateSummary();
     void about();
+    void showHelp(const QString &topic);   // Help ▸ What the findings mean, at a topic
     void showMode();          // the centre for the mode chosen on the left
     void fillQuant();
     void fillRsf();

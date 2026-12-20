@@ -40,6 +40,8 @@ struct Region {
 struct Finding {
     enum Level { Stop, Warning, Note } level = Note;
     QString where, what, todo;
+    QString means;   // for non-experts: why it matters and what goes wrong in the numbers if it is ignored
+    QString topic;   // the Help section that explains it (problems.html#topic)
 };
 
 struct Sample {

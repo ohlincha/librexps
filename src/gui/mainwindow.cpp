@@ -7,7 +7,10 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QDialog>
+#include <QDir>
 #include <QFile>
+#include <QScrollBar>
 #include <QSaveFile>
 #include <QStackedWidget>
 #include <QTextStream>
@@ -51,9 +54,14 @@ QString html(const QVector<xps::Finding> &fs, const QString &only = QString()) {
     QString h;
     for (const auto &f : fs) {
         if (!only.isEmpty() && !concerns(f, only)) continue;
-        h += QStringLiteral("<p style='margin:0 0 6px 0'><b style='color:%1'>%2</b> %3%4<br><span style='color:#4493f8'>What to do:</span> %5</p>")
+        h += QStringLiteral("<p style='margin:0 0 8px 0'><b style='color:%1'>%2</b> %3%4")
                  .arg(levelColour(f.level), levelWord(f.level), only.isEmpty() ? QStringLiteral("<b>%1:</b> ").arg(f.where.toHtmlEscaped()) : QString(),
-                      f.what.toHtmlEscaped(), f.todo.toHtmlEscaped());
+                      f.what.toHtmlEscaped());
+        if (!f.means.isEmpty())
+            h += QStringLiteral("<br><span style='color:#8b949e'>What it means:</span> %1").arg(f.means.toHtmlEscaped());
+        h += QStringLiteral("<br><span style='color:#4493f8'>What to do:</span> %1").arg(f.todo.toHtmlEscaped());
+        if (!f.topic.isEmpty()) h += QStringLiteral(" <a href='help:%1' style='color:#4493f8'>More…</a>").arg(f.topic);
+        h += QStringLiteral("</p>");
     }
     return h;
 }
@@ -220,6 +228,7 @@ MainWindow::MainWindow() {
     file->addAction(QStringLiteral("Quit"), QKeySequence::Quit, this, &QWidget::close);
     Theme::addAppearanceMenu(menuBar(), this);
     auto *help = menuBar()->addMenu(QStringLiteral("&Help"));
+    help->addAction(QStringLiteral("What the findings mean"), this, [this] { showHelp(QString()); });
     help->addAction(QStringLiteral("About LibreXPS"), this, &MainWindow::about);
 
     connect(open_, &QPushButton::clicked, this, [this] {
@@ -233,12 +242,12 @@ MainWindow::MainWindow() {
     connect(tabs_, &QTabBar::currentChanged, this, &MainWindow::showRegion);
     connect(modes_, &QListWidget::currentRowChanged, this, &MainWindow::showMode);
     connect(rsfSource_, &QComboBox::activated, this, &MainWindow::setRsfSource);
-    connect(summary_, &QTextBrowser::anchorClicked, this, [this] {   // every finding of the sample, under the plot
-        const int s = sample_->currentIndex();
-        if (s < 0 || s >= samples_.size()) return;
-        if (modes_->currentRow() != 0) modes_->setCurrentRow(0);
-        findings_->setHtml(html(samples_[s].findings));
-    });
+    for (QTextBrowser *b : {summary_, findings_, gridNote_}) {   // "More…" opens Help at that finding's explanation
+        b->setOpenLinks(false);
+        connect(b, &QTextBrowser::anchorClicked, this, [this](const QUrl &u) {
+            if (u.scheme() == QLatin1String("help")) showHelp(u.path());
+        });
+    }
     connect(plot_, &Plot::xRangeChanged, resid_, &Plot::lockX);   // the residual strip follows zoom and pan
     connect(saveRsf_, &QPushButton::clicked, this, [this] {
         const QString f = QFileDialog::getSaveFileName(this, QStringLiteral("Save factors"), QSettings().value("dir").toString() + "/rsf.csv",
@@ -261,16 +270,24 @@ void MainWindow::openFiles(const QStringList &paths) {
 void MainWindow::check() {
     QStringList errors;
     samples_ = xps::loadSamples(paths_, &errors);
+    // the at.% table is usually a workbook of its own next to the fit files: look for it there too
+    QStringList tablePaths = paths_;
+    for (const QString &p : paths_) {
+        const QDir dir = QFileInfo(p).dir();
+        for (const QFileInfo &x : dir.entryInfoList({QStringLiteral("*.xlsx")}, QDir::Files))
+            if (!x.fileName().startsWith(QLatin1String("~$"))) tablePaths << x.absoluteFilePath();
+    }
+    tablePaths.removeDuplicates();
     for (auto &s : samples_) xps::checkSample(&s);
     {   // the estimate from these files first (on the published scale), so "Estimated" uses this set's factors
         QVector<xps::Sample> copy = samples_;
-        const auto t = xps::applyTables(copy, paths_);
+        const auto t = xps::applyTables(copy, tablePaths);
         QVector<QPair<xps::Sample, xps::TableEntry>> data;
         for (int k = 0; k < copy.size(); ++k) if (t[k].found) data << qMakePair(copy[k], t[k].entry);
         estimate_ = xps::estimateRsf(data);
     }
     applyRsf();
-    tables_ = xps::applyTables(samples_, paths_);
+    tables_ = xps::applyTables(samples_, tablePaths);
     across_ = samples_.size() > 1 ? xps::checkAcross(samples_) : QVector<xps::Finding>();
     const QSignalBlocker b(sample_);
     sample_->clear();
@@ -367,7 +384,11 @@ void MainWindow::updateSummary() {
     const QString v = smp.verdict();
     verdict_->setText(v);
     verdict_->setStyleSheet(QStringLiteral("color:%1").arg(v.startsWith(QLatin1String("Not")) ? "#e5534b" : v.contains(QLatin1String("care")) ? "#d4a72c" : "#3fb950"));
-    summary_->setHtml(html(smp.findings.mid(0, 3)) + (smp.findings.size() > 3 ? QStringLiteral("<p><a href='all' style='color:#4493f8'>All %1 findings</a></p>").arg(smp.findings.size()) : QString()));
+    const QString why = v.startsWith(QLatin1String("Not")) ? QStringLiteral("At least one problem makes the numbers wrong as they stand (Stop). Fix those first.")
+                        : v.contains(QLatin1String("care")) ? QStringLiteral("The numbers can be used, but the warnings say which parts may be off.")
+                                                            : QStringLiteral("No problems found.");
+    summary_->setHtml(QStringLiteral("<p style='color:#8b949e;margin:0 0 8px 0'>%1 <a href='help:levels' style='color:#4493f8'>More…</a></p>").arg(why)
+                      + html(smp.findings));   // every finding; the panel scrolls
 }
 
 QString MainWindow::compareText() const {
@@ -459,7 +480,7 @@ void MainWindow::fillRsf() {
     int n = 0;
     for (const auto &t : tables_) n += t.found;
     gridNote_->setHtml(estimate_.isEmpty()
-        ? QStringLiteral("<span style='color:#8b949e'>Needs fit files together with the summary table that gives their at.%.</span>")
+        ? QStringLiteral("<span style='color:#8b949e'>Needs the analyst's summary table (the at.% per sample), a workbook next to the fit files. None was found for these samples.</span>")
         : QStringLiteral("<p>From %1 sample(s) with a table: area ÷ at.% per line, scaled so that F 1s (or C 1s) keeps its published factor.</p>"
                          "<p style='color:#8b949e'>A single sample gives no spread; lines with a large spread or far from the published factor point to "
                          "a fit or table problem rather than a new factor.</p>").arg(n));
@@ -497,6 +518,23 @@ void MainWindow::setRsfSource(int k) {
     rsfMode_ = k;
     if (paths_.isEmpty()) applyRsf();
     else check();
+}
+
+void MainWindow::showHelp(const QString &topic) {
+    if (!help_) {
+        help_ = new QDialog(this);
+        help_->setWindowTitle(QStringLiteral("What the findings mean"));
+        help_->resize(720, 640);
+        auto *l = new QVBoxLayout(help_);
+        helpText_ = new QTextBrowser(help_);
+        QFile h(QStringLiteral(":/help/problems.html"));
+        helpText_->setHtml(h.open(QIODevice::ReadOnly) ? QString::fromUtf8(h.readAll()) : QString());
+        l->addWidget(helpText_);
+    }
+    help_->show();
+    help_->raise();
+    if (topic.isEmpty() || topic == QLatin1String("levels")) helpText_->verticalScrollBar()->setValue(0);
+    else helpText_->scrollToAnchor(topic);
 }
 
 void MainWindow::saveReport() {
