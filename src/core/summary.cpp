@@ -390,7 +390,7 @@ const QMap<QString, double> &publishedRsf() {
 const QMap<QString, double> &facilityRsf() {
     static const QMap<QString, double> t = [] {
         QMap<QString, double> m = publishedRsf();
-        m.insert({{"Li 1s", 0.022}, {"Na 1s", 1.685}, {"Al 2p", 0.171}, {"Si 2p", 0.328}});
+        m.insert({{"Li 1s", 0.022}, {"Na 1s", 1.685}, {"Al 2p", 0.171}, {"Si 2p", 0.328}, {"P 2p", 0.454}});
         return m;
     }();
     return t;
@@ -484,8 +484,19 @@ void compareQuant(const QString &name, const TableEntry &t, const Sample &s, QVe
     double tt = 0, tc = 0;
     for (const QString &l : common) tt += have[l], tc += calc[l];
     QStringList bad, missing;
-    for (const QString &l : common) {
-        const double a = 100 * have[l] / tt, b = 100 * calc[l] / tc;
+    for (const QString &l : common) {   // a doublet quantified with the main peak's factor for the whole doublet comes out
+        const double a = 100 * have[l] / tt, b = 100 * calc[l] / tc;   // too high by total/main (2p 3/2, 3d 5/3, 4f 7/4)
+        const double main = l.endsWith(QLatin1String("p")) ? 2.0 / 3 : l.endsWith(QLatin1String("d")) ? 3.0 / 5 : l.endsWith(QLatin1String("f")) ? 4.0 / 7 : 1;
+        if (main < 1 && b > 0 && std::abs(a / b * main - 1) < 0.08) {
+            add(out, Finding::Warning, name + QStringLiteral(" quantification"),
+                QStringLiteral("%1: the table's at.% (%2 %) is %3× what the fit areas give (%4 %): the factor of the main peak alone (%5) "
+                               "was used for the whole doublet.").arg(l, fixed(a, 1), fixed(a / b, 2), fixed(b, 1),
+                                                                     l.endsWith(QLatin1String("p")) ? QStringLiteral("2p3/2") : l.endsWith(QLatin1String("d")) ? QStringLiteral("3d5/2") : QStringLiteral("4f7/2")),
+                QStringLiteral("Use the factor for the whole line with the whole doublet's area (or the main peak's factor with the main peak's area only)."),
+                QStringLiteral("The element's amount in the table is overstated by about %1×, and every other element's share is understated a little.").arg(fixed(1 / main, 2)),
+                QStringLiteral("quant"));
+            continue;
+        }
         if (std::abs(a - b) > 0.5 && std::abs(a - b) > tol * std::max(a, b)) bad << QStringLiteral("%1 table %2 %, areas/RSF %3 %").arg(l).arg(fixed(a, 1)).arg(fixed(b, 1));
     }
     for (auto it = areas.cbegin(); it != areas.cend(); ++it) if (!rsf().contains(it.key())) missing << it.key();

@@ -37,6 +37,8 @@ struct Assigned {
     QVector<Candidate> cands;
     QString text;                // for the component table
 };
+struct ChargeRef { double be = NAN, libBe = 284.8, shift = 0; QString label; bool sp2 = false; };
+ChargeRef chargeRef(const Sample &s);   // the files' main C 1s and the shift that puts the library on their scale
 QVector<Assigned> assignSample(const Sample &s);
 QSet<QString> measuredElements(const Sample &s);
 
@@ -52,7 +54,7 @@ struct SpeciesRow {
 struct SpeciesReport {
     QVector<SpeciesRow> rows;
     QVector<Finding> findings;   // one per compound with two or more elements (Note: consistent, Warning: not)
-    QString reference;           // the files' C 1s against the library's 284.8 eV
+    QString reference;           // the files' C 1s against the library's, and the shift applied
 };
 SpeciesReport speciesReport(const Sample &s);
 QString speciesText(const Sample &s, const SpeciesReport &r);   // librexps-cli --species

@@ -777,6 +777,16 @@ def compare_quant(sample, s, regions, fit, out, tol=0.25):
     bad = []
     for l in common:
         a, b = 100 * have[l] / tt, 100 * calc[l] / tc
+        # a doublet quantified with the main peak's factor for the whole doublet: too high by total/main
+        main = 2 / 3 if l.endswith("p") else 3 / 5 if l.endswith("d") else 4 / 7 if l.endswith("f") else 1
+        if main < 1 and b > 0 and abs(a / b * main - 1) < 0.08:
+            peak = "2p3/2" if l.endswith("p") else "3d5/2" if l.endswith("d") else "4f7/2"
+            out.append(("Warning", f"{sample} quantification",
+                        f"{l}: the table's at.% ({a:.1f} %) is {a / b:.2f}× what the fit areas give ({b:.1f} %): the factor of the "
+                        f"main peak alone ({peak}) was used for the whole doublet.",
+                        "Use the factor for the whole line with the whole doublet's area (or the main peak's factor with the "
+                        "main peak's area only)."))
+            continue
         if abs(a - b) > 0.5 and abs(a - b) > tol * max(a, b):
             bad.append(f"{l} table {a:.1f} %, areas/RSF {b:.1f} %")
     if bad:

@@ -85,8 +85,52 @@ QString likelyText(const QVector<Candidate> &c) {
     return n.join(QStringLiteral(" or "));
 }
 
+// The files' charge reference against the library's (C 1s C-C/C-H at 284.8 eV). The main C 1s component, by its own
+// label: C-C/C-H (or unlabelled) belongs at 284.8 eV, sp² carbon (graphite, carbon black) at 284.5 eV; the difference is
+// the shift. Only 0.15-0.8 eV is applied: less is within the library's ranges, more is a different peak, not a reference.
+ChargeRef chargeRef(const Sample &s) {
+    ChargeRef r;
+    double top = 0;
+    for (const Region &g : s.regions) {
+        if (g.name != base(g.name)) continue;
+        for (const Component &c : g.components()) {
+            if (orbitalOf(c.name, g.name) != QLatin1String("C 1s") || !(c.centre > 283.8 && c.centre < 285.6) || !(c.areaT > top)) continue;
+            top = c.areaT;
+            r.be = c.centre, r.label = c.name;
+        }
+    }
+    if (std::isnan(r.be)) return r;
+    const QString l = r.label.toLower();
+    r.sp2 = l.contains(QLatin1String("sp2")) || l.contains(QStringLiteral("sp²")) || l.contains(QLatin1String("graphit")) || l.contains(QLatin1String("carbon black"));
+    r.libBe = r.sp2 ? 284.5 : 284.8;
+    const double d = r.be - r.libBe;
+    r.shift = std::abs(d) >= 0.15 && std::abs(d) <= 0.8 ? d : 0.0;
+    return r;
+}
+
 QVector<Assigned> assignSample(const Sample &s) {
     const QSet<QString> meas = measuredElements(s);
+    const ChargeRef cr = chargeRef(s);
+    // a main C 1s labelled sp² fixes the scale; one labelled C-C/C-H at 284.5 eV may as well be sp² carbon (carbon
+    // black, coatings) on the 284.8 scale, so both scales are tried and the nearer match wins
+    auto cands = [&](const QString &orbital, double be) {
+        QVector<Candidate> v = candidates(orbital, be - cr.shift, meas);
+        if (cr.shift != 0 && !cr.sp2) {
+            for (const Candidate &x : candidates(orbital, be, meas)) {
+                bool dup = false;
+                for (Candidate &y : v) if (y.species == x.species && y.site == x.site) { y.dist = std::min(y.dist, x.dist); dup = true; }
+                if (!dup) v << x;
+            }
+            auto missing = [&](const Candidate &x) {
+                for (const SpeciesSite &o : speciesLibrary()[x.species].sites) if (!meas.isEmpty() && !meas.contains(el(o.line))) return true;
+                return false;
+            };
+            std::stable_sort(v.begin(), v.end(), [&](const Candidate &a, const Candidate &b) {
+                return missing(a) != missing(b) ? !missing(a) : a.dist < b.dist;
+            });
+        }
+        return v;
+    };
     const QMap<QString, double> areas = lineAreas(s), at = quantify(areas);
     QVector<Assigned> out;
     for (const Region &r : s.regions) {
@@ -105,9 +149,12 @@ QVector<Assigned> assignSample(const Sample &s) {
                 if (r.name == base(r.name) && at.contains(a.orbital) && tot > 0)
                     a.at = at[a.orbital] * (c.areaT + (mate.contains(i) ? cs[mate[i]].areaT : 0)) / tot;
                 if (c.name.contains(QLatin1String("sat"), Qt::CaseInsensitive)) a.text = QStringLiteral("satellite");
+                else if (a.orbital == QLatin1String("Cu 2p") && ((c.centre > 937.5 && c.centre < 946.5) || (c.centre > 957.5 && c.centre < 965.5)))
+                    // [B] Biesinger 2017: Cu(II) shake-up satellites ~939-945 eV (2p3/2), ~960-963 eV (2p1/2); Cu(0)/Cu(I) have none
+                    a.text = QStringLiteral("Cu²⁺ shake-up satellite (Cu²⁺ present)");
                 else if (doubletTail(c, a.orbital)) a.text = QStringLiteral("partner peak, no main peak");
                 else {
-                    a.cands = shown(candidates(a.orbital, c.centre, meas), meas);
+                    a.cands = shown(cands(a.orbital, c.centre), meas);
                     a.text = likelyText(a.cands);
                     if (!a.cands.isEmpty()) {
                         QStringList miss;
@@ -130,17 +177,18 @@ SpeciesReport speciesReport(const Sample &s) {
     const QVector<Assigned> as = assignSample(s);
     const QSet<QString> meas = measuredElements(s);
     const auto &lib = speciesLibrary();
-    // the charge reference of these files against the library's
-    {
-        double best = NAN, top = 0;
-        for (const Assigned &a : as)
-            if (a.orbital == QLatin1String("C 1s") && a.partnerOf < 0 && a.region == base(a.region) && a.be > 283.8 && a.be < 285.6) {
-                const double w = std::isfinite(a.at) ? a.at : 1;
-                if (std::isnan(best) || w > top) best = a.be, top = w;
-            }
-        rep.reference = std::isnan(best) ? QStringLiteral("Library on C 1s C-C/C-H at 284.8 eV; no C 1s main component in these files to compare.")
-                                         : QStringLiteral("Library on C 1s C-C/C-H at 284.8 eV; these files: largest C 1s component near it at %1%2.")
-                                               .arg(ev(best), std::abs(best - 284.8) > 0.15 ? QStringLiteral(" (%1 eV from the library's scale; shift the library values by as much when you compare)").arg(QString::asprintf("%+.1f", best - 284.8)) : QString());
+    {   // the charge reference of these files against the library's
+        const ChargeRef cr = chargeRef(s);
+        const QString what = cr.sp2 ? QStringLiteral("sp² carbon") : QStringLiteral("C-C/C-H");
+        rep.reference = std::isnan(cr.be) ? QStringLiteral("Library on C 1s C-C/C-H at 284.8 eV; no main C 1s component in these files to compare.")
+            : cr.shift != 0 && cr.sp2 ? QStringLiteral("These files put the main C 1s component (%1, sp² carbon) at %2; the library has sp² carbon at 284.5 eV, so its values are shifted by %3 eV to compare.")
+                                  .arg(cr.label, ev(cr.be), QString::asprintf("%+.1f", cr.shift))
+            : cr.shift != 0 ? QStringLiteral("The main C 1s component (%1) is at %2: C-C/C-H belongs at 284.8 eV, sp² carbon (carbon black, coatings) at 284.5 eV. "
+                                             "Both scales are tried (the library as it is, and shifted by %3 eV); the nearer match is shown.")
+                                  .arg(cr.label, ev(cr.be), QString::asprintf("%+.1f", cr.shift))
+            : std::abs(cr.be - cr.libBe) > 0.8 ? QStringLiteral("The main C 1s component (%1) is at %2, far from %3 at %4 eV: no shift applied; check the charge correction.")
+                                                     .arg(cr.label, ev(cr.be), what, QString::number(cr.libBe, 'f', 1))
+            : QStringLiteral("These files and the library agree on the C 1s reference (%1 at %2).").arg(what, ev(cr.be));
     }
     // compounds found: those shown for a component, through a site whose amount counts
     QVector<int> found;
