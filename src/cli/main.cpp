@@ -1,11 +1,14 @@
-// librexps-cli [--rsf FILE] [--rsf-from PATH... [--ref LINE] [--save-rsf FILE]] [PATH...]
-// checks XPS fit exports (xlsx, text exports) against summary tables and prints one report per sample
+// librexps-cli [--species] [--rsf FILE] [--rsf-from PATH... [--ref LINE] [--save-rsf FILE]] [PATH...]
+// checks XPS fit exports (xlsx, text exports) against summary tables and prints one report per sample;
+// --species adds the likely species of each component and the links between the elements of each compound
 #include "core/checks.h"
 #include "core/load.h"
+#include "core/species.h"
 #include "core/summary.h"
 
 #include <QCoreApplication>
 #include <QFileInfo>
+#include <algorithm>
 #include <cstdio>
 
 namespace {
@@ -23,6 +26,7 @@ int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     QStringList args = app.arguments().mid(1), paths, from;
     QString ref = QStringLiteral("F 1s"), save;
+    bool species = false;
     QStringList *into = &paths;
     for (int i = 0; i < args.size(); ++i) {
         const QString a = args[i];
@@ -32,11 +36,12 @@ int main(int argc, char **argv) {
         } else if (a == QLatin1String("--ref") && i + 1 < args.size()) ref = args[++i];
         else if (a == QLatin1String("--save-rsf") && i + 1 < args.size()) save = args[++i];
         else if (a == QLatin1String("--rsf-from")) into = &from;
+        else if (a == QLatin1String("--species")) species = true;
         else if (a == QLatin1String("--")) into = &paths;
         else into->append(a);
     }
     if (paths.isEmpty() && from.isEmpty()) {
-        std::fprintf(stderr, "librexps-cli [--rsf FILE] [--rsf-from PATH... [--ref LINE] [--save-rsf FILE] --] PATH...\n");
+        std::fprintf(stderr, "librexps-cli [--species] [--rsf FILE] [--rsf-from PATH... [--ref LINE] [--save-rsf FILE] --] PATH...\n");
         return 2;
     }
     if (!from.isEmpty()) {
@@ -56,10 +61,22 @@ int main(int argc, char **argv) {
         }
         if (paths.isEmpty()) return 0;
     }
+    if (species)   // amounts in the links need every line's factor: the facility's for lines the table in use lacks
+        for (auto it = xps::facilityRsf().cbegin(); it != xps::facilityRsf().cend(); ++it)
+            if (!xps::rsf().contains(it.key())) xps::rsf().insert(it.key(), it.value());
     QVector<xps::TableMatch> t;
     QVector<xps::Sample> samples = run(xps::expandPaths(paths), &t);
+    QVector<xps::SpeciesReport> reports;
+    if (species)
+        for (auto &s : samples) {
+            reports << xps::speciesReport(s);
+            s.findings += reports.last().findings;
+            std::stable_sort(s.findings.begin(), s.findings.end(), [](const xps::Finding &a, const xps::Finding &b) { return a.level < b.level; });
+        }
     const QVector<xps::Finding> across = samples.size() > 1 ? xps::checkAcross(samples) : QVector<xps::Finding>();
-    const QByteArray out = xps::reportText(samples, across).toUtf8();   // UTF-8 on every platform (σ, →, χ²)
+    QString text = xps::reportText(samples, across);
+    for (int k = 0; k < reports.size(); ++k) text += xps::speciesText(samples[k], reports[k]);
+    const QByteArray out = text.toUtf8();   // UTF-8 on every platform (σ, →, χ²)
     std::fwrite(out.constData(), 1, size_t(out.size()), stdout);
     return 0;
 }

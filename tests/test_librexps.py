@@ -677,5 +677,47 @@ class Sensitivity(Base):
         self.has(texts(x.run(bad))["S2"], "F:Ca", "CaF2")
 
 
+@unittest.skipUnless(CLI, "needs LIBREXPS_CLI (the C++ engine)")
+class SpeciesLinks(Base):
+    """librexps-cli --species: likely species per component and the links between the elements of a compound"""
+
+    def species(self, regions):
+        import subprocess
+        write_xlsx(self.path("s.xlsx"), regions)
+        return subprocess.run([CLI, "--species", self.path("s.xlsx")], capture_output=True, encoding="utf-8").stdout
+
+    def test_alf3_consistent(self):
+        # at.% = area / factor (Al 2p 0.171, F 1s 1.000): F 1s area 3 / 0.171 times Al 2p's gives F = 3 × Al
+        al = 300 * 1.6
+        out = self.species({"Al 2p": spectrum(70, 82, {"Al 2p A": (77.0, 1.6, 300)}),
+                            "F 1s": spectrum(680, 694, {"F 1s A": (687.6, 1.8, 3 * al / 0.171 / 1.8)})})
+        self.assertIn("Al 2p A 77.0 eV: AlF₃", out)
+        self.assertRegex(out, r"Note +Al 2p, F 1s: AlF₃: Al 2p 77\.0 eV and F 1s 687\.6 eV; F is 3\.0× Al \(AlF₃ needs 3×\): consistent")
+
+    def test_alf3_short_of_fluorine(self):
+        al = 300 * 1.6
+        out = self.species({"Al 2p": spectrum(70, 82, {"Al 2p A": (77.0, 1.6, 300)}),
+                            "F 1s": spectrum(680, 694, {"F 1s A": (687.6, 1.8, al / 0.171 / 1.8)})})
+        self.assertRegex(out, r"Warning Al 2p, F 1s: AlF₃: .*F is 1\.0× Al \(AlF₃ needs 3×\): only part of the Al 2p 77\.0 eV component can be AlF₃")
+
+    def test_lif_without_li(self):
+        out = self.species({"F 1s": spectrum(680, 694, {"F 1s A": (685.0, 1.8, 3000)}),
+                            "Li 1s": spectrum(48, 62, {"Li 1s A": (53.8, 1.6, 300)})})
+        self.assertIn("F 1s A 685.0 eV: LiF", out)
+        self.assertRegex(out, r"Warning F 1s, Li 1s: LiF in F 1s 685\.0 eV, but Li 1s has no component near 5\d\.\d eV: "
+                              r"the F 1s peak is not LiF, or Li 1s was not fitted there")
+
+    def test_unknown_energy_and_names_kept(self):
+        out = self.species({"F 1s": spectrum(680, 698, {"F 1s my label": (695.0, 1.8, 3000)})})
+        self.assertIn("F 1s my label 695.0 eV: ?", out)
+
+    def test_default_report_has_no_species(self):
+        import subprocess
+        write_xlsx(self.path("s.xlsx"), {"F 1s": spectrum(680, 694, {"F 1s A": (685.0, 1.8, 3000)})})
+        out = subprocess.run([CLI, self.path("s.xlsx")], capture_output=True, encoding="utf-8").stdout
+        self.assertNotIn("likely species", out)
+        self.assertNotIn("LiF", out)
+
+
 if __name__ == "__main__":
     unittest.main()

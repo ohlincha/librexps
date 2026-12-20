@@ -114,4 +114,43 @@ the oxides named, the oxide or its amount is probably wrong, or a metal is missi
 <h3 id="quant"><a name="quant"></a>Composition cannot be reproduced</h3>
 <p>at.% = area ÷ sensitivity factor, scaled to 100 %. When the table's at.% does not follow from the fit's areas and the
 factors, the table used other areas, factors or corrections, and the composition may be off by about the difference.</p>
+
+<h3 id="species"><a name="species"></a>Species: what each component most likely is</h3>
+<p><b>What the program does.</b> Every element in a compound has its own binding energy, set by its chemical
+surroundings: the F in LiF sits near 685 eV, the F in PVDF near 688 eV. LibreXPS holds a library of these energies for
+battery materials (electrode materials, current collectors, binder, SEI and CEI products), each value taken from a
+published source (listed in docs/species.md with the program). For every fitted component it lists the compounds whose
+range holds the component's position, nearest first, in the column <i>Likely species</i>. "LiF or AlF₃" means
+both are about equally close; "?" means no compound in the library fits. Hover over the entry to see each compound's
+reference energy and how far away the component is.</p>
+<p><b>Links between elements.</b> A compound shows <i>all</i> of its elements. When a component looks like AlF₃ in
+Al 2p, the F 1s region must also have a component at AlF₃'s F 1s energy, and its amount (at.%, from the fit area and
+the sensitivity factor) must be about three times Al's. The <i>Species</i> mode lists the compounds found, where, and
+whether their elements agree:</p>
+<ul>
+<li><i>Yes: F 3.0× Al (needs 3×)</i>: every element is there, in the formula's proportions. The data support the
+assignment (they do not prove it).</li>
+<li><i>No: no Li 1s component near 56 eV</i>: one element is missing. The component is probably another compound at
+the same energy, or the other region was fitted without that peak.</li>
+<li><i>No: F 8.0× Al (needs 3×)</i>: one line has more than the compound needs. That is common and not necessarily wrong:
+a component often holds several species at nearly the same energy (in F 1s, LiF, NaF and other metal fluorides
+overlap). Only the amount the smaller signal allows can be the compound; the rest is something else.</li>
+</ul>
+<p>O 1s positions are checked but its amounts are not compared: oxides, carbonates, hydroxides, phosphates and
+organic oxygen all fall within 529-534 eV, so one O 1s component nearly always holds more than one of them.</p>
+<p><b>Limits: why it is a suggestion.</b></p>
+<ul>
+<li><b>Overlaps.</b> Many compounds have nearly the same binding energy (Cu metal and Cu₂O; LiF and NaF; Li 1s and
+Fe 3p). The binding energy alone cannot tell them apart; other evidence can (Auger lines, satellites, XRD, Raman,
+what the sample was made of).</li>
+<li><b>Charge reference.</b> The library is referenced to adventitious carbon (C 1s C-C/C-H) at 284.8 eV. If the files
+were referenced differently (for example sp² carbon at 284.5 eV), every position is off by the difference; the
+Species mode says where the files' C 1s main component sits. Charging that differs across the sample (see
+<a href="#charging">ladders</a>) moves some phases more than others and can make any assignment wrong.</li>
+<li><b>Ranges.</b> Published values for one compound spread over several tenths of an eV, between laboratories and
+with particle size, crystallinity and the neighbours of the atom. A component just outside a range may still be that
+compound, and one inside may not be.</li>
+<li><b>Only what is in the library.</b> A compound that is not listed cannot be suggested. The analyst's names are
+never changed or hidden: the column sits next to them.</li>
+</ul>
 </body></html>

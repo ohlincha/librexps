@@ -21,6 +21,16 @@ The screenshot shows synthetic data (`tests/make_demo.py`).
   named without their element, and the stoichiometry of labelled species (LiF, CaF2, AlF3, Li2CO3, Li3PO4,
   LiFePO4, PVDF CF2, oxide O).
 
+## Likely species
+
+Each fitted component gets a *Likely species* suggestion from a reference library of binding energies for battery
+materials (electrode materials, current collectors, binder, SEI/CEI products; 44 species, every value with its
+published source in `docs/species.md`). The Species mode lists the compounds found and checks that their elements
+agree: each element shows a component at the compound's energy, in about the formula's proportions (AlF₃: F 3× Al).
+These are suggestions, never proof; the analyst's names are kept.
+
+![Species mode (synthetic demo sample)](docs/species.png)
+
 ## Sensitivity factors
 
 Published Kratos-library factors (sources in `docs/rsf.md`) turn fit areas into at.%. The table's at.% is
@@ -29,7 +39,7 @@ estimated from your own fit files plus their tables, saved as CSV and used inste
 
 ## Use
 
-The window has four modes: Check fits, Compare samples, Quantify, and Estimate sensitivity factors. Open files
+The window has five modes: Check fits, Species, Compare samples, Quantify, and Estimate sensitivity factors. Open files
 or a folder, or drag them onto the window. File ▸ Save report writes the findings as text.
 
 On the command line:
@@ -37,6 +47,7 @@ On the command line:
     librexps-cli FOLDER|FILE ...                               one report per sample, then across samples
     librexps-cli --rsf-from FOLDER ... [--save-rsf rsf.csv]    estimate sensitivity factors
     librexps-cli --rsf rsf.csv FOLDER ...                      use your own factors
+    librexps-cli --species FOLDER ...                          also likely species and links between elements
 
 ## Build
 

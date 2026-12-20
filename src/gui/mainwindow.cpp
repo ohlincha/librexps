@@ -45,6 +45,7 @@ QString levelColour(xps::Finding::Level l) {
 QString levelWord(xps::Finding::Level l) {
     return l == xps::Finding::Stop ? QStringLiteral("Stop") : l == xps::Finding::Warning ? QStringLiteral("Warning") : QStringLiteral("Note");
 }
+enum Mode { CheckFits, Species, Compare, Quantify, Estimate };
 bool concerns(const xps::Finding &f, const QString &region) {
     for (const QString &w : f.where.split(QStringLiteral(", ")))
         if (w == region || w.endsWith(QLatin1Char(' ') + region)) return true;
@@ -101,7 +102,7 @@ MainWindow::MainWindow() {
     lv->setContentsMargins(12, 12, 12, 12);
     lv->addWidget(section(QStringLiteral("Mode"), left));
     modes_ = new QListWidget(left);
-    modes_->addItems({QStringLiteral("Check fits"), QStringLiteral("Compare samples"), QStringLiteral("Quantify"), QStringLiteral("Estimate sensitivity factors")});
+    modes_->addItems({QStringLiteral("Check fits"), QStringLiteral("Species"), QStringLiteral("Compare samples"), QStringLiteral("Quantify"), QStringLiteral("Estimate sensitivity factors")});
     modes_->setCurrentRow(0);
     lv->addWidget(modes_, 1);
     body->addWidget(left);
@@ -134,15 +135,17 @@ MainWindow::MainWindow() {
     auto *split = new QSplitter(Qt::Vertical, centre);
     split->addWidget(plots);
     auto *lower = new QSplitter(Qt::Horizontal, split);
-    table_ = new QTableWidget(0, 4, lower);
-    table_->setHorizontalHeaderLabels({QStringLiteral("Component"), QStringLiteral("BE (eV)"), QStringLiteral("FWHM (eV)"), QStringLiteral("Area")});
+    table_ = new QTableWidget(0, 5, lower);
+    table_->setHorizontalHeaderLabels({QStringLiteral("Component"), QStringLiteral("BE (eV)"), QStringLiteral("FWHM (eV)"), QStringLiteral("Area"), QStringLiteral("Likely species")});
+    table_->horizontalHeaderItem(4)->setToolTip(QStringLiteral("Compounds whose reference binding energy range holds this component, nearest first. A suggestion: see Help ▸ Species."));
     table_->verticalHeader()->hide();
-    table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    table_->horizontalHeader()->setSectionResizeMode(4, QHeaderView::Stretch);
     table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     findings_ = new QTextBrowser(lower);
     lower->addWidget(table_);
     lower->addWidget(findings_);
-    lower->setSizes({380, 520});
+    lower->setSizes({520, 420});
     split->addWidget(lower);
     split->setSizes({480, 260});
     stack_ = new QStackedWidget(centre);
@@ -229,6 +232,7 @@ MainWindow::MainWindow() {
     Theme::addAppearanceMenu(menuBar(), this);
     auto *help = menuBar()->addMenu(QStringLiteral("&Help"));
     help->addAction(QStringLiteral("What the findings mean"), this, [this] { showHelp(QString()); });
+    help->addAction(QStringLiteral("How species are assigned"), this, [this] { showHelp(QStringLiteral("species")); });
     help->addAction(QStringLiteral("About LibreXPS"), this, &MainWindow::about);
 
     connect(open_, &QPushButton::clicked, this, [this] {
@@ -246,6 +250,7 @@ MainWindow::MainWindow() {
         b->setOpenLinks(false);
         connect(b, &QTextBrowser::anchorClicked, this, [this](const QUrl &u) {
             if (u.scheme() == QLatin1String("help")) showHelp(u.path());
+            else if (u.scheme() == QLatin1String("mode")) modes_->setCurrentRow(u.path().toInt());
         });
     }
     connect(plot_, &Plot::xRangeChanged, resid_, &Plot::lockX);   // the residual strip follows zoom and pan
@@ -288,6 +293,14 @@ void MainWindow::check() {
     }
     applyRsf();
     tables_ = xps::applyTables(samples_, tablePaths);
+    species_.clear();
+    assigned_.clear();
+    for (auto &s : samples_) {   // likely species and the links between elements, as findings of their own
+        species_ << xps::speciesReport(s);
+        assigned_ << xps::assignSample(s);
+        s.findings += species_.last().findings;
+        std::stable_sort(s.findings.begin(), s.findings.end(), [](const xps::Finding &a, const xps::Finding &b) { return a.level < b.level; });
+    }
     across_ = samples_.size() > 1 ? xps::checkAcross(samples_) : QVector<xps::Finding>();
     const QSignalBlocker b(sample_);
     sample_->clear();
@@ -319,7 +332,8 @@ void MainWindow::showSample(int k) {
         }
     updateSummary();
     showRegion(tabs_->count() ? 0 : -1);
-    if (modes_->currentRow() == 2) fillQuant();
+    if (modes_->currentRow() == Quantify) fillQuant();
+    else if (modes_->currentRow() == Species) fillSpecies();
 }
 
 void MainWindow::showRegion(int k) {
@@ -328,7 +342,7 @@ void MainWindow::showRegion(int k) {
     if (s < 0 || s >= samples_.size() || k < 0 || k >= samples_[s].regions.size()) {
         plot_->clear();
         resid_->clear();
-        if (modes_ && modes_->currentRow() == 1) findings_->setHtml(compareText());
+        if (modes_ && modes_->currentRow() == Compare) findings_->setHtml(compareText());
         else findings_->setHtml(s >= 0 && s < samples_.size() ? html(samples_[s].findings) : QString());   // e.g. every sheet unreadable
         return;
     }
@@ -356,17 +370,29 @@ void MainWindow::showRegion(int k) {
     zero.color = th.muted, zero.line = true, zero.markers = false;
     resid_->setSeries(res.pts.isEmpty() ? QVector<Plot::Series>() : QVector<Plot::Series>{zero, res});
     const auto comps = r.components();
+    QVector<xps::Assigned> here;   // this region's components, in the same order
+    for (const auto &a : assigned_.value(s)) if (a.region == r.name) here << a;
     table_->setRowCount(comps.size());
     for (int i = 0; i < comps.size(); ++i) {
         const auto &c = comps[i];
-        const QStringList v{c.name, QString::number(c.centre, 'f', 2), QString::number(c.fwhm, 'f', 2), QString::number(c.area, 'f', 0)};
-        for (int j = 0; j < 4; ++j) {
+        const QString sp = i < here.size() ? here[i].text : QString();
+        const QStringList v{c.name, QString::number(c.centre, 'f', 2), QString::number(c.fwhm, 'f', 2), QString::number(c.area, 'f', 0), sp};
+        for (int j = 0; j < 5; ++j) {
             auto *it = new QTableWidgetItem(v[j]);
-            if (j) it->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            if (j && j < 4) it->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            if (j == 4 && i < here.size()) {
+                QStringList tip;
+                for (const auto &cd : here[i].cands)
+                    tip << QStringLiteral("%1: reference %2 eV, %3 eV away").arg(xps::siteName(cd))
+                               .arg(xps::speciesLibrary()[cd.species].sites[cd.site].be, 0, 'f', 1).arg(cd.dist, 0, 'f', 1);
+                it->setToolTip(tip.isEmpty() ? (sp == QLatin1String("?") ? QStringLiteral("No compound in the reference library has this line at this energy.") : QString())
+                                             : tip.join(QLatin1Char('\n')));
+                if (sp == QLatin1String("?")) it->setForeground(QColor(0x8b, 0x94, 0x9e));
+            }
             table_->setItem(i, j, it);
         }
     }
-    if (modes_->currentRow() == 1) findings_->setHtml(compareText());
+    if (modes_->currentRow() == Compare) findings_->setHtml(compareText());
     else {
         const QString h = html(samples_[s].findings, r.name);
         findings_->setHtml(h.isEmpty() ? QStringLiteral("<span style='color:#8b949e'>Nothing to note about %1.</span>").arg(r.name.toHtmlEscaped()) : h);
@@ -387,8 +413,14 @@ void MainWindow::updateSummary() {
     const QString why = v.startsWith(QLatin1String("Not")) ? QStringLiteral("At least one problem makes the numbers wrong as they stand (Stop). Fix those first.")
                         : v.contains(QLatin1String("care")) ? QStringLiteral("The numbers can be used, but the warnings say which parts may be off.")
                                                             : QStringLiteral("No problems found.");
+    QStringList found;   // the compounds with two or more elements, and whether they agree
+    for (const auto &row : species_.value(s).rows)
+        if (row.checked)
+            found << QStringLiteral("<span style='color:%1'>%2</span>").arg(row.level == xps::Finding::Warning ? "#d4a72c" : row.partial ? "#8b949e" : "#3fb950", row.name.toHtmlEscaped());
+    const QString sp = found.isEmpty() ? QString()
+        : QStringLiteral("<p style='margin:0 0 8px 0'>Likely compounds: %1 <a href='mode:%2' style='color:#4493f8'>Species…</a></p>").arg(found.join(QStringLiteral(", "))).arg(int(Species));
     summary_->setHtml(QStringLiteral("<p style='color:#8b949e;margin:0 0 8px 0'>%1 <a href='help:levels' style='color:#4493f8'>More…</a></p>").arg(why)
-                      + html(smp.findings));   // every finding; the panel scrolls
+                      + sp + html(smp.findings));   // every finding; the panel scrolls
 }
 
 QString MainWindow::compareText() const {
@@ -410,6 +442,8 @@ void MainWindow::clearAll() {
     status_->setText(QStringLiteral("No files open"));
     tables_.clear();
     estimate_.clear();
+    species_.clear();
+    assigned_.clear();
     applyRsf();
     showSample(-1);
     showMode();
@@ -417,10 +451,13 @@ void MainWindow::clearAll() {
 
 void MainWindow::showMode() {
     const int m = modes_->currentRow();
-    stack_->setCurrentIndex(m >= 2 ? 1 : 0);
-    saveRsf_->setVisible(m == 3);
-    if (m == 2) fillQuant();
-    else if (m == 3) fillRsf();
+    stack_->setCurrentIndex(m == Species || m >= Quantify ? 1 : 0);
+    saveRsf_->setVisible(m == Estimate);
+    grid_->setMaximumHeight(QWIDGETSIZE_MAX);   // Species: the list as tall as its rows, the explanations take the rest
+    gridNote_->setMaximumHeight(m == Species ? QWIDGETSIZE_MAX : 200);
+    if (m == Quantify) fillQuant();
+    else if (m == Estimate) fillRsf();
+    else if (m == Species) fillSpecies();
     else showRegion(tabs_->currentIndex());
 }
 
@@ -464,6 +501,42 @@ void MainWindow::fillQuant() {
             || f.what.contains(QLatin1String(" in the components labelled ")) || f.what.contains(QLatin1String(" is named (")))
             q << f;
     gridNote_->setHtml(QStringLiteral("<p style='color:#8b949e'>%1</p>").arg(note) + html(q));
+}
+
+void MainWindow::fillSpecies() {
+    const int s = sample_->currentIndex();
+    grid_->clear();
+    grid_->setColumnCount(3);
+    grid_->setHorizontalHeaderLabels({QStringLiteral("Likely compound"), QStringLiteral("Found at"), QStringLiteral("Do its elements agree?")});
+    grid_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    grid_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    grid_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
+    grid_->setRowCount(0);
+    if (s < 0 || s >= samples_.size()) {
+        gridNote_->setHtml(QStringLiteral("<span style='color:#8b949e'>Open fit files to see which compounds the fitted components most likely are.</span>"));
+        return;
+    }
+    const auto &rep = species_.value(s);
+    QVector<xps::SpeciesRow> rows;   // compounds with links first, then single-element species
+    for (const auto &r : rep.rows) if (r.checked) rows << r;
+    for (const auto &r : rep.rows) if (!r.checked) rows << r;
+    grid_->setRowCount(rows.size());
+    grid_->setMaximumHeight(std::max(120, grid_->horizontalHeader()->sizeHint().height() + int(rows.size()) * grid_->verticalHeader()->defaultSectionSize() + 6));
+    for (int r = 0; r < rows.size(); ++r) {
+        const auto &row = rows[r];
+        const QString agree = !row.checked ? QStringLiteral("one element: nothing to link")
+                              : (row.level == xps::Finding::Warning ? QStringLiteral("No: ") : row.partial ? QStringLiteral("Not fully checked: ") : QStringLiteral("Yes: ")) + row.agreement;
+        const QStringList v{row.name, row.where.join(QStringLiteral(", ")), agree};
+        for (int j = 0; j < 3; ++j) {
+            auto *it = new QTableWidgetItem(v[j]);
+            it->setToolTip(v[j]);
+            if (j == 2) it->setForeground(!row.checked || row.partial ? QColor(0x8b, 0x94, 0x9e) : row.level == xps::Finding::Warning ? QColor(0xd4, 0xa7, 0x2c) : QColor(0x3f, 0xb9, 0x50));
+            grid_->setItem(r, j, it);
+        }
+    }
+    gridNote_->setHtml(QStringLiteral("<p style='color:#8b949e;margin:0 0 6px 0'>Suggestions from binding energy alone, never a proof. %1 "
+                                      "<a href='help:species' style='color:#4493f8'>How it works…</a></p>").arg(rep.reference.toHtmlEscaped())
+                       + html(rep.findings));
 }
 
 void MainWindow::fillRsf() {
@@ -549,6 +622,7 @@ void MainWindow::saveReport() {
     QTextStream ts(&out);
     ts << QStringLiteral("LibreXPS %1 · sensitivity factors: %2\n").arg(QStringLiteral(LIBREXPS_VERSION), rsfLabel())
        << xps::reportText(samples_, across_);
+    for (int k = 0; k < samples_.size(); ++k) ts << xps::speciesText(samples_[k], species_.value(k));
     ts.flush();
     if (ts.status() != QTextStream::Ok || !out.commit()) status_->setText(QStringLiteral("Not saved: ") + out.errorString());
     else status_->setText(QStringLiteral("Report saved: ") + f);
