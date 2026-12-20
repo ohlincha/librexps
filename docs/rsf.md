@@ -18,6 +18,13 @@ within 1 % (without it the factors scatter by 5-25 %), so the instrument softwar
 The .xlsx fit exports tested reproduce their tables without a transmission column: their areas are taken as
 already corrected.
 
+## Built in: this facility's spectrometer (the default in the window)
+
+The window quantifies with the facility's own factors by default: the published Kratos library (which the facility's
+analyses reproduce within 1.5 % for every line it lists) plus the four lines the library lacks, back-calculated from
+the facility's own analyses below: Li 1s 0.022, Na 1s 1.685, Al 2p 0.171, Si 2p 0.328. The command line keeps the
+published library unless given `--rsf`.
+
 ## Estimating factors from your own data
 
     python3 librexps.py --rsf-from FOLDER [FOLDER ...] [--ref "F 1s"] [--save-rsf rsf.csv]

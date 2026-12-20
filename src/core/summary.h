@@ -27,6 +27,9 @@ QString reportText(const QVector<Sample> &samples, const QVector<Finding> &acros
 
 // sensitivity factors
 const QMap<QString, double> &publishedRsf();
+// the facility's spectrometer (Kratos AXIS): the published library, which its own analyses reproduce within 1.5 %, plus the
+// lines the library lacks, back-calculated from the facility's analyses (docs/rsf.md)
+const QMap<QString, double> &facilityRsf();
 QMap<QString, double> &rsf();                         // the table in use (published unless replaced)
 bool loadRsf(const QString &path, QString *error);    // CSV line,rsf[,...] into the table in use
 bool readRsf(const QString &path, QMap<QString, double> *out, QString *error);   // the same, into *out only

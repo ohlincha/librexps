@@ -195,7 +195,7 @@ MainWindow::MainWindow() {
     rv->addSpacing(10);
     rv->addWidget(section(QStringLiteral("Sensitivity factors"), right));
     rsfSource_ = new QComboBox(right);
-    rsfSource_->addItems({QStringLiteral("Published (Kratos)"), QStringLiteral("From file…"), QStringLiteral("Estimated from these files")});
+    rsfSource_->addItems({QStringLiteral("This facility's spectrometer"), QStringLiteral("From file…"), QStringLiteral("Estimated from these files")});
     rv->addWidget(rsfSource_);
     rv->addSpacing(10);
     rv->addWidget(section(QStringLiteral("Summary"), right));
@@ -299,7 +299,7 @@ void MainWindow::check() {
     copy_->setEnabled(!samples_.isEmpty());
     status_->setText(samples_.isEmpty() ? QStringLiteral("No fit files among those opened")
                                         : QStringLiteral("%1 sample(s), %2 file(s)%3%4").arg(samples_.size()).arg(paths_.size())
-                                              .arg(rsfMode_ == 2 && estimate_.isEmpty() ? QStringLiteral(" · no estimate from these files: published factors in use") : QString(),
+                                              .arg(rsfMode_ == 2 && estimate_.isEmpty() ? QStringLiteral(" · no estimate from these files: the facility's factors in use") : QString(),
                                                    errors.isEmpty() ? QString() : QStringLiteral(" · not read: ") + errors.join(QStringLiteral("; "))));
     showSample(samples_.isEmpty() ? -1 : 0);
     showMode();
@@ -488,13 +488,13 @@ void MainWindow::fillRsf() {
 
 QString MainWindow::rsfLabel() const {
     if (rsfMode_ == 1) return QStringLiteral("from ") + QFileInfo(rsfFile_).fileName() + QStringLiteral(" (published for lines it lacks)");
-    if (rsfMode_ == 2) return estimate_.isEmpty() ? QStringLiteral("Published (Kratos); no estimate from these files")
-                                                  : QStringLiteral("estimated from these files (published for lines without an estimate)");
-    return QStringLiteral("Published (Kratos)");
+    if (rsfMode_ == 2) return estimate_.isEmpty() ? QStringLiteral("this facility's; no estimate from these files")
+                                                  : QStringLiteral("estimated from these files (the facility's for lines without an estimate)");
+    return QStringLiteral("this facility's spectrometer");
 }
 
 void MainWindow::applyRsf() {
-    xps::rsf() = xps::publishedRsf();
+    xps::rsf() = xps::facilityRsf();
     if (rsfMode_ == 1)
         for (auto it = fileRsf_.cbegin(); it != fileRsf_.cend(); ++it) xps::rsf()[it.key()] = it.value();
     else if (rsfMode_ == 2)

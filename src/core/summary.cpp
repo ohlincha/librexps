@@ -387,6 +387,15 @@ const QMap<QString, double> &publishedRsf() {
     return t;
 }
 
+const QMap<QString, double> &facilityRsf() {
+    static const QMap<QString, double> t = [] {
+        QMap<QString, double> m = publishedRsf();
+        m.insert({{"Li 1s", 0.022}, {"Na 1s", 1.685}, {"Al 2p", 0.171}, {"Si 2p", 0.328}});
+        return m;
+    }();
+    return t;
+}
+
 QMap<QString, double> &rsf() {
     static QMap<QString, double> t = publishedRsf();
     return t;
