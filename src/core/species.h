@@ -36,6 +36,7 @@ struct Assigned {
     int partnerOf = -1;          // index of the main peak this one is the doublet partner of
     QVector<Candidate> cands;
     QString text;                // for the component table
+    bool link = true;            // false: a satellite or lone partner peak, no evidence for a compound
 };
 struct ChargeRef { double be = NAN, libBe = 284.8, shift = 0; QString label; bool sp2 = false; };
 ChargeRef chargeRef(const Sample &s);   // the files' main C 1s and the shift that puts the library on their scale

@@ -411,7 +411,7 @@ void MainWindow::updateSummary() {
     const QString v = smp.verdict();
     verdict_->setText(v);
     verdict_->setStyleSheet(QStringLiteral("color:%1").arg(v.startsWith(QLatin1String("Not")) ? "#e5534b" : v.contains(QLatin1String("care")) ? "#d4a72c" : "#3fb950"));
-    const bool ladder = v.contains(QLatin1String("species"));   // the finding says it; and no compounds are suggested from such peaks
+    const bool ladder = smp.laddered();   // the finding says it; and no compounds are suggested from such peaks
     const QString why = ladder ? QString()
                         : v.startsWith(QLatin1String("Not")) ? QStringLiteral("At least one problem makes the numbers wrong as they stand (Stop). Fix those first.")
                         : v.contains(QLatin1String("care")) ? QStringLiteral("The numbers can be used, but the warnings say which parts may be off.")
@@ -500,7 +500,9 @@ void MainWindow::fillQuant() {
                                            : QStringLiteral("No summary table for this sample.");
     QVector<xps::Finding> q;
     for (const auto &f : samples_[s].findings)
-        if (f.where.endsWith(QLatin1String("quantification")) || f.where.startsWith(QLatin1String("fit areas")) || f.where.contains(QLatin1String("oxide O"))
+        if ((f.level != xps::Finding::Note && (f.topic == QLatin1String("unfitted") || f.topic == QLatin1String("notchecked") || f.topic == QLatin1String("edge")
+                                               || f.topic == QLatin1String("weak") || f.topic == QLatin1String("charging")))
+            || f.where.endsWith(QLatin1String("quantification")) || f.where.startsWith(QLatin1String("fit areas")) || f.where.contains(QLatin1String("oxide O"))
             || f.what.contains(QLatin1String(" in the components labelled ")) || f.what.contains(QLatin1String(" is named (")))
             q << f;
     gridNote_->setHtml(QStringLiteral("<p style='color:#8b949e'>%1</p>").arg(note) + html(q));
@@ -537,8 +539,8 @@ void MainWindow::fillSpecies() {
             grid_->setItem(r, j, it);
         }
     }
-    gridNote_->setHtml(QStringLiteral("<p style='color:#8b949e;margin:0 0 6px 0'>Suggestions from binding energy alone, never a proof. %1 "
-                                      "<a href='help:species' style='color:#4493f8'>How it works…</a></p>").arg(rep.reference.toHtmlEscaped())
+    gridNote_->setHtml(QStringLiteral("<p style='color:#8b949e;margin:0 0 6px 0'>%1 "
+                                      "<a href='help:species' style='color:#4493f8'>How it works…</a></p>").arg((samples_[s].laddered() ? QString() : QStringLiteral("Suggestions from binding energy alone, never a proof. ")) + rep.reference.toHtmlEscaped())
                        + html(rep.findings));
 }
 

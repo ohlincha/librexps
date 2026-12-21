@@ -115,7 +115,7 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
     }
     if (net > 0 && left / net > 0.08)
         add(out, Finding::Warning, r.name, QStringLiteral("%1 % of the signal above background is not fitted (at %2).").arg(fixed(100 * left / net, 0)).arg(where),
-            QStringLiteral("Add the missing component or explain why it is left out; the quantification misses it."), QStringLiteral("The composition counts only fitted signal. The unfitted part is lost, so this element's at.% is too low by about that share (and the others slightly too high)."), QStringLiteral("unfitted"));
+            QStringLiteral("Add the missing component or explain why it is left out; the quantification misses it."), QStringLiteral("The composition counts only fitted signal. The unfitted part is lost, so this element's at.% is too low and the others' too high."), QStringLiteral("unfitted"));
     if (std::isfinite(r.exposure) && !comps.isEmpty() && net > 0) {
         int i = fit[0];
         for (int q : fit)
@@ -179,7 +179,7 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
     }
 }
 
-void ladders(const QMap<QString, QVector<Component>> &fit, QVector<Finding> &out) {
+void ladders(const QMap<QString, QVector<Component>> &fit, const QStringList &totalsOff, QVector<Finding> &out) {
     QMap<QString, QVector<double>> lines;
     for (auto it = fit.cbegin(); it != fit.cend(); ++it) {
         QSet<int> skip;
@@ -208,7 +208,8 @@ void ladders(const QMap<QString, QVector<Component>> &fit, QVector<Finding> &out
     };
     int bestL = -1, bestH = -1;
     QStringList bestHit;
-    double bestMean = 0;
+    double bestMean = 0, bestG = 0;
+    bool beyondCO = false;   // a ladder outside C 1s and O 1s, where equal steps are common chemistry (C-C, C-O, C=O)
     for (const G &x : gaps) {
         QSet<QString> hit;
         double s = 0;
@@ -217,9 +218,11 @@ void ladders(const QMap<QString, QVector<Component>> &fit, QVector<Finding> &out
             if (std::abs(y.g - x.g) <= 0.2) hit << y.n, s += y.g, ++n;
         if (hit.size() < 3) continue;
         int nl = 0;
-        for (const QString &h : hit) nl += rungs(h, x.g);
+        bool beyond = false;
+        for (const QString &h : hit)
+            if (rungs(h, x.g)) ++nl, beyond |= h != QLatin1String("C 1s") && h != QLatin1String("O 1s");
         if (nl > bestL || (nl == bestL && hit.size() > bestH)) {
-            bestL = nl, bestH = hit.size(), bestMean = s / n;
+            bestL = nl, bestH = hit.size(), bestMean = s / n, bestG = x.g, beyondCO = beyond;
             bestHit = QStringList(hit.cbegin(), hit.cend());
             bestHit.sort();
         }
@@ -232,7 +235,7 @@ void ladders(const QMap<QString, QVector<Component>> &fit, QVector<Finding> &out
         for (const Component &c : fit[h]) {
             if (!lines[h].contains(c.centre)) continue;
             for (const Component &from : fit[h])
-                if (lines[h].contains(from.centre) && std::abs(c.centre - from.centre - bestMean) <= 0.2) {
+                if (lines[h].contains(from.centre) && std::abs(c.centre - from.centre - bestG) <= 0.2) {
                     auto label = [&](const Component &x) {
                         QString n = x.name;
                         if (n.startsWith(h)) n = n.mid(h.size()).trimmed();
@@ -244,15 +247,17 @@ void ladders(const QMap<QString, QVector<Component>> &fit, QVector<Finding> &out
         }
         if (!pairs.isEmpty()) copies << h + QStringLiteral(": ") + pairs.join(QStringLiteral("; "));
     }
-    if (bestL >= 2)
+    if (bestL >= 3 && beyondCO)
         add(out, Finding::Stop, bestHit.join(QStringLiteral(", ")),
-            QStringLiteral("Laddering due to charging detected (steps of about %1 eV).\nLaddering leads to extra peaks that are likely to be misinterpreted in terms of species. Please look up differential charging in XPS (Baer et al., J. Vac. Sci. Technol. A 38 (2020) 031204).\nElement totals are likely to be correct; species assignment is likely to be incorrect.").arg(f1(bestMean)),
-            QStringLiteral("This sample needs to be remeasured with the charge neutraliser (flood gun) on and adjusted, and the sample insulated from the holder so that all of it charges equally. Peaks that move or disappear were extra. Until then, report element totals only."),
+            QStringLiteral("Laddering due to charging detected (steps of about %1 eV).\nLaddering leads to extra peaks that are likely to be misinterpreted in terms of species. Please look up differential charging in XPS (Baer et al., J. Vac. Sci. Technol. A 38 (2020) 031204).\nElement totals are likely to be correct%2; species assignment is likely to be incorrect.")
+                .arg(f1(bestMean), totalsOff.isEmpty() ? QString() : QStringLiteral(", except where another finding says otherwise (%1)").arg(totalsOff.join(QStringLiteral(", ")))),
+            QStringLiteral("This sample needs to be remeasured with the charge neutraliser (flood gun) on and adjusted, and the sample mounted so that all of it charges equally: fully insulated from the holder, or well grounded if it conducts (ask the operator). If the distance between two peaks then changes, one of them was extra. Until then, report element totals only."),
             copies.join(QStringLiteral(". ")) + QLatin1Char('.'), QStringLiteral("charging"));
     else
-        add(out, Finding::Note, bestHit.join(QStringLiteral(", ")), QStringLiteral("Components about %1 eV apart in %2 regions.").arg(f1(bestMean)).arg(bestH),
-            QStringLiteral("Before naming a compound from one of these peaks only, look for its other element at the matching energy and amount."),
-            QStringLiteral("Often harmless: such steps also occur between real species. If the sample charged unevenly, though, one peak of each pair is an extra one and not a compound: %1. The elements and their totals are not affected.").arg(copies.join(QStringLiteral(". "))), QStringLiteral("charging"));
+        add(out, bestL >= 2 ? Finding::Warning : Finding::Note, bestHit.join(QStringLiteral(", ")),
+            QStringLiteral("Possible laddering due to charging: peaks repeat in steps of about %1 eV in %2 regions. Ordinary chemistry can do this too.").arg(f1(bestMean)).arg(bestH),
+            QStringLiteral("Before naming a compound from one of these peaks only, look for its other elements at the matching energies and amounts. If they are missing, remeasure with the charge neutraliser adjusted: real peaks keep their distances."),
+            QStringLiteral("If the sample charged unevenly, one peak of each pair is an extra one and not a compound: %1. The elements and their totals are not affected by this.").arg(copies.join(QStringLiteral(". "))), QStringLiteral("charging"));
 }
 }  // namespace
 
@@ -305,7 +310,7 @@ void checkSample(Sample *s) {
             add(out, Finding::Note, QStringLiteral("charge correction"), QStringLiteral("All regions corrected by %1 eV.").arg(QString::asprintf("%+.1f", sum / corr.size())),
                 QStringLiteral("Report the reference used (e.g. C 1s 284.8 eV)."), QStringLiteral("Normal. Readers need the reference to compare your binding energies with theirs."), QStringLiteral("reference"));
     }
-    ladders(fit, out);
+    ladders(fit, s->totalsOff(), out);
     // overlaps: lines of one element in another region's window
     QSet<QString> names, present;
     for (const Region &r : s->regions) names << base(r.name), present << r.name.section(QLatin1Char(' '), 0, 0);

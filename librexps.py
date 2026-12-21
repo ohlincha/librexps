@@ -379,21 +379,36 @@ def ladders(fit, out):
         hit = {n for _, n in near}
         if len(hit) >= 3:
             laddered = {n for n in hit if rungs(n, g)}
-            cands.append((len(laddered), len(hit), g, hit, sum(x for x, _ in near) / len(near)))
+            cands.append((len(laddered), len(hit), bool(laddered - {"C 1s", "O 1s"}), hit, sum(x for x, _ in near) / len(near)))
     if not cands:
         return
-    nl, nh, g, hit, mean = max(cands, key=lambda c: c[:2])
-    if nl >= 2:
+    nl, nh, beyond, hit, mean = max(cands, key=lambda c: c[:2])
+    if nl >= 3 and beyond:   # equal steps are common chemistry in C 1s and O 1s (C-C, C-O, C=O)
+        off = totals_off(out)
         out.append(("Stop", ", ".join(sorted(hit)), f"Laddering due to charging detected (steps of about {mean:.1f} eV).\n"
                     "Laddering leads to extra peaks that are likely to be misinterpreted in terms of species. "
-                    "Please look up differential charging in XPS (Baer et al., J. Vac. Sci. Technol. A 38 (2020) 031204).\n"
-                    "Element totals are likely to be correct; species assignment is likely to be incorrect.",
-                    "This sample needs to be remeasured with the charge neutraliser (flood gun) on and adjusted"
-                    ", and the sample insulated from the holder so that all of it charges equally. Peaks t"
-                    "hat move or disappear were extra. Until then, report element totals only."))
+                    "Please look up differential charging in XPS (Baer et al., J. Vac. Sci. Technol. A 38 (2020) "
+                    "031204)."
+                    "\nElement totals are likely to be correct"
+                    + (f", except where another finding says otherwise ({', '.join(off)})" if off else "")
+                    + "; species assignment is likely to be incorrect.",
+                    "This sample needs to be remeasured with the charge neutraliser (flood gun) on and adjusted, "
+                    "and the sample mounted so that all of it charges equally: fully insulated from the holder, or "
+                    "well grounded if it conducts (ask the operator). If the distance between two peaks then "
+                    "changes, one of them was extra. Until then, report element totals only."))
     else:
-        out.append(("Note", ", ".join(sorted(hit)), f"Components about {mean:.1f} eV apart in {nh} regions.",
-                    "Before naming a compound from one of these peaks only, look for its other element at the matching energy and amount."))
+        out.append(("Warning" if nl >= 2 else "Note", ", ".join(sorted(hit)),
+                    f"Possible laddering due to charging: peaks repeat in steps of about {mean:.1f} eV in {nh} regions. "
+                    "Ordinary chemistry can do this too.",
+                    "Before naming a compound from one of these peaks only, look for its other elements at the "
+                    "matching energies and amounts. If they are missing, remeasure with the charge neutraliser "
+                    "adjusted: real peaks keep their distances."))
+
+
+def totals_off(out):
+    """regions whose element total a finding puts in doubt"""
+    return sorted({w for level, w, what, _ in out if level != "Note" and any(k in what for k in (
+        "is not fitted (at", "Measured but not fitted", "Not checked:", "not checked.", "at the edge of the fitted window"))})
 
 
 def overlaps(regions, labels, out):
@@ -782,12 +797,16 @@ def compare_quant(sample, s, regions, fit, out, tol=0.25):
     for l in common:
         a, b = 100 * have[l] / tt, 100 * calc[l] / tc
         # a doublet quantified with the main peak's factor for the whole doublet: too high by total/main
+        # (against the other lines, singlets if there are any: at.% itself is renormalised by the error)
+        k = {o: have[o] / calc[o] for o in common if o != l and calc[o] > 0}
+        ref = [v for o, v in k.items() if o.endswith("s")] or list(k.values())
+        rel = have[l] / calc[l] / statistics.median(ref) if ref and calc[l] > 0 else 0
         main = 2 / 3 if l.endswith("p") else 3 / 5 if l.endswith("d") else 4 / 7 if l.endswith("f") else 1
-        if main < 1 and b > 0 and abs(a / b * main - 1) < 0.08:
+        if main < 1 and abs(rel * main - 1) < 0.08:
             peak = "2p3/2" if l.endswith("p") else "3d5/2" if l.endswith("d") else "4f7/2"
             out.append(("Warning", f"{sample} quantification",
-                        f"{l}: the table's at.% ({a:.1f} %) is {a / b:.2f}× what the fit areas give ({b:.1f} %): the factor of the "
-                        f"main peak alone ({peak}) was used for the whole doublet.",
+f"{l}: against the other lines, the table has {rel:.2f}× what the fit areas give (table {a:.1f} %, areas {b:.1f} %). "
+                        f"Probably the factor of the main peak alone ({peak}) was used for the whole doublet.",
                         "Use the factor for the whole line with the whole doublet's area (or the main peak's factor with the "
                         "main peak's area only)."))
             continue
@@ -843,7 +862,8 @@ def report(path, out):
     out.sort(key=lambda f: order[f[0]])
     stops, warns = sum(f[0] == "Stop" for f in out), sum(f[0] == "Warning" for f in out)
     species_only = stops and all(f[2].startswith("Laddering due to charging") for f in out if f[0] == "Stop")
-    verdict = "Not reportable: species. Element totals can be used" if species_only else "Not reportable" if stops else "Usable, with care" if warns else "Usable"
+    off = totals_off(out)
+    verdict = ("Not reportable: species. Element totals " + ("need care: " + ", ".join(off) if off else "can be used")) if species_only else "Not reportable" if stops else "Usable, with care" if warns else "Usable"
     print(f"\n{path}\n{verdict}")
     for level, where, what, todo in out:
         what = what.replace("\n", "\n          ")

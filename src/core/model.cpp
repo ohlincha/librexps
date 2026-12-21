@@ -95,6 +95,19 @@ QVector<Region::Lump> Region::lumps() const {
     return out;
 }
 
+bool Sample::laddered() const {
+    for (const Finding &f : findings) if (f.level == Finding::Stop && f.topic == QLatin1String("charging")) return true;
+    return false;
+}
+
+QStringList Sample::totalsOff() const {
+    QStringList r;
+    for (const Finding &f : findings)
+        if (f.level != Finding::Note && (f.topic == QLatin1String("unfitted") || f.topic == QLatin1String("notchecked") || f.topic == QLatin1String("edge")) && !r.contains(f.where)) r << f.where;
+    r.sort();
+    return r;
+}
+
 QString Sample::verdict() const {
     bool warn = false, species = false;
     for (const Finding &f : findings) {
@@ -102,7 +115,8 @@ QString Sample::verdict() const {
         species |= f.level == Finding::Stop;
         warn |= f.level == Finding::Warning;
     }
-    if (species) return QStringLiteral("Not reportable: species. Element totals can be used");
+    if (species) return totalsOff().isEmpty() ? QStringLiteral("Not reportable: species. Element totals can be used")
+                                              : QStringLiteral("Not reportable: species. Element totals need care: ") + totalsOff().join(QStringLiteral(", "));
     return warn ? QStringLiteral("Usable, with care") : QStringLiteral("Usable");
 }
 

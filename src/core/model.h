@@ -56,6 +56,8 @@ struct Sample {
     QStringList surveyLabels;
     QStringList skipped;   // region sheets that could not be checked, with the reason
     QVector<Finding> findings;
+    bool laddered() const;                 // laddering found: species cannot be assigned from this fit
+    QStringList totalsOff() const;         // regions whose element total a finding puts in doubt
     QString verdict() const;   // Not reportable (or only its species) / Usable, with care / Usable
 };
 

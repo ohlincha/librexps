@@ -1,4 +1,6 @@
 #include "core/species.h"
+
+#include <QHash>
 #include "core/checks.h"
 #include "core/summary.h"
 
@@ -148,11 +150,12 @@ QVector<Assigned> assignSample(const Sample &s) {
                 const double tot = areas.value(a.orbital);
                 if (r.name == base(r.name) && at.contains(a.orbital) && tot > 0)
                     a.at = at[a.orbital] * (c.areaT + (mate.contains(i) ? cs[mate[i]].areaT : 0)) / tot;
-                if (c.name.contains(QLatin1String("sat"), Qt::CaseInsensitive)) a.text = QStringLiteral("satellite");
+                if (c.name.contains(QLatin1String("sat"), Qt::CaseInsensitive)) a.text = QStringLiteral("satellite"), a.link = false;
                 else if (a.orbital == QLatin1String("Cu 2p") && ((c.centre > 937.5 && c.centre < 946.5) || (c.centre > 957.5 && c.centre < 965.5)))
                     // [B] Biesinger 2017: Cu(II) shake-up satellites ~939-945 eV (2p3/2), ~960-963 eV (2p1/2); Cu(0)/Cu(I) have none
-                    a.text = QStringLiteral("Cu²⁺ shake-up satellite (Cu²⁺ present)");
-                else if (doubletTail(c, a.orbital)) a.text = QStringLiteral("partner peak, no main peak");
+                    a.text = QStringLiteral("Cu²⁺ shake-up satellite (Cu²⁺ present)"), a.link = false;
+                else if (doubletTail(c, a.orbital)) a.text = QStringLiteral("partner peak, no main peak"), a.link = false;
+                else if (s.laddered()) a.text = QStringLiteral("uncertain (laddering)");
                 else {
                     a.cands = shown(cands(a.orbital, c.centre), meas);
                     a.text = likelyText(a.cands);
@@ -190,6 +193,13 @@ SpeciesReport speciesReport(const Sample &s) {
                                                      .arg(cr.label, ev(cr.be), what, QString::number(cr.libBe, 'f', 1))
             : QStringLiteral("These files and the library agree on the C 1s reference (%1 at %2).").arg(what, ev(cr.be));
     }
+    if (s.laddered()) {   // some peaks are shifted copies: no compound can be read from them
+        rep.reference = QStringLiteral("Laddering due to charging was found: compounds cannot be assigned from this fit. The sample needs to be remeasured.");
+        return rep;
+    }
+    const ChargeRef scale = chargeRef(s);
+    QVector<double> shifts{scale.shift};   // the scales assignSample tries
+    if (scale.shift != 0 && !scale.sp2) shifts << 0.0;
     // compounds found: those shown for a component, through a site whose amount counts
     QVector<int> found;
     for (const Assigned &a : as)
@@ -213,18 +223,26 @@ SpeciesReport speciesReport(const Sample &s) {
         const SpeciesRef &sp = lib[k];
         const QString name = QString::fromUtf8(sp.name);
         struct Hit { double amount = 0; bool known = true; int best = -1; int count = 0; };
-        QVector<Hit> hit(sp.sites.size());
-        for (int j = 0; j < sp.sites.size(); ++j) {
-            const SpeciesSite &st = sp.sites[j];
-            for (int i = 0; i < as.size(); ++i) {
-                const Assigned &a = as[i];
-                if (a.partnerOf >= 0 || a.region != base(a.region) || a.orbital != QLatin1String(st.line) || a.be < st.lo || a.be > st.hi) continue;
-                if (std::isfinite(a.at)) hit[j].amount += a.at;
-                else hit[j].known = false;
-                ++hit[j].count;
-                if (hit[j].best < 0 || (std::isfinite(a.at) && !(as[hit[j].best].at >= a.at))) hit[j].best = i;
+        QVector<Hit> hit;
+        int bestSites = -1;
+        for (const double shift : shifts) {   // one scale for the whole compound: the one on which most of its lines are found
+            QVector<Hit> h(sp.sites.size());
+            int n = 0;
+            for (int j = 0; j < sp.sites.size(); ++j) {
+                const SpeciesSite &st = sp.sites[j];
+                for (int i = 0; i < as.size(); ++i) {
+                    const Assigned &a = as[i];
+                    if (!a.link || a.partnerOf >= 0 || a.region != base(a.region) || a.orbital != QLatin1String(st.line) || a.be - shift < st.lo || a.be - shift > st.hi) continue;
+                    if (std::isfinite(a.at)) h[j].amount += a.at;
+                    else h[j].known = false;
+                    ++h[j].count;
+                    if (h[j].best < 0 || (std::isfinite(a.at) && !(as[h[j].best].at >= a.at))) h[j].best = i;
+                }
+                n += h[j].best >= 0;
             }
+            if (n > bestSites) bestSites = n, hit = h;
         }
+        if (bestSites <= 0) continue;
         // a site's word in sentences: its element, or its label when two sites share the element (PVDF: CF₂, CH₂)
         auto word = [&](int j) {
             int same = 0;
@@ -273,6 +291,14 @@ SpeciesReport speciesReport(const Sample &s) {
                 if (!involved.contains(line)) involved << line;
             }
         }
+        static const QHash<QString, QStringList> others{   // elements of the formula the library has no line for
+            {QStringLiteral("Na₃V₂(PO₄)₂F₃"), {QStringLiteral("Na"), QStringLiteral("P"), QStringLiteral("O")}}, {QStringLiteral("LiPF₆"), {QStringLiteral("Li")}},
+            {QStringLiteral("LixPOyFz"), {QStringLiteral("Li"), QStringLiteral("O")}}, {QStringLiteral("LiFePO₄"), {QStringLiteral("Li")}}};
+        const QStringList rest = others.value(name);
+        if (!rest.isEmpty()) {
+            notes << QStringLiteral("%1 not checked").arg(joinAnd(rest));
+            shortText << QStringLiteral("%1 not checked").arg(joinAnd(rest));
+        }
         if (anchor >= 0 && sp.sites[anchor].n > 0)
             for (int j = 0; j < sp.sites.size(); ++j) {
                 if (j == anchor || hit[j].best < 0 || sp.sites[j].n <= 0 || !sp.sites[j].trigger) continue;   // shared sites: position only
@@ -300,7 +326,7 @@ SpeciesReport speciesReport(const Sample &s) {
         row.checked = true;
         row.level = problems.isEmpty() ? Finding::Note : Finding::Warning;
         row.agreement = shortText.isEmpty() ? QStringLiteral("positions agree") : shortText.join(QStringLiteral("; "));
-        row.partial = problems.isEmpty() && ratios.isEmpty() && !notes.isEmpty();
+        row.partial = problems.isEmpty() && !notes.isEmpty();
         rep.rows << row;
         Finding f;
         f.level = row.level;
@@ -315,7 +341,7 @@ SpeciesReport speciesReport(const Sample &s) {
                                      : QStringLiteral("Nothing needed; measure or fit the missing line if the assignment matters.");
             f.means = notes.isEmpty() ? QStringLiteral("Every element of %1 shows a component at its energy%2, so the data support the assignment. Other compounds at the same energies are not ruled out.")
                                             .arg(name, ratios.isEmpty() ? QString() : QStringLiteral(", in about the proportions of its formula"))
-                                      : QStringLiteral("Part of %1 could not be checked, so the assignment rests on one element only.").arg(name);
+                                      : QStringLiteral("Part of %1 could not be checked, so the assignment rests only on %2.").arg(name, joinAnd(pos));
         } else {
             const QString anchorAt = anchor >= 0 ? at(anchor) : pos.value(0);
             QStringList p = problems;

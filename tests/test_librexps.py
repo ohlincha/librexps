@@ -203,7 +203,21 @@ class Charging(Base):
                "F 1s": self.ladder_region("F 1s", 685.0, 2)}
         f = self.run_xlsx(reg)["s.xlsx"]
         self.lacks(f, "Stop")
-        self.has(f, "Note", "apart in 3 regions")
+        self.has(f, "Note", "Possible laddering", "in 3 regions")
+
+    def test_equal_steps_in_c_and_o_are_only_possible(self):
+        # C-C/C-O/C=O and oxide/hydroxide/water: ordinary chemistry in equal steps
+        reg = {"C 1s": self.ladder_region("C 1s", 284.8, 3, 1.5), "O 1s": self.ladder_region("O 1s", 530.1, 3, 1.5),
+               "F 1s": self.ladder_region("F 1s", 685.5, 2, 1.5)}
+        f = self.run_xlsx(reg)["s.xlsx"]
+        self.lacks(f, "Stop")
+        self.has(f, "Warning", "Possible laddering")
+
+    def test_ladder_does_not_clear_a_total_with_unfitted_signal(self):
+        reg = {"C 1s": self.ladder_region("C 1s", 284.8, 3), "O 1s": self.ladder_region("O 1s", 531.0, 3),
+               "F 1s": self.ladder_region("F 1s", 685.0, 3),
+               "Al 2p": spectrum(68, 84, {"Al 2p A": (74.0, 1.4, 2000), "X": (78.5, 1.4, 2000)}, {"Al 2p A": (74.0, 1.4, 2000)})}
+        self.has(self.run_xlsx(reg)["s.xlsx"], "Laddering due to charging detected", "except where another finding says otherwise (Al 2p)")
 
     def test_rigid_shift_across_files(self):
         a = {"Al 2p": spectrum(70, 82, {"Al 2p A": (76.0, 1.6, 2000)}), "F 1s": spectrum(680, 692, {"F 1s A": (686.5, 1.8, 6000)})}
