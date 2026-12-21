@@ -13,6 +13,8 @@ AppVersion={#AppVersion}
 AppPublisher=C. André Ohlin, Umeå University
 AppPublisherURL=https://github.com/ohlincha/librexps
 DefaultDirName={autopf}\LibreXPS
+; LibreXRD up to 0.1.2 shared this program's id: never follow it into LibreXRD's folder
+UsePreviousAppDir=no
 DefaultGroupName=LibreXPS
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
