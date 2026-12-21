@@ -28,7 +28,7 @@ is usually still roughly right.</p>
 <p><b>What to do.</b> Remeasure the sample with the charge neutraliser (flood gun) on and adjusted, mounted so that all of
 it charges equally: fully insulated from the holder (for example on non-conducting tape), or well grounded if it conducts.
 Tell the operator that the first measurement showed laddering. All peaks may shift together; what counts is the distance
-between them: real species keep it, extra peaks do not. If you cannot remeasure, report element totals only and say that
+between them: when it changes, at least one of the two was shifted by charging. If you cannot remeasure, report element totals only and say that
 charging prevented species assignment.</p>
 <p><b>How sure is it?</b> Equal steps also occur in ordinary chemistry (C-C, C-O and C=O lie about 1.5 eV apart). LibreXPS
 says <i>detected</i> only when three or more regions show ladders of three peaks with the same step, at least one of them
@@ -68,8 +68,9 @@ sets of species fit the data equally well, so the share of each is not decided b
 needs, and tie widths and doublets.</p>
 
 <h3 id="doublets"><a name="doublets"></a>Doublets (p, d and f lines)</h3>
-<p>Lines from p, d and f levels (Cu 2p, P 2p, Fe 2p, Si 2p…) always come as a pair with a spacing and an area ratio fixed by
-physics (for example Cu 2p<sub>3/2</sub> and 2p<sub>1/2</sub>: 19.8 eV, ratio 2:1). A fit that lets the pair drift, or
+<p>Lines from p, d and f levels (Cu 2p, P 2p, Fe 2p, Si 2p…) come as a pair with a spacing and an area ratio close to
+fixed values (for example Cu 2p<sub>3/2</sub> and 2p<sub>1/2</sub>: 19.8 eV, ratio 2:1). The 2p lines of transition metals
+(Fe, Co, Ni, Mn, V, Ti) deviate somewhat, with satellites and extra structure, and are often fitted on 2p<sub>3/2</sub> alone. A fit that lets the pair drift, or
 leaves out the partner, moves signal between species, so the shares in that region are wrong. Fix the spacing and the
 ratio in the fit.</p>
 
@@ -142,7 +143,7 @@ assignment (they do not prove it).</li>
 the same energy, or the other region was fitted without that peak.</li>
 <li><i>No: F 8.0× Al (needs 3×)</i>: one line has more than the compound needs. That is common and not necessarily wrong:
 a component often holds several species at nearly the same energy (in F 1s, LiF, NaF and other metal fluorides
-overlap). Only the amount the smaller signal allows can be the compound; the rest is something else.</li>
+overlap). Only the amount the element in short supply allows can be the compound; the rest is something else.</li>
 </ul>
 <p>O 1s positions are checked but its amounts are not compared: oxides, carbonates, hydroxides, phosphates and
 organic oxygen all fall within 529-534 eV, so one O 1s component nearly always holds more than one of them.</p>

@@ -476,6 +476,13 @@ QString reportText(const QVector<Sample> &samples, const QVector<Finding> &acros
     return o;
 }
 
+// does the fit hold both peaks of this line's doublet?
+static bool wholeDoublet(const Sample &s, const QString &line) {
+    for (const Region &r : s.regions)
+        if (!doubletPairs(r.components(), base(r.name)).value(line).pairs.isEmpty()) return true;
+    return false;
+}
+
 void compareQuant(const QString &name, const TableEntry &t, const Sample &s, QVector<Finding> &out, double tol) {
     const QMap<QString, double> have = tableAt(t);
     QMap<QString, double> areas;
@@ -498,11 +505,12 @@ void compareQuant(const QString &name, const TableEntry &t, const Sample &s, QVe
         std::sort(ref.begin(), ref.end());
         const double med = ref.isEmpty() ? NAN : (ref[(ref.size() - 1) / 2] + ref[ref.size() / 2]) / 2;
         const double rel = calc[l] > 0 && med > 0 ? have[l] / calc[l] / med : 0;
-        if (main < 1 && std::abs(rel * main - 1) < 0.08) {
+        if (main < 1 && std::abs(rel * main - 1) < 0.08 && !wholeDoublet(s, l)) continue;   // only the main peak was fitted, and the table used its factor: right
+        if (main < 1 && std::abs(rel * main - 1) < 0.08 && std::abs(a - b) > 0.5) {
             add(out, Finding::Warning, name + QStringLiteral(" quantification"),
                 QStringLiteral("%1: against the other lines, the table has %2× what the fit areas give (table %3 %, areas %4 %). "
                                "Probably the factor of the main peak alone (%5) was used for the whole doublet.").arg(l, fixed(rel, 2), fixed(a, 1), fixed(b, 1),
-                                                                     l.endsWith(QLatin1String("p")) ? QStringLiteral("2p3/2") : l.endsWith(QLatin1String("d")) ? QStringLiteral("3d5/2") : QStringLiteral("4f7/2")),
+                                                                     l.section(QLatin1Char(' '), -1) + (l.endsWith(QLatin1String("p")) ? QStringLiteral("3/2") : l.endsWith(QLatin1String("d")) ? QStringLiteral("5/2") : QStringLiteral("7/2"))),
                 QStringLiteral("Use the factor for the whole line with the whole doublet's area (or the main peak's factor with the main peak's area only)."),
                 QStringLiteral("If so, the table has about %1× too much of this element compared with the others, and every ratio with it is wrong by that much.").arg(fixed(1 / main, 2)),
                 QStringLiteral("quant"));

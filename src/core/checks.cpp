@@ -150,6 +150,8 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
     QStringList why;   // all that makes the split into species unreliable: one finding
     if (comps.size() > 6) why << QStringLiteral("%1 components, so many different fits match equally well").arg(comps.size());
     const bool many = !why.isEmpty();
+    bool lone = false;
+    QStringList orbs;   // the lines whose doublets are wrong (K 2p in a C 1s window)
     const auto ds = doubletPairs(comps, base(r.name));
     for (auto it = ds.cbegin(); it != ds.cend(); ++it) {
         const Doublet d = doubletTable()[it.key()];
@@ -158,20 +160,26 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
             const double gap = b.centre - a.centre, ratio = a.area ? b.area / a.area : 0;
             const bool loose = it.key() == QLatin1String("V 2p");   // 2p1/2 broadened (Coster-Kronig)
             if (std::abs(gap - d.split) > std::max(0.15, 0.05 * d.split) || (std::abs(ratio - d.ratio) > 0.15 && !(loose && ratio > 0.35 && ratio < 0.8)))
-                why << QStringLiteral("doublet %1/%2 has splitting %3 eV (expected %4) and area ratio %5 (expected %6)")
-                           .arg(a.name, b.name).arg(fixed(gap, 2)).arg(d.split).arg(fixed(ratio, 2)).arg(fixed(d.ratio, 2));
+                orbs << it.key(), why << QStringLiteral("doublet %1/%2 has splitting %3 eV (expected %4) and area ratio %5 (expected %6)")
+                           .arg(a.name, b.name).arg(fixed(gap, 2)).arg(fixed(d.split, 2)).arg(fixed(ratio, 2)).arg(fixed(d.ratio, 2));
         }
         for (int a : it.value().lone)
             if (lo + r.step <= comps[a].centre + d.split && comps[a].centre + d.split <= hi - r.step)
-                why << QStringLiteral("%1 has no spin-orbit partner, though %2 eV is in the window").arg(comps[a].name, f1(comps[a].centre + d.split));
+                lone = true, orbs << it.key(), why << QStringLiteral("%1 has no spin-orbit partner, though %2 eV is in the window").arg(comps[a].name, f1(comps[a].centre + d.split));
     }
     if (!why.isEmpty()) {
         static const QSet<QString> states{QStringLiteral("Cu 2p"), QStringLiteral("Fe 2p"), QStringLiteral("Ni 2p"), QStringLiteral("Mn 2p"),
                                           QStringLiteral("Co 2p"), QStringLiteral("V 2p"), QStringLiteral("Ti 2p"), QStringLiteral("Nb 3d")};
+        orbs.removeDuplicates();
+        const QString line = !many && orbs.size() == 1 ? orbs.first() : base(r.name);
+        const bool off = lone || std::any_of(out.cbegin(), out.cend(), [&](const Finding &f) {
+            return f.where == r.name && f.level != Finding::Note && (f.topic == QLatin1String("unfitted") || f.topic == QLatin1String("edge")); });
         add(out, Finding::Warning, r.name,
-            QStringLiteral("The split of %1 into species is not reliable.\nThe total of this line is likely to be correct; the species and their shares%2 are likely to be incorrect.\nReason: %3.")
-                .arg(base(r.name), states.contains(base(r.name)) ? QStringLiteral(", and so the oxidation states,") : QString(), why.join(QStringLiteral("; "))),
-            base(r.name).endsWith(QLatin1Char('s')) ? QStringLiteral("Refit with the fewest components the residual needs.") : QStringLiteral("Refit: give every doublet its fixed spacing and area ratio, and use the fewest components the residual needs."), QString(),
+            QStringLiteral("The split of %1 into species is not reliable.\n%2; the species and their shares%3 are likely to be incorrect.\nReason: %4.")
+                .arg(line, off ? QStringLiteral("The total of this line may be off too, since signal is missing from the fit") : QStringLiteral("The total of this line is likely to be correct"),
+                     states.contains(line) ? QStringLiteral(", and so the oxidation states,") : QString(), why.join(QStringLiteral("; "))),
+            orbs.isEmpty() ? QStringLiteral("Refit with the fewest components the residual needs.")
+                           : QStringLiteral("Refit: give every doublet its fixed spacing and area ratio, and use the fewest components the residual needs."), QString(),
             many && why.size() == 1 ? QStringLiteral("components") : QStringLiteral("doublets"));
     }
     if (base(r.name) == QLatin1String("Cu 2p") && lo <= 940 && hi >= 946) {
@@ -256,7 +264,7 @@ void ladders(const QMap<QString, QVector<Component>> &fit, const QStringList &to
         add(out, Finding::Stop, bestHit.join(QStringLiteral(", ")),
             QStringLiteral("Laddering due to charging detected (steps of about %1 eV).\nLaddering leads to extra peaks that are likely to be misinterpreted in terms of species. Please look up differential charging in XPS (Baer et al., J. Vac. Sci. Technol. A 38 (2020) 031204).\nElement totals are likely to be correct%2; species assignment is likely to be incorrect.")
                 .arg(f1(bestMean), totalsOff.isEmpty() ? QString() : QStringLiteral(", except where another finding says otherwise (%1)").arg(totalsOff.join(QStringLiteral(", ")))),
-            QStringLiteral("This sample needs to be remeasured with the charge neutraliser (flood gun) on and adjusted, and the sample mounted so that all of it charges equally: fully insulated from the holder, or well grounded if it conducts (ask the operator). If the distance between two peaks then changes, one of them was extra. Until then, report element totals only."),
+            QStringLiteral("This sample needs to be remeasured with the charge neutraliser (flood gun) on and adjusted, and the sample mounted so that all of it charges equally: fully insulated from the holder, or well grounded if it conducts (ask the operator). If the distance between two peaks then changes, at least one of them was shifted by charging. Until then, report element totals only."),
             copies.join(QStringLiteral(". ")) + QLatin1Char('.'), QStringLiteral("charging"));
     else
         add(out, bestL >= 2 ? Finding::Warning : Finding::Note, bestHit.join(QStringLiteral(", ")),

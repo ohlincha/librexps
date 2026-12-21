@@ -103,7 +103,8 @@ bool Sample::laddered() const {
 QStringList Sample::totalsOff() const {
     QStringList r;
     for (const Finding &f : findings)
-        if (f.level != Finding::Note && (f.topic == QLatin1String("unfitted") || f.topic == QLatin1String("notchecked") || f.topic == QLatin1String("edge")) && !r.contains(f.where)) r << f.where;
+        if (f.level != Finding::Note && (f.topic == QLatin1String("unfitted") || f.topic == QLatin1String("notchecked") || f.topic == QLatin1String("edge")
+                                          || f.topic == QLatin1String("transmission") || f.topic == QLatin1String("alignment")) && !r.contains(f.where)) r << f.where;
     r.sort();
     return r;
 }

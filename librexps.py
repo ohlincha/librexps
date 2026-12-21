@@ -336,24 +336,33 @@ def check_region(r, out):
                         "its position and area are set by the window, not by the data.",
                         "Remove it or widen the measured window."))
     why = [f"{len(comps)} components, so many different fits match equally well"] if len(comps) > 6 else []
+    orbs, alone = set(), False   # the lines whose doublets are wrong (K 2p in a C 1s window)
     for orb, (pairs, lone) in doublets(comps, base(r.name)).items():
         d = DOUBLETS[orb]
         for a, b in pairs:
             gap, ratio = b["centre"] - a["centre"], b["area"] / a["area"] if a["area"] else 0
             loose = orb in LOOSE_RATIO
             if abs(gap - d[0]) > max(0.15, 0.05 * d[0]) or (abs(ratio - d[1]) > 0.15 and not (loose and 0.35 < ratio < 0.8)):
-                why.append(f"doublet {a['name']}/{b['name']} has splitting {gap:.2f} eV (expected {d[0]}) and "
+                orbs.add(orb)
+                why.append(f"doublet {a['name']}/{b['name']} has splitting {gap:.2f} eV (expected {d[0]:.2f}) and "
                            f"area ratio {ratio:.2f} (expected {d[1]:.2f})")
         for a in lone:
             if lo + r.step <= a["centre"] + d[0] <= hi - r.step:
+                orbs.add(orb)
+                alone = True
                 why.append(f"{a['name']} has no spin-orbit partner, though {a['centre'] + d[0]:.1f} eV is in the window")
     if why:
-        states = base(r.name) in ("Cu 2p", "Fe 2p", "Ni 2p", "Mn 2p", "Co 2p", "V 2p", "Ti 2p", "Nb 3d")
-        out.append(("Warning", r.name, f"The split of {base(r.name)} into species is not reliable.\n"
-                    f"The total of this line is likely to be correct; the species and their shares{', and so the oxidation states,' if states else ''} "
+        line = next(iter(orbs)) if len(comps) <= 6 and len(orbs) == 1 else base(r.name)
+        states = line in ("Cu 2p", "Fe 2p", "Ni 2p", "Mn 2p", "Co 2p", "V 2p", "Ti 2p", "Nb 3d")
+        off = alone or any(w == r.name and level != "Note" and ("is not fitted (at" in what or "at the edge of the fitted window" in what)
+                           for level, w, what, _ in out)
+        total = ("The total of this line may be off too, since signal is missing from the fit" if off
+                 else "The total of this line is likely to be correct")
+        out.append(("Warning", r.name, f"The split of {line} into species is not reliable.\n"
+                    f"{total}; the species and their shares{', and so the oxidation states,' if states else ''} "
                     f"are likely to be incorrect.\nReason: {'; '.join(why)}.",
-                    "Refit with the fewest components the residual needs." if base(r.name).endswith("s") else
-                    "Refit: give every doublet its fixed spacing and area ratio, and use the fewest components the residual needs."))
+                    "Refit: give every doublet its fixed spacing and area ratio, and use the fewest components the residual needs."
+                    if orbs else "Refit with the fewest components the residual needs."))
     if base(r.name) in SATELLITE_REGIONS:
         s0, s1 = SATELLITE_REGIONS[base(r.name)]
         win = [i for i in r.fitted if s0 <= r.be[i] <= s1]
@@ -371,9 +380,11 @@ def ladders(fit, out):
     Spin-orbit partners are left out first; every candidate spacing is tested for ladders (three or more rungs)
     before the best is chosen, since single pairs at ~1.4-1.8 eV are often chemistry (C-C/C-O, oxide/hydroxide)"""
     lines = {}
-    for name, comps in fit.items():
+    for name, comps in sorted(fit.items()):
         skip = partners(comps, name)
-        lines[name] = sorted(c["centre"] for c in comps if id(c) not in skip)
+        v = sorted(c["centre"] for c in comps if id(c) not in skip)
+        if len(v) <= 30:   # more is not a fit a ladder test can say anything about
+            lines[name] = v
     gaps = [(b - a, name) for name, cs in lines.items() for a, b in combinations(cs, 2) if 0.8 < b - a < 4]
     def rungs(name, g):
         return any(abs(b - a - g) <= 0.2 and abs(c - b - g) <= 0.2 for a, b, c in combinations(lines[name], 3))
@@ -396,10 +407,7 @@ def ladders(fit, out):
                     "\nElement totals are likely to be correct"
                     + (f", except where another finding says otherwise ({', '.join(off)})" if off else "")
                     + "; species assignment is likely to be incorrect.",
-                    "This sample needs to be remeasured with the charge neutraliser (flood gun) on and adjusted, "
-                    "and the sample mounted so that all of it charges equally: fully insulated from the holder, or "
-                    "well grounded if it conducts (ask the operator). If the distance between two peaks then "
-                    "changes, one of them was extra. Until then, report element totals only."))
+                    "This sample needs to be remeasured with the charge neutraliser (flood gun) on and adjusted, and the sample mounted so that all of it charges equally: fully insulated from the holder, or well grounded if it conducts (ask the operator). If the distance between two peaks then changes, at least one of them was shifted by charging. Until then, report element totals only."))
     else:
         out.append(("Warning" if nl >= 2 else "Note", ", ".join(sorted(hit)),
                     f"Possible laddering due to charging: peaks repeat in steps of about {mean:.1f} eV in {nh} regions. "
@@ -412,7 +420,8 @@ def ladders(fit, out):
 def totals_off(out):
     """regions whose element total a finding puts in doubt"""
     return sorted({w for level, w, what, _ in out if level != "Note" and any(k in what for k in (
-        "is not fitted (at", "Measured but not fitted", "Not checked:", "not checked.", "at the edge of the fitted window"))})
+        "is not fitted (at", "Measured but not fitted", "Not checked:", "not checked.", "at the edge of the fitted window",
+        "no transmission value", "could not be lined up"))})
 
 
 def overlaps(regions, labels, out):
@@ -806,8 +815,11 @@ def compare_quant(sample, s, regions, fit, out, tol=0.25):
         ref = [v for o, v in k.items() if o.endswith("s")] or list(k.values())
         rel = have[l] / calc[l] / statistics.median(ref) if ref and calc[l] > 0 else 0
         main = 2 / 3 if l.endswith("p") else 3 / 5 if l.endswith("d") else 4 / 7 if l.endswith("f") else 1
-        if main < 1 and abs(rel * main - 1) < 0.08:
-            peak = "2p3/2" if l.endswith("p") else "3d5/2" if l.endswith("d") else "4f7/2"
+        near = main < 1 and abs(rel * main - 1) < 0.08
+        if near and not any(doublets(fit.get(r.name, []), base(r.name)).get(l, ((), ()))[0] for r in regions):
+            continue   # only the main peak was fitted, and the table used its factor: right
+        if near and abs(a - b) > 0.5:
+            peak = l.split()[-1] + ("3/2" if l.endswith("p") else "5/2" if l.endswith("d") else "7/2")
             out.append(("Warning", f"{sample} quantification",
 f"{l}: against the other lines, the table has {rel:.2f}× what the fit areas give (table {a:.1f} %, areas {b:.1f} %). "
                         f"Probably the factor of the main peak alone ({peak}) was used for the whole doublet.",
@@ -1004,11 +1016,18 @@ def run(paths, keep=None):
                 if r.name != base(r.name):
                     continue
                 cs = fit.get(r.name, [])
+                mate = {id(a): b for pairs, _ in doublets(cs, r.name).values() for a, b in pairs}
+                taken = {id(b) for b in mate.values()}   # a doublet is one species: one row, both areas
                 for c in cs:
+                    if id(c) in taken:
+                        continue
                     orb = orbital(c["name"], r.name)
                     tot = areas.get(orb, 0.0)
                     if orb in at and tot > 0:
-                        fake["lines"].setdefault(orb, []).append((c["centre"], at[orb] * c["area_t"] / tot, tag(c["name"], orb)))
+                        m = mate.get(id(c))
+                        area = c["area_t"] + (m["area_t"] if m else 0)
+                        label = tag(c["name"], orb) or (tag(m["name"], orb) if m else "")
+                        fake["lines"].setdefault(orb, []).append((c["centre"], at[orb] * area / tot, label))
             species_checks("fit areas", fake, regions, out)
         if keep is not None:
             keep.append((p, regions, fit, summaries[match] if match else None))

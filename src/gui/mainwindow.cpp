@@ -501,7 +501,7 @@ void MainWindow::fillQuant() {
     QVector<xps::Finding> q;
     for (const auto &f : samples_[s].findings)
         if ((f.level != xps::Finding::Note && (f.topic == QLatin1String("unfitted") || f.topic == QLatin1String("notchecked") || f.topic == QLatin1String("edge")
-                                               || f.topic == QLatin1String("weak") || f.topic == QLatin1String("charging")))
+                                               || f.topic == QLatin1String("weak") || f.topic == QLatin1String("transmission") || f.topic == QLatin1String("alignment") || f.topic == QLatin1String("charging")))
             || f.where.endsWith(QLatin1String("quantification")) || f.where.startsWith(QLatin1String("fit areas")) || f.where.contains(QLatin1String("oxide O"))
             || f.what.contains(QLatin1String(" in the components labelled ")) || f.what.contains(QLatin1String(" is named (")))
             q << f;
@@ -529,7 +529,7 @@ void MainWindow::fillSpecies() {
     grid_->setMaximumHeight(std::max(120, grid_->horizontalHeader()->sizeHint().height() + int(rows.size()) * grid_->verticalHeader()->defaultSectionSize() + 6));
     for (int r = 0; r < rows.size(); ++r) {
         const auto &row = rows[r];
-        const QString agree = !row.checked ? QStringLiteral("one element: nothing to link")
+        const QString agree = !row.checked ? QStringLiteral("one line only: nothing to compare")
                               : (row.level == xps::Finding::Warning ? QStringLiteral("No: ") : row.partial ? QStringLiteral("Not fully checked: ") : QStringLiteral("Yes: ")) + row.agreement;
         const QStringList v{row.name, row.where.join(QStringLiteral(", ")), agree};
         for (int j = 0; j < 3; ++j) {
@@ -565,7 +565,7 @@ void MainWindow::fillRsf() {
 }
 
 QString MainWindow::rsfLabel() const {
-    if (rsfMode_ == 1) return QStringLiteral("from ") + QFileInfo(rsfFile_).fileName() + QStringLiteral(" (published for lines it lacks)");
+    if (rsfMode_ == 1) return QStringLiteral("from ") + QFileInfo(rsfFile_).fileName() + QStringLiteral(" (the facility's for lines it lacks)");
     if (rsfMode_ == 2) return estimate_.isEmpty() ? QStringLiteral("this facility's; no estimate from these files")
                                                   : QStringLiteral("estimated from these files (the facility's for lines without an estimate)");
     return QStringLiteral("this facility's spectrometer");

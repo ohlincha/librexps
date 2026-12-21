@@ -23,7 +23,7 @@ CLI = os.environ.get("LIBREXPS_CLI")
 
 
 def _body(text):
-    return sorted(l.rstrip() for l in text.splitlines() if l.startswith("  ") and "What it means:" not in l and "Possible extra peaks:" not in l or l in ("Not reportable: species. Element totals can be used", "Usable", "Usable, with care", "Not reportable"))
+    return sorted(l.rstrip() for l in text.splitlines() if l.startswith("  ") and "What it means:" not in l and "Possible extra peaks:" not in l or l.startswith("Not reportable: species.") or l in ("Usable", "Usable, with care", "Not reportable"))
 
 
 if CLI:
@@ -171,13 +171,13 @@ class RegionChecks(Base):
     def test_doublet_splitting_and_ratio(self):
         good = {"P 2p 3/2": (133.4, 1.1, 2000), "P 2p 1/2": (134.24, 1.1, 1000)}
         bad = {"P 2p 3/2": (133.4, 1.1, 2000), "P 2p 1/2": (134.8, 1.1, 2000)}
-        self.lacks(self.run_xlsx({"P 2p": spectrum(128, 140, good)})["s.xlsx"], "Doublet")
+        self.lacks(self.run_xlsx({"P 2p": spectrum(128, 140, good)})["s.xlsx"], "doublet")
         self.has(self.run_xlsx({"P 2p": spectrum(128, 140, bad)}, "b.xlsx")["b.xlsx"], "doublet", "expected 0.84")
 
     def test_d_doublet_pairs_5_2_with_3_2(self):
         p = {"Nb 3d 5/2 1": (207.5, 1.0, 3000), "Nb 3d 3/2 1": (210.28, 1.0, 2000),
              "Nb 3d 5/2 2": (206.4, 1.0, 600), "Nb 3d 3/2 2": (209.18, 1.0, 400)}
-        self.lacks(self.run_xlsx({"Nb 3d": spectrum(200, 216, p)})["s.xlsx"], "Doublet")
+        self.lacks(self.run_xlsx({"Nb 3d": spectrum(200, 216, p)})["s.xlsx"], "doublet")
 
     def test_cu2_without_satellites(self):
         p = {"Cu 2p 3/2 A": (935.0, 2.5, 3000), "Cu 2p 1/2 A": (954.8, 2.5, 1500)}
