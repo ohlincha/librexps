@@ -204,6 +204,7 @@ MainWindow::MainWindow() {
     rv->addWidget(section(QStringLiteral("Summary"), right));
     verdict_ = new QLabel(right);
     verdict_->setProperty("role", "title");
+    verdict_->setWordWrap(true);
     summary_ = new QTextBrowser(right);   // long findings stay inside the panel
     summary_->setOpenLinks(false);
     summary_->setFrameShape(QFrame::NoFrame);
@@ -410,7 +411,8 @@ void MainWindow::updateSummary() {
     const QString v = smp.verdict();
     verdict_->setText(v);
     verdict_->setStyleSheet(QStringLiteral("color:%1").arg(v.startsWith(QLatin1String("Not")) ? "#e5534b" : v.contains(QLatin1String("care")) ? "#d4a72c" : "#3fb950"));
-    const QString why = v.startsWith(QLatin1String("Not")) ? QStringLiteral("At least one problem makes the numbers wrong as they stand (Stop). Fix those first.")
+    const QString why = v.contains(QLatin1String("species")) ? QStringLiteral("How much of each element there is: usable, apart from the warnings below. Which compounds they are in: not from this fit.")
+                        : v.startsWith(QLatin1String("Not")) ? QStringLiteral("At least one problem makes the numbers wrong as they stand (Stop). Fix those first.")
                         : v.contains(QLatin1String("care")) ? QStringLiteral("The numbers can be used, but the warnings say which parts may be off.")
                                                             : QStringLiteral("No problems found.");
     QStringList found;   // the compounds with two or more elements, and whether they agree

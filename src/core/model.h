@@ -51,7 +51,7 @@ struct Sample {
     QStringList surveyLabels;
     QStringList skipped;   // region sheets that could not be checked, with the reason
     QVector<Finding> findings;
-    QString verdict() const;   // Not reportable / Usable, with care / Usable
+    QString verdict() const;   // Not reportable (or only its species) / Usable, with care / Usable
 };
 
 QString base(const QString &region);   // without the " (2)" of a second scan

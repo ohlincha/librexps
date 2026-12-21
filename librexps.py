@@ -384,12 +384,14 @@ def ladders(fit, out):
         return
     nl, nh, g, hit, mean = max(cands, key=lambda c: c[:2])
     if nl >= 2:
-        out.append(("Stop", ", ".join(sorted(hit)), f"Components repeat about {mean:.1f} eV apart in {nh} regions, as ladders "
-                    f"of three or more in {nl}: the same pattern in every element points to differential charging, not chemistry.",
-                    "Measure again with charge neutralisation (or a thinner/grounded sample); do not report the replicas as species."))
+        out.append(("Stop", ", ".join(sorted(hit)), "The species in this fit cannot be trusted; the elements can. "
+                    f"Peaks repeat in equal steps of about {mean:.1f} eV in {nh} elements' lines (three or more in a row in {nl}), "
+                    "so some are probably copies of a real peak, not compounds.",
+                    "Use the total of each element, not the split into species. To find out which peaks are real, measure "
+                    "again with another charge neutraliser setting: copies move, real species stay."))
     else:
         out.append(("Note", ", ".join(sorted(hit)), f"Components about {mean:.1f} eV apart in {nh} regions.",
-                    "If the same species appears twice at this spacing, suspect differential charging."))
+                    "Before naming a compound from one of these peaks only, look for its other element at the matching energy and amount."))
 
 
 def overlaps(regions, labels, out):
@@ -838,7 +840,8 @@ def report(path, out):
     order = {"Stop": 0, "Warning": 1, "Note": 2}
     out.sort(key=lambda f: order[f[0]])
     stops, warns = sum(f[0] == "Stop" for f in out), sum(f[0] == "Warning" for f in out)
-    verdict = "Not reportable" if stops else "Usable, with care" if warns else "Usable"
+    species_only = stops and all(f[2].startswith("The species in this fit cannot") for f in out if f[0] == "Stop")
+    verdict = "Not reportable: species. Element totals can be used" if species_only else "Not reportable" if stops else "Usable, with care" if warns else "Usable"
     print(f"\n{path}\n{verdict}")
     for level, where, what, todo in out:
         print(f"  {level:7} {where}: {what}\n          What to do: {todo}")

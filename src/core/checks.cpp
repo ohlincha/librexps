@@ -225,14 +225,39 @@ void ladders(const QMap<QString, QVector<Component>> &fit, QVector<Finding> &out
         }
     }
     if (bestL < 0) return;
+    // which peaks may be copies, by name: what the reader has to stop trusting
+    QStringList copies;
+    for (const QString &h : bestHit) {
+        QStringList pairs;
+        for (const Component &c : fit[h]) {
+            if (!lines[h].contains(c.centre)) continue;
+            for (const Component &from : fit[h])
+                if (lines[h].contains(from.centre) && std::abs(c.centre - from.centre - bestMean) <= 0.2) {
+                    auto label = [&](const Component &x) {
+                        QString n = x.name;
+                        if (n.startsWith(h)) n = n.mid(h.size()).trimmed();
+                        return f1(x.centre) + (n.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(n));
+                    };
+                    pairs << QStringLiteral("%1 may be a copy of %2").arg(label(c), label(from));
+                    break;
+                }
+        }
+        if (!pairs.isEmpty()) copies << h + QStringLiteral(": ") + pairs.join(QStringLiteral("; "));
+    }
     if (bestL >= 2)
         add(out, Finding::Stop, bestHit.join(QStringLiteral(", ")),
-            QStringLiteral("Components repeat about %1 eV apart in %2 regions, as ladders of three or more in %3: the same pattern in every element points to differential charging, not chemistry.")
+            QStringLiteral("The species in this fit cannot be trusted; the elements can. Peaks repeat in equal steps of about %1 eV in %2 elements' lines (three or more in a row in %3), so some are probably copies of a real peak, not compounds.")
                 .arg(f1(bestMean)).arg(bestH).arg(bestL),
-            QStringLiteral("Measure again with charge neutralisation (or a thinner/grounded sample); do not report the replicas as species."), QStringLiteral("Parts of the sample charged differently during the measurement, so each real species appears several times, shifted by the same few eV in every element. The fit names these copies as different species (e.g. C-O, C=O, COO) that are not in the sample. The species, their shares and the chemistry drawn from them are wrong; only element totals may survive."), QStringLiteral("charging"));
+            QStringLiteral("Use the total of each element, not the split into species. To find out which peaks are real, measure again with another charge neutraliser setting: copies move, real species stay."),
+            QStringLiteral("No false elements: a shift this small cannot turn one element into another. Each element's total is roughly right, because a copy still counts atoms of that element. "
+                           "What is wrong is the chemistry: a copy sits where another compound would, so a compound that is not there can get reported, and the real one comes out too small. "
+                           "In this fit: %1. A conclusion that rests on one of these peaks has no support yet. The binding energies are uncertain too, since even the first peak of a series may be shifted. "
+                           "Cause: parts of the sample charged differently during the measurement.").arg(copies.join(QStringLiteral(". "))),
+            QStringLiteral("charging"));
     else
         add(out, Finding::Note, bestHit.join(QStringLiteral(", ")), QStringLiteral("Components about %1 eV apart in %2 regions.").arg(f1(bestMean)).arg(bestH),
-            QStringLiteral("If the same species appears twice at this spacing, suspect differential charging."), QStringLiteral("This could be chance, or the first sign of uneven charging, which creates copies of real species."), QStringLiteral("charging"));
+            QStringLiteral("Before naming a compound from one of these peaks only, look for its other element at the matching energy and amount."),
+            QStringLiteral("Often harmless: such steps also occur between real species. If the sample charged unevenly, though, one peak of each pair is a copy and not a compound: %1. The elements and their totals are not affected.").arg(copies.join(QStringLiteral(". "))), QStringLiteral("charging"));
 }
 }  // namespace
 

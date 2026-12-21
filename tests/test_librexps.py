@@ -23,7 +23,7 @@ CLI = os.environ.get("LIBREXPS_CLI")
 
 
 def _body(text):
-    return sorted(l.rstrip() for l in text.splitlines() if l.startswith("  ") or l in ("Usable", "Usable, with care", "Not reportable"))
+    return sorted(l.rstrip() for l in text.splitlines() if l.startswith("  ") and "What it means:" not in l or l in ("Not reportable: species. Element totals can be used", "Usable", "Usable, with care", "Not reportable"))
 
 
 if CLI:
@@ -196,7 +196,7 @@ class Charging(Base):
     def test_ladder_is_charging(self):
         reg = {"C 1s": self.ladder_region("C 1s", 284.8, 3), "O 1s": self.ladder_region("O 1s", 531.0, 3),
                "F 1s": self.ladder_region("F 1s", 685.0, 3)}
-        self.has(self.run_xlsx(reg)["s.xlsx"], "Stop", "differential charging")
+        self.has(self.run_xlsx(reg)["s.xlsx"], "Stop", "species in this fit cannot be trusted")
 
     def test_single_pairs_are_only_noted(self):
         reg = {"C 1s": self.ladder_region("C 1s", 284.8, 2), "O 1s": self.ladder_region("O 1s", 531.0, 2),

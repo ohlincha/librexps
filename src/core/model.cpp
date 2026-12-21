@@ -96,11 +96,13 @@ QVector<Region::Lump> Region::lumps() const {
 }
 
 QString Sample::verdict() const {
-    bool warn = false;
+    bool warn = false, species = false;
     for (const Finding &f : findings) {
-        if (f.level == Finding::Stop) return QStringLiteral("Not reportable");
+        if (f.level == Finding::Stop && f.topic != QLatin1String("charging")) return QStringLiteral("Not reportable");
+        species |= f.level == Finding::Stop;
         warn |= f.level == Finding::Warning;
     }
+    if (species) return QStringLiteral("Not reportable: species. Element totals can be used");
     return warn ? QStringLiteral("Usable, with care") : QStringLiteral("Usable");
 }
 

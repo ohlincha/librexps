@@ -461,7 +461,11 @@ QString reportText(const QVector<Sample> &samples, const QVector<Finding> &acros
     auto one = [&](const QString &title, const QString &verdict, const QVector<Finding> &fs) {
         o += QStringLiteral("\n%1\n%2\n").arg(title, verdict);
         for (const auto &f : fs)
-            o += QStringLiteral("  %1 %2: %3\n          What to do: %4\n").arg(QLatin1String(lv[f.level]), -7).arg(f.where, f.what, f.todo);
+            {
+                o += QStringLiteral("  %1 %2: %3\n").arg(QLatin1String(lv[f.level]), -7).arg(f.where, f.what);
+                if (!f.means.isEmpty()) o += QStringLiteral("          What it means: %1\n").arg(f.means);
+                o += QStringLiteral("          What to do: %1\n").arg(f.todo);
+            }
     };
     for (const auto &s : samples) one(s.name, s.verdict(), s.findings);
     if (samples.size() > 1) {
