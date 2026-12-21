@@ -172,7 +172,7 @@ class RegionChecks(Base):
         good = {"P 2p 3/2": (133.4, 1.1, 2000), "P 2p 1/2": (134.24, 1.1, 1000)}
         bad = {"P 2p 3/2": (133.4, 1.1, 2000), "P 2p 1/2": (134.8, 1.1, 2000)}
         self.lacks(self.run_xlsx({"P 2p": spectrum(128, 140, good)})["s.xlsx"], "Doublet")
-        self.has(self.run_xlsx({"P 2p": spectrum(128, 140, bad)}, "b.xlsx")["b.xlsx"], "Doublet", "expected 0.84")
+        self.has(self.run_xlsx({"P 2p": spectrum(128, 140, bad)}, "b.xlsx")["b.xlsx"], "doublet", "expected 0.84")
 
     def test_d_doublet_pairs_5_2_with_3_2(self):
         p = {"Nb 3d 5/2 1": (207.5, 1.0, 3000), "Nb 3d 3/2 1": (210.28, 1.0, 2000),
@@ -564,7 +564,7 @@ class SecondReviewFixes(Base):
 
     def test_7_unnamed_doublet_with_bad_ratio_is_checked(self):
         p = {"Ti 2p A": (458.8, 1.2, 1000), "Ti 2p B": (464.5, 1.2, 1500)}
-        self.has(self.run_xlsx({"Ti 2p": spectrum(452, 472, p)})["s.xlsx"], "Doublet", "area ratio")
+        self.has(self.run_xlsx({"Ti 2p": spectrum(452, 472, p)})["s.xlsx"], "doublet", "area ratio")
 
     def test_8_summary_samples_match_whole_names(self):
         self.assertTrue(x.matches("A@B", "/d/X_A_B.xlsx"))

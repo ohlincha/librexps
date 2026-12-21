@@ -335,21 +335,25 @@ def check_region(r, out):
             out.append(("Stop", r.name, f"Component {c['name']} peaks at the edge of the fitted window ({c['centre']:.1f} eV): "
                         "its position and area are set by the window, not by the data.",
                         "Remove it or widen the measured window."))
-    if len(comps) > 6:
-        out.append(("Warning", r.name, f"{len(comps)} components.",
-                    "Use the fewest components the residual needs; tie widths and doublets."))
+    why = [f"{len(comps)} components, so many different fits match equally well"] if len(comps) > 6 else []
     for orb, (pairs, lone) in doublets(comps, base(r.name)).items():
         d = DOUBLETS[orb]
         for a, b in pairs:
             gap, ratio = b["centre"] - a["centre"], b["area"] / a["area"] if a["area"] else 0
             loose = orb in LOOSE_RATIO
             if abs(gap - d[0]) > max(0.15, 0.05 * d[0]) or (abs(ratio - d[1]) > 0.15 and not (loose and 0.35 < ratio < 0.8)):
-                out.append(("Warning", r.name, f"Doublet {a['name']}/{b['name']}: splitting {gap:.2f} eV (expected {d[0]}), "
-                            f"area ratio {ratio:.2f} (expected {d[1]:.2f}).", "Constrain splitting and ratio in the fit."))
+                why.append(f"doublet {a['name']}/{b['name']} has splitting {gap:.2f} eV (expected {d[0]}) and "
+                           f"area ratio {ratio:.2f} (expected {d[1]:.2f})")
         for a in lone:
             if lo + r.step <= a["centre"] + d[0] <= hi - r.step:
-                out.append(("Warning", r.name, f"{a['name']} has no spin-orbit partner, though {a['centre'] + d[0]:.1f} eV is in the window.",
-                            "Fit every component as a doublet with fixed splitting and ratio."))
+                why.append(f"{a['name']} has no spin-orbit partner, though {a['centre'] + d[0]:.1f} eV is in the window")
+    if why:
+        states = base(r.name) in ("Cu 2p", "Fe 2p", "Ni 2p", "Mn 2p", "Co 2p", "V 2p", "Ti 2p", "Nb 3d")
+        out.append(("Warning", r.name, f"The split of {base(r.name)} into species is not reliable.\n"
+                    f"The total of this line is likely to be correct; the species and their shares{', and so the oxidation states,' if states else ''} "
+                    f"are likely to be incorrect.\nReason: {'; '.join(why)}.",
+                    "Refit with the fewest components the residual needs." if base(r.name).endswith("s") else
+                    "Refit: give every doublet its fixed spacing and area ratio, and use the fewest components the residual needs."))
     if base(r.name) in SATELLITE_REGIONS:
         s0, s1 = SATELLITE_REGIONS[base(r.name)]
         win = [i for i in r.fitted if s0 <= r.be[i] <= s1]

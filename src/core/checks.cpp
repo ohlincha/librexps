@@ -147,9 +147,9 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
             add(out, Finding::Stop, r.name,
                 QStringLiteral("Component %1 peaks at the edge of the fitted window (%2 eV): its position and area are set by the window, not by the data.").arg(c.name, f1(c.centre)),
                 QStringLiteral("Remove it or widen the measured window."), QStringLiteral("The data do not show this peak; the fit placed it where the measured window ends. Its position and area are invented by the fit, so any species or amount taken from it is not real."), QStringLiteral("edge"));
-    if (comps.size() > 6)
-        add(out, Finding::Warning, r.name, QStringLiteral("%1 components.").arg(comps.size()),
-            QStringLiteral("Use the fewest components the residual needs; tie widths and doublets."), QStringLiteral("With this many components, many different fits match the data equally well. The total is reliable; the share of each species is not."), QStringLiteral("components"));
+    QStringList why;   // all that makes the split into species unreliable: one finding
+    if (comps.size() > 6) why << QStringLiteral("%1 components, so many different fits match equally well").arg(comps.size());
+    const bool many = !why.isEmpty();
     const auto ds = doubletPairs(comps, base(r.name));
     for (auto it = ds.cbegin(); it != ds.cend(); ++it) {
         const Doublet d = doubletTable()[it.key()];
@@ -158,16 +158,21 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
             const double gap = b.centre - a.centre, ratio = a.area ? b.area / a.area : 0;
             const bool loose = it.key() == QLatin1String("V 2p");   // 2p1/2 broadened (Coster-Kronig)
             if (std::abs(gap - d.split) > std::max(0.15, 0.05 * d.split) || (std::abs(ratio - d.ratio) > 0.15 && !(loose && ratio > 0.35 && ratio < 0.8)))
-                add(out, Finding::Warning, r.name,
-                    QStringLiteral("Doublet %1/%2: splitting %3 eV (expected %4), area ratio %5 (expected %6).")
-                        .arg(a.name, b.name).arg(fixed(gap, 2)).arg(d.split).arg(fixed(ratio, 2)).arg(fixed(d.ratio, 2)),
-                    QStringLiteral("Constrain splitting and ratio in the fit."), QStringLiteral("p, d and f lines always come as two peaks with a fixed spacing and area ratio, set by physics. If they drift, the pair takes signal that belongs to something else, so the shares of species in this region are wrong."), QStringLiteral("doublets"));
+                why << QStringLiteral("doublet %1/%2 has splitting %3 eV (expected %4) and area ratio %5 (expected %6)")
+                           .arg(a.name, b.name).arg(fixed(gap, 2)).arg(d.split).arg(fixed(ratio, 2)).arg(fixed(d.ratio, 2));
         }
         for (int a : it.value().lone)
             if (lo + r.step <= comps[a].centre + d.split && comps[a].centre + d.split <= hi - r.step)
-                add(out, Finding::Warning, r.name,
-                    QStringLiteral("%1 has no spin-orbit partner, though %2 eV is in the window.").arg(comps[a].name, f1(comps[a].centre + d.split)),
-                    QStringLiteral("Fit every component as a doublet with fixed splitting and ratio."), QStringLiteral("Every p, d or f species has a second peak at a fixed distance. Without it, part of its area is missing or counted as another species, so the shares are wrong."), QStringLiteral("doublets"));
+                why << QStringLiteral("%1 has no spin-orbit partner, though %2 eV is in the window").arg(comps[a].name, f1(comps[a].centre + d.split));
+    }
+    if (!why.isEmpty()) {
+        static const QSet<QString> states{QStringLiteral("Cu 2p"), QStringLiteral("Fe 2p"), QStringLiteral("Ni 2p"), QStringLiteral("Mn 2p"),
+                                          QStringLiteral("Co 2p"), QStringLiteral("V 2p"), QStringLiteral("Ti 2p"), QStringLiteral("Nb 3d")};
+        add(out, Finding::Warning, r.name,
+            QStringLiteral("The split of %1 into species is not reliable.\nThe total of this line is likely to be correct; the species and their shares%2 are likely to be incorrect.\nReason: %3.")
+                .arg(base(r.name), states.contains(base(r.name)) ? QStringLiteral(", and so the oxidation states,") : QString(), why.join(QStringLiteral("; "))),
+            base(r.name).endsWith(QLatin1Char('s')) ? QStringLiteral("Refit with the fewest components the residual needs.") : QStringLiteral("Refit: give every doublet its fixed spacing and area ratio, and use the fewest components the residual needs."), QString(),
+            many && why.size() == 1 ? QStringLiteral("components") : QStringLiteral("doublets"));
     }
     if (base(r.name) == QLatin1String("Cu 2p") && lo <= 940 && hi >= 946) {
         double sat = 0, var = 0;
