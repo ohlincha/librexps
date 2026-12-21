@@ -254,7 +254,7 @@ void ladders(const QMap<QString, QVector<Component>> &fit, const QStringList &to
                         if (n.startsWith(h)) n = n.mid(h.size()).trimmed();
                         return f1(x.centre) + (n.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(n));
                     };
-                    pairs << QStringLiteral("%1 may be %2 shifted").arg(label(c), label(from));
+                    pairs << QStringLiteral("%1 may be %2 shifted by %3 eV").arg(label(c), label(from), f1(c.centre - from.centre));
                     break;
                 }
         }
@@ -262,13 +262,13 @@ void ladders(const QMap<QString, QVector<Component>> &fit, const QStringList &to
     }
     if (bestL >= 3 && beyondCO)
         add(out, Finding::Stop, bestHit.join(QStringLiteral(", ")),
-            QStringLiteral("Laddering due to charging detected (steps of about %1 eV).\nLaddering leads to extra peaks that are likely to be misinterpreted in terms of species. Please look up differential charging in XPS (Baer et al., J. Vac. Sci. Technol. A 38 (2020) 031204).\nElement totals are likely to be correct%2; species assignment is likely to be incorrect.")
+            QStringLiteral("Laddering due to charging detected. The distance between the rungs is about %1 eV.\nLaddering leads to extra peaks that are likely to be misinterpreted in terms of species. Please look up differential charging in XPS (Baer et al., J. Vac. Sci. Technol. A 38 (2020) 031204).\nElement totals are likely to be correct%2; species assignment is likely to be incorrect.")
                 .arg(f1(bestMean), totalsOff.isEmpty() ? QString() : QStringLiteral(", except where another finding says otherwise (%1)").arg(totalsOff.join(QStringLiteral(", ")))),
             QStringLiteral("This sample needs to be remeasured with the charge neutraliser (flood gun) on and adjusted, and the sample mounted so that all of it charges equally: fully insulated from the holder, or well grounded if it conducts (ask the operator). If the distance between two peaks then changes, at least one of them was shifted by charging. Until then, report element totals only."),
             copies.join(QStringLiteral(". ")) + QLatin1Char('.'), QStringLiteral("charging"));
     else
         add(out, bestL >= 2 ? Finding::Warning : Finding::Note, bestHit.join(QStringLiteral(", ")),
-            QStringLiteral("Possible laddering due to charging: peaks repeat in steps of about %1 eV in %2 regions. Ordinary chemistry can do this too.").arg(f1(bestMean)).arg(bestH),
+            QStringLiteral("Possible laddering due to charging: the distance between the rungs is about %1 eV, in %2 regions. Ordinary chemistry can do this too.").arg(f1(bestMean)).arg(bestH),
             QStringLiteral("Before naming a compound from one of these peaks only, look for its other elements at the matching energies and amounts. If they are missing, remeasure with the charge neutraliser adjusted: real peaks keep their distances."),
             QStringLiteral("If the sample charged unevenly, one peak of each pair is an extra one and not a compound: %1. The elements and their totals are not affected by this.").arg(copies.join(QStringLiteral(". "))), QStringLiteral("charging"));
 }

@@ -400,7 +400,7 @@ def ladders(fit, out):
     nl, nh, beyond, hit, mean = max(cands, key=lambda c: c[:2])
     if nl >= 3 and beyond:   # equal steps are common chemistry in C 1s and O 1s (C-C, C-O, C=O)
         off = totals_off(out)
-        out.append(("Stop", ", ".join(sorted(hit)), f"Laddering due to charging detected (steps of about {mean:.1f} eV).\n"
+        out.append(("Stop", ", ".join(sorted(hit)), f"Laddering due to charging detected. The distance between the rungs is about {mean:.1f} eV.\n"
                     "Laddering leads to extra peaks that are likely to be misinterpreted in terms of species. "
                     "Please look up differential charging in XPS (Baer et al., J. Vac. Sci. Technol. A 38 (2020) "
                     "031204)."
@@ -410,7 +410,7 @@ def ladders(fit, out):
                     "This sample needs to be remeasured with the charge neutraliser (flood gun) on and adjusted, and the sample mounted so that all of it charges equally: fully insulated from the holder, or well grounded if it conducts (ask the operator). If the distance between two peaks then changes, at least one of them was shifted by charging. Until then, report element totals only."))
     else:
         out.append(("Warning" if nl >= 2 else "Note", ", ".join(sorted(hit)),
-                    f"Possible laddering due to charging: peaks repeat in steps of about {mean:.1f} eV in {nh} regions. "
+                    f"Possible laddering due to charging: the distance between the rungs is about {mean:.1f} eV, in {nh} regions. "
                     "Ordinary chemistry can do this too.",
                     "Before naming a compound from one of these peaks only, look for its other elements at the "
                     "matching energies and amounts. If they are missing, remeasure with the charge neutraliser "
