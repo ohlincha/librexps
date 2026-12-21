@@ -141,6 +141,7 @@ MainWindow::MainWindow() {
     table_->verticalHeader()->hide();
     table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     table_->horizontalHeader()->setSectionResizeMode(4, QHeaderView::Stretch);
+    table_->setWordWrap(false);   // a long species name fills its cell instead of breaking after the first word
     table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     findings_ = new QTextBrowser(lower);
     lower->addWidget(table_);
