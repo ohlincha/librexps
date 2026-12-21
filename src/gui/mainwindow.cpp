@@ -57,9 +57,9 @@ QString html(const QVector<xps::Finding> &fs, const QString &only = QString()) {
         if (!only.isEmpty() && !concerns(f, only)) continue;
         h += QStringLiteral("<p style='margin:0 0 8px 0'><b style='color:%1'>%2</b> %3%4")
                  .arg(levelColour(f.level), levelWord(f.level), only.isEmpty() ? QStringLiteral("<b>%1:</b> ").arg(f.where.toHtmlEscaped()) : QString(),
-                      f.what.toHtmlEscaped());
+                      f.what.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")));
         if (!f.means.isEmpty())
-            h += QStringLiteral("<br><span style='color:#8b949e'>What it means:</span> %1").arg(f.means.toHtmlEscaped());
+            h += QStringLiteral("<br><span style='color:#8b949e'>%1:</span> %2").arg(xps::meansLabel(f), f.means.toHtmlEscaped());
         h += QStringLiteral("<br><span style='color:#4493f8'>What to do:</span> %1").arg(f.todo.toHtmlEscaped());
         if (!f.topic.isEmpty()) h += QStringLiteral(" <a href='help:%1' style='color:#4493f8'>More…</a>").arg(f.topic);
         h += QStringLiteral("</p>");
@@ -411,7 +411,8 @@ void MainWindow::updateSummary() {
     const QString v = smp.verdict();
     verdict_->setText(v);
     verdict_->setStyleSheet(QStringLiteral("color:%1").arg(v.startsWith(QLatin1String("Not")) ? "#e5534b" : v.contains(QLatin1String("care")) ? "#d4a72c" : "#3fb950"));
-    const QString why = v.contains(QLatin1String("species")) ? QStringLiteral("How much of each element there is: usable, apart from the warnings below. Which compounds they are in: not from this fit.")
+    const bool ladder = v.contains(QLatin1String("species"));   // the finding says it; and no compounds are suggested from such peaks
+    const QString why = ladder ? QString()
                         : v.startsWith(QLatin1String("Not")) ? QStringLiteral("At least one problem makes the numbers wrong as they stand (Stop). Fix those first.")
                         : v.contains(QLatin1String("care")) ? QStringLiteral("The numbers can be used, but the warnings say which parts may be off.")
                                                             : QStringLiteral("No problems found.");
@@ -419,9 +420,9 @@ void MainWindow::updateSummary() {
     for (const auto &row : species_.value(s).rows)
         if (row.checked)
             found << QStringLiteral("<span style='color:%1'>%2</span>").arg(row.level == xps::Finding::Warning ? "#d4a72c" : row.partial ? "#8b949e" : "#3fb950", row.name.toHtmlEscaped());
-    const QString sp = found.isEmpty() ? QString()
+    const QString sp = found.isEmpty() || ladder ? QString()
         : QStringLiteral("<p style='margin:0 0 8px 0'>Likely compounds: %1 <a href='mode:%2' style='color:#4493f8'>Species…</a></p>").arg(found.join(QStringLiteral(", "))).arg(int(Species));
-    summary_->setHtml(QStringLiteral("<p style='color:#8b949e;margin:0 0 8px 0'>%1 <a href='help:levels' style='color:#4493f8'>More…</a></p>").arg(why)
+    summary_->setHtml((ladder ? QString() : QStringLiteral("<p style='color:#8b949e;margin:0 0 8px 0'>%1 <a href='help:levels' style='color:#4493f8'>More…</a></p>").arg(why))
                       + sp + html(smp.findings));   // every finding; the panel scrolls
 }
 

@@ -238,7 +238,7 @@ void ladders(const QMap<QString, QVector<Component>> &fit, QVector<Finding> &out
                         if (n.startsWith(h)) n = n.mid(h.size()).trimmed();
                         return f1(x.centre) + (n.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(n));
                     };
-                    pairs << QStringLiteral("%1 may be a copy of %2").arg(label(c), label(from));
+                    pairs << QStringLiteral("%1 may be %2 shifted").arg(label(c), label(from));
                     break;
                 }
         }
@@ -246,18 +246,13 @@ void ladders(const QMap<QString, QVector<Component>> &fit, QVector<Finding> &out
     }
     if (bestL >= 2)
         add(out, Finding::Stop, bestHit.join(QStringLiteral(", ")),
-            QStringLiteral("The species in this fit cannot be trusted; the elements can. Peaks repeat in equal steps of about %1 eV in %2 elements' lines (three or more in a row in %3), so some are probably copies of a real peak, not compounds.")
-                .arg(f1(bestMean)).arg(bestH).arg(bestL),
-            QStringLiteral("Use the total of each element, not the split into species. To find out which peaks are real, measure again with another charge neutraliser setting: copies move, real species stay."),
-            QStringLiteral("No false elements: a shift this small cannot turn one element into another. Each element's total is roughly right, because a copy still counts atoms of that element. "
-                           "What is wrong is the chemistry: a copy sits where another compound would, so a compound that is not there can get reported, and the real one comes out too small. "
-                           "In this fit: %1. A conclusion that rests on one of these peaks has no support yet. The binding energies are uncertain too, since even the first peak of a series may be shifted. "
-                           "Cause: parts of the sample charged differently during the measurement.").arg(copies.join(QStringLiteral(". "))),
-            QStringLiteral("charging"));
+            QStringLiteral("Laddering due to charging detected (steps of about %1 eV).\nLaddering leads to extra peaks that are likely to be misinterpreted in terms of species. Please look up differential charging in XPS (Baer et al., J. Vac. Sci. Technol. A 38 (2020) 031204).\nElement totals are likely to be correct; species assignment is likely to be incorrect.").arg(f1(bestMean)),
+            QStringLiteral("Report element totals, not species. To find out which peaks are real, measure again with another charge neutraliser setting: extra peaks move, real ones stay."),
+            copies.join(QStringLiteral(". ")) + QLatin1Char('.'), QStringLiteral("charging"));
     else
         add(out, Finding::Note, bestHit.join(QStringLiteral(", ")), QStringLiteral("Components about %1 eV apart in %2 regions.").arg(f1(bestMean)).arg(bestH),
             QStringLiteral("Before naming a compound from one of these peaks only, look for its other element at the matching energy and amount."),
-            QStringLiteral("Often harmless: such steps also occur between real species. If the sample charged unevenly, though, one peak of each pair is a copy and not a compound: %1. The elements and their totals are not affected.").arg(copies.join(QStringLiteral(". "))), QStringLiteral("charging"));
+            QStringLiteral("Often harmless: such steps also occur between real species. If the sample charged unevenly, though, one peak of each pair is an extra one and not a compound: %1. The elements and their totals are not affected.").arg(copies.join(QStringLiteral(". "))), QStringLiteral("charging"));
 }
 }  // namespace
 

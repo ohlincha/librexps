@@ -44,6 +44,11 @@ struct Finding {
     QString topic;   // the Help section that explains it (problems.html#topic)
 };
 
+// "What it means", or for laddering the peaks it concerns
+inline QString meansLabel(const Finding &f) {
+    return f.topic == QLatin1String("charging") && f.level == Finding::Stop ? QStringLiteral("Possible extra peaks") : QStringLiteral("What it means");
+}
+
 struct Sample {
     QString name;
     QString file;   // shown across samples: the xlsx file's name, or the text exports' common stem
