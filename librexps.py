@@ -388,8 +388,9 @@ def ladders(fit, out):
                     "Laddering leads to extra peaks that are likely to be misinterpreted in terms of species. "
                     "Please look up differential charging in XPS (Baer et al., J. Vac. Sci. Technol. A 38 (2020) 031204).\n"
                     "Element totals are likely to be correct; species assignment is likely to be incorrect.",
-                    "Report element totals, not species. To find out which peaks are real, measu"
-                    "re again with another charge neutraliser setting: extra peaks move, real ones stay."))
+                    "This sample needs to be remeasured with the charge neutraliser (flood gun) on and adjusted"
+                    ", and the sample insulated from the holder so that all of it charges equally. Peaks t"
+                    "hat move or disappear were extra. Until then, report element totals only."))
     else:
         out.append(("Note", ", ".join(sorted(hit)), f"Components about {mean:.1f} eV apart in {nh} regions.",
                     "Before naming a compound from one of these peaks only, look for its other element at the matching energy and amount."))

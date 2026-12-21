@@ -247,7 +247,7 @@ void ladders(const QMap<QString, QVector<Component>> &fit, QVector<Finding> &out
     if (bestL >= 2)
         add(out, Finding::Stop, bestHit.join(QStringLiteral(", ")),
             QStringLiteral("Laddering due to charging detected (steps of about %1 eV).\nLaddering leads to extra peaks that are likely to be misinterpreted in terms of species. Please look up differential charging in XPS (Baer et al., J. Vac. Sci. Technol. A 38 (2020) 031204).\nElement totals are likely to be correct; species assignment is likely to be incorrect.").arg(f1(bestMean)),
-            QStringLiteral("Report element totals, not species. To find out which peaks are real, measure again with another charge neutraliser setting: extra peaks move, real ones stay."),
+            QStringLiteral("This sample needs to be remeasured with the charge neutraliser (flood gun) on and adjusted, and the sample insulated from the holder so that all of it charges equally. Peaks that move or disappear were extra. Until then, report element totals only."),
             copies.join(QStringLiteral(". ")) + QLatin1Char('.'), QStringLiteral("charging"));
     else
         add(out, Finding::Note, bestHit.join(QStringLiteral(", ")), QStringLiteral("Components about %1 eV apart in %2 regions.").arg(f1(bestMean)).arg(bestH),
