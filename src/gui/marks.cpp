@@ -363,16 +363,16 @@ QString detailsHtml(const Assessment &a, const xps::Sample &s) {
     const QString grey = Theme::current().muted.name(), link = Theme::current().accent.name(), rule = Theme::current().border.name();
     auto esc = [](const QString &t) { return t.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")); };
     auto more = [&](const QString &topic, const QString &word) { return topic.isEmpty() ? QString() : QStringLiteral(" <a href='help:%1' style='color:%2'>%3</a>").arg(topic, link, word); };
-    auto cell = [&](const QString &inside, bool right, bool head) {
-        return QStringLiteral("<td valign='top' align='%1' style='padding:5px 14px 5px 0; border-bottom:1px solid %2'>%3</td>")
-            .arg(right ? QStringLiteral("right") : QStringLiteral("left"), rule, head ? QStringLiteral("<span style='color:%1'>%2</span>").arg(grey, inside) : inside);
+    auto cell = [&](const QString &inside, bool right, bool head, const char *width = "") {
+        return QStringLiteral("<td %4 valign='top' align='%1' style='padding:5px 14px 5px 0; border-bottom:1px solid %2'>%3</td>")
+            .arg(right ? QStringLiteral("right") : QStringLiteral("left"), rule, head ? QStringLiteral("<span style='color:%1'>%2</span>").arg(grey, inside) : inside, QLatin1String(width));
     };
     const QString open = QStringLiteral("<table width='100%' cellspacing='0' cellpadding='0' style='border-collapse:collapse'>");
     // joined, never arg() over arg(): a name from a file may hold "%1"
     QString h = QStringLiteral("<a name='top'></a><h2>") + esc(s.name) + QStringLiteral("</h2>") + open;
     auto answer = [&](const QString &what, const xps::Answer &w) {
-        h += QStringLiteral("<tr>") + cell(what, false, false) + cell(QStringLiteral("<b style='color:") + colour(w.level).name() + QStringLiteral("'>") + xps::answerWords(w.level).replace(QLatin1Char(' '), QStringLiteral("&nbsp;")) + QStringLiteral("</b>"), false, false)
-             + cell(esc(w.text), false, false) + QStringLiteral("</tr>");
+        h += QStringLiteral("<tr>") + cell(what, false, false, "width='1%'") + cell(QStringLiteral("<b style='color:") + colour(w.level).name() + QStringLiteral("'>") + xps::answerWords(w.level).replace(QLatin1Char(' '), QStringLiteral("&nbsp;")) + QStringLiteral("</b>"), false, false, "width='1%'")
+             + cell(esc(w.text), false, false, "width='98%'") + QStringLiteral("</tr>");
     };
     answer(QStringLiteral("Amounts"), a.amounts);
     answer(QStringLiteral("Species"), a.species);

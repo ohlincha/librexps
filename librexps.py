@@ -230,8 +230,9 @@ def load_text(path, hint=None):
     return r
 
 
-def load(path, survey=None):
-    """regions and survey labels; survey: a list that receives the survey's (BE, cps ÷ transmission)"""
+def load(path, survey=None, skipped=None):
+    """regions and survey labels; survey: a list that receives the survey's (BE, cps ÷ transmission); skipped: a list that
+    receives (region, reason) for each region sheet that could not be checked"""
     if not path.lower().endswith((".xlsx", ".xlsm")):
         if is_text_survey(path):
             if survey is not None and not survey:
@@ -262,14 +263,22 @@ def load(path, survey=None):
                         survey.append((b, v / tr if t is not None else v))
             continue
         isp, ibg = head.index("Spectrum") if "Spectrum" in head else None, head.index("Background")
+        def skip(why):
+            if skipped is not None:
+                skipped.append((title.strip(), why))
         if isp is None:
+            skip("no 'Spectrum' column")
             continue
         ienv = head.index("Envelope") if "Envelope" in head else None   # one component: it is the envelope
         names = [(k, c) for k, c in enumerate(head) if k not in (0, isp, ibg, ienv) and isinstance(c, str) and c]
-        data = [r for r in rows[hi + 1:] if r and finite(r[0]) is not None]
+        data = [r for r in rows[hi + 1:] if len(r) > isp and finite(r[0]) is not None and finite(r[isp]) is not None]
         col = lambda k: [finite(r[k]) if k < len(r) else None for r in data]
         env = col(ienv) if ienv is not None else col(names[0][0]) if len(names) == 1 else col(ibg) if not names else None
-        if env is None or len(data) < 5:
+        if len(data) < 5:
+            skip("fewer than 5 points with a binding energy and an intensity")
+            continue
+        if env is None:
+            skip("several components but no 'Envelope' column")
             continue
         comps, seen = {}, {}
         for k, c in names:   # duplicate component names stay apart
@@ -826,7 +835,9 @@ PUBLISHED_RSF = {"C 1s": 0.278, "N 1s": 0.477, "O 1s": 0.780, "F 1s": 1.000, "B 
                  "P 2p": 0.486, "Cl 2p": 0.891, "K 2p": 1.466, "Ca 2p": 1.833, "Ti 2p": 2.001, "V 2p": 2.116,
                  "Mn 2p": 2.659, "Fe 2p": 2.957, "Co 2p": 3.590, "Ni 2p": 4.044, "Cu 2p": 5.321, "Nb 3d": 2.921,
                  "Cd 3d": 6.623, "W 4f": 3.523, "Bi 4f": 9.140}
-RSF = dict(PUBLISHED_RSF)   # the table in use; --rsf FILE replaces entries
+# the facility's own factors where they differ from, or are missing in, the published table (docs/rsf.md)
+FACILITY = {"Li 1s": 0.022, "Na 1s": 1.685, "Al 2p": 0.171, "Si 2p": 0.328, "P 2p": 0.454}
+RSF = {**PUBLISHED_RSF, **FACILITY}   # the table in use, as in the window; --rsf FILE replaces entries
 
 
 def load_rsf(path):
@@ -1013,7 +1024,8 @@ def run(paths, keep=None):
     for p in list(paths):
         if p.lower().endswith((".xlsx", ".xlsm")):
             try:
-                if load(p)[0]:
+                left = []
+                if load(p, None, left)[0] or left:
                     continue
                 table = load_summary(p)
             except Exception as e:   # noqa: BLE001  (a broken file must not stop the batch)
@@ -1032,12 +1044,14 @@ def run(paths, keep=None):
         regions, labels, out, survey = [], [], Findings(), []
         for m in members:
             try:
-                rr, ll = load(m, survey)
+                left = []
+                rr, ll = load(m, survey, left)
             except Exception as e:   # noqa: BLE001
                 out.append(("Stop", os.path.basename(m), f"Not read: {type(e).__name__}: {e}.", "Check the file is a complete export."))
                 continue
             regions += rr
             labels += ll
+            out += [("Stop", n, f"Not checked: {why}.", "Export the region again with Spectrum, Background, the components and the Envelope.") for n, why in left]
         if survey and not regions and not out:
             out.append(("Stop", os.path.basename(members[0]), "Not read: a survey without the measured lines.", "Open it together with the sample's regions."))
         seen = {}

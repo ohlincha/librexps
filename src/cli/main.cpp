@@ -81,11 +81,10 @@ int main(int argc, char **argv) {
         }
         if (paths.isEmpty()) return 0;
     }
-    if (species)   // amounts in the links need every line's factor: the facility's for lines the table in use lacks
-        for (auto it = xps::facilityRsf().cbegin(); it != xps::facilityRsf().cend(); ++it)
-            if (!xps::rsf().contains(it.key())) xps::rsf().insert(it.key(), it.value());
     QVector<xps::TableMatch> t;
-    QVector<xps::Sample> samples = run(xps::expandPaths(paths), &t);
+    QStringList left;
+    QVector<xps::Sample> samples = run(xps::expandPaths(paths, &left), &t);
+    for (const QString &f : left) std::fprintf(stderr, "%s: not a file LibreXPS reads\n", qPrintable(QFileInfo(f).fileName()));
     QString text;
     QJsonArray all;
     for (int k = 0; k < samples.size(); ++k) {

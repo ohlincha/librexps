@@ -9,7 +9,6 @@ import librexps as x
 LEVELS = {"ok": "Can be reported", "check": "Check first", "no": "Do not report"}
 RANK = {"ok": 0, "change": 1, "check": 2, "no": 3}
 # the facility's own factors for lines the published library lacks (docs/rsf.md)
-FACILITY = {"Li 1s": 0.022, "Na 1s": 1.685, "Al 2p": 0.171, "Si 2p": 0.328, "P 2p": 0.454}
 # photoionisation cross-sections at 1487 eV (C 1s = 1): J. H. Scofield, J. Electron Spectrosc. Relat. Phenom. 8 (1976)
 # 129-137, Table 2, p1/2 + p3/2; and the binding energies (eV) used for the electrons' escape depth
 SIGMA = {"Mn": (4.74 + 9.17, 0.485 + 0.938, 641.0, 49.0), "Fe": (5.60 + 10.82, 0.569 + 1.10, 711.0, 55.0),
@@ -132,7 +131,7 @@ def percent_range(lo, hi):
 
 
 def assess(sample, regions, fit1, fit, out, labels, survey, table):
-    marks, rows, rsf = [], {}, {**FACILITY, **x.RSF}
+    marks, rows, rsf = [], {}, {**x.FACILITY, **x.RSF}
     order = {"Stop": 0, "Warning": 1, "Note": 2}
     found = sorted(((f, topic(f[2])) for f in out), key=lambda q: (order[q[0][0]], q[0][1], q[1], q[0][2]))
     full = lambda f: f"{f[2]}\nWhat to do: {f[3]}"
@@ -180,7 +179,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
                 labelled.setdefault(el, l.strip())
     # the rough amounts always from the same factors, so that the window and the report give the same value whatever the
     # factors in use (P 2p differs between the published and the facility's table: 1.50 became "1" in one, "2" in the other)
-    rough = {**rsf, **x.PUBLISHED_RSF, **FACILITY}
+    rough = {**rsf, **x.PUBLISHED_RSF, **x.FACILITY}
     total = 0.0
     if sv:
         for l, lo, hi, wide, _ in SURVEY:

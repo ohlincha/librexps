@@ -397,7 +397,7 @@ const QMap<QString, double> &facilityRsf() {
 }
 
 QMap<QString, double> &rsf() {
-    static QMap<QString, double> t = publishedRsf();
+    static QMap<QString, double> t = facilityRsf();   // as the window starts with
     return t;
 }
 

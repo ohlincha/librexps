@@ -264,7 +264,7 @@ bool loadTextSurvey(const QString &path, QVector<QPair<double, double>> *survey,
     return true;
 }
 
-QStringList expandPaths(const QStringList &paths) {
+QStringList expandPaths(const QStringList &paths, QStringList *left) {
     QStringList out;
     for (const QString &a : paths) {
         if (!QFileInfo(a).isDir()) { out << a; continue; }
@@ -276,8 +276,10 @@ QStringList expandPaths(const QStringList &paths) {
             if (n.startsWith(QLatin1String("~$"))) continue;
             if (n.endsWith(QLatin1String(".xlsx"), Qt::CaseInsensitive)) found << f;
             else if ((n.endsWith(QLatin1String(".txt"), Qt::CaseInsensitive) || !n.contains('.')) && isTextExport(f)) found << f;
+            else if (left) *left << f;
         }
         found.sort();
+        if (left) left->sort();
         out << found;
     }
     return out;

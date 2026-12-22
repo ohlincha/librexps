@@ -23,6 +23,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QMenuBar>
+#include <QMap>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPushButton>
@@ -291,6 +292,14 @@ MainWindow::MainWindow() {
     checked_->setStyleSheet(QStringLiteral("font-size: 13px"));
     av->addWidget(checked_);
     rv->addWidget(answers_);
+    unread_ = new QLabel(right);
+    unread_->setWordWrap(true);
+    unread_->setTextFormat(Qt::RichText);
+    unread_->setStyleSheet(QStringLiteral("font-size: 13px"));
+    unread_->setContentsMargins(0, 14, 0, 0);
+    unread_->hide();
+    connect(unread_, &QLabel::linkActivated, this, [this] { allNotOpened_ = !allNotOpened_; showNotOpened(); });
+    rv->addWidget(unread_);
     rv->addStretch(1);
     auto *scroll = new QScrollArea(root);   // scrolls only in a window lower than the text
     scroll->setWidgetResizable(true);
@@ -369,10 +378,13 @@ void MainWindow::openFiles(const QStringList &paths) {
         const QFileInfo fi(p);
         QSettings().setValue("dir", fi.isDir() ? fi.filePath() : fi.path());
     }
-    QStringList refused, fresh, notes;   // everything that was not opened is named, never dropped silently
+    QStringList refused, fresh;   // everything that was not opened is named under the answers, never dropped silently
+    notOpened_.clear();
     for (const QString &p : paths) {
-        const QStringList found = xps::expandPaths({p});
-        if (found.isEmpty()) refused << p;
+        QStringList left;
+        const QStringList found = xps::expandPaths({p}, &left);
+        refused << left;
+        if (found.isEmpty() && left.isEmpty()) notOpened_[QStringLiteral("An empty folder.")] << QFileInfo(p).fileName();
         for (const QString &f : found) fresh << QFileInfo(f).absoluteFilePath();
     }
     QStringList tables;
@@ -382,26 +394,22 @@ void MainWindow::openFiles(const QStringList &paths) {
         const auto table = p.endsWith(QLatin1String(".xlsx"), Qt::CaseInsensitive) ? xps::loadSummary(p) : QMap<QString, xps::TableEntry>();
         if (table.isEmpty()) continue;
         tables << p;
-        QStringList have, missing;
+        QStringList missing;
         for (const QString &name : table.keys()) {
             QString fit;
             for (const QFileInfo &x : QFileInfo(p).dir().entryInfoList({QStringLiteral("*.xlsx")}, QDir::Files))
                 if (!x.fileName().startsWith(QLatin1String("~$")) && x.absoluteFilePath() != QFileInfo(p).absoluteFilePath() && xps::tableMatches(name, x.completeBaseName()))
                     fit = x.absoluteFilePath();
             if (fit.isEmpty() && std::any_of(samples_.cbegin(), samples_.cend(), [&](const xps::Sample &q) { return xps::tableMatches(name, q.name); })) continue;
-            fit.isEmpty() ? missing << name : have << name;
-            if (!fit.isEmpty()) fresh << fit;
+            fit.isEmpty() ? missing << name : fresh << fit;
         }
         if (!missing.isEmpty())
-            notes << QStringLiteral("%1 is a table of results. %2\nNo fit file beside it for: %3. Open those files too, and they are compared with the table.")
-                         .arg(QFileInfo(p).fileName(), have.isEmpty() ? QString() : QStringLiteral("Opened with its fit file: %1.").arg(have.join(QStringLiteral(", "))), missing.join(QStringLiteral(", ")));
+            notOpened_[QStringLiteral("In the table of results %1, but no fit file beside it. Open those files too.").arg(QFileInfo(p).fileName())] << missing;
     }
     if (!fresh.isEmpty()) {   // (nothing new: what is shown stays)
         paths_ << fresh;
         paths_.removeDuplicates();
         const QStringList errors = check();
-        for (const QString &e : errors)   // only for the files opened now; the status line has them all
-            if (std::any_of(fresh.cbegin(), fresh.cend(), [&](const QString &f) { return e.startsWith(QFileInfo(f).fileName()); })) notes << QStringLiteral("Not read: %1").arg(e);
         for (const QString &f : opened) {   // opened, but nothing of it is shown and no reason was given
             const bool shown = tables.contains(f) || std::any_of(samples_.cbegin(), samples_.cend(), [&](const xps::Sample &q) {
                 return std::any_of(q.regions.cbegin(), q.regions.cend(), [&](const xps::Region &r) { return r.path == f; }) || q.surveyPath == f || q.file == QFileInfo(f).fileName(); });
@@ -416,16 +424,13 @@ void MainWindow::openFiles(const QStringList &paths) {
                 break;
             }
     }
-    if (!refused.isEmpty()) {
-        QStringList names;
-        bool origin = false;
-        for (const QString &f : refused) names << QFileInfo(f).fileName(), origin |= QFileInfo(f).suffix().startsWith(QLatin1String("opj"), Qt::CaseInsensitive);
-        notes << QStringLiteral("LibreXPS cannot read:\n%1\n\n%2")
-                     .arg(names.mid(0, 8).join(QLatin1Char('\n')) + (names.size() > 8 ? QStringLiteral("\n… and %1 more").arg(names.size() - 8) : QString()),
-                          origin ? QStringLiteral("These are Origin projects. Open the facility's Excel file with the same fits (.xlsx), or save the sheets from Origin as Excel or text.")
-                                 : QStringLiteral("It reads the facility's Excel files with the fits (.xlsx) and text exports with Binding energy, Spectrum and Background."));
-    }
-    if (!notes.isEmpty()) QMessageBox::information(this, QStringLiteral("Not everything was opened"), notes.join(QStringLiteral("\n\n")));
+    for (const QString &f : refused)
+        notOpened_[QFileInfo(f).suffix().startsWith(QLatin1String("opj"), Qt::CaseInsensitive)
+                       ? QStringLiteral("Origin projects. Open the facility's Excel file with the same fits (.xlsx), or save the sheets from Origin as Excel or text.")
+                       : QStringLiteral("No XPS fits that LibreXPS reads: the facility's Excel files with the fits (.xlsx), or text exports with Binding energy, Spectrum and Background.")]
+            << QFileInfo(f).fileName();
+    allNotOpened_ = false;
+    showNotOpened();
 }
 
 QStringList MainWindow::check() {
@@ -474,12 +479,34 @@ QStringList MainWindow::check() {
     save_->setEnabled(!samples_.isEmpty());
     copy_->setEnabled(!samples_.isEmpty());
     status_->setText(samples_.isEmpty() ? QStringLiteral("No fit files among those opened")
-                                        : QStringLiteral("%1 sample(s), %2 file(s)%3%4").arg(samples_.size()).arg(paths_.size())
-                                              .arg(rsfMode_ == 2 && estimate_.isEmpty() ? QStringLiteral(" · no estimate from these files: the facility's factors in use") : QString(),
-                                                   errors.isEmpty() ? QString() : QStringLiteral(" · not read: ") + errors.join(QStringLiteral("; "))));
+                                        : QStringLiteral("%1 sample(s), %2 file(s)%3").arg(samples_.size()).arg(paths_.size())
+                                              .arg(rsfMode_ == 2 && estimate_.isEmpty() ? QStringLiteral(" · no estimate from these files: the facility's factors in use") : QString()));
+    errors_ = errors;
+    showNotOpened();
     showSample(samples_.isEmpty() ? -1 : 0);
     showMode();
     return errors;
+}
+
+// the files that were not opened, by reason: below the answers, never in the way
+void MainWindow::showNotOpened() {
+    QMap<QString, QStringList> why = notOpened_;
+    for (const QString &e : errors_) why[e.section(QStringLiteral(": "), 1)] << e.section(QStringLiteral(": "), 0, 0);
+    int n = 0;
+    QString t;
+    bool more = false;
+    for (auto it = why.cbegin(); it != why.cend(); ++it) {
+        n += int(it->size());
+        QStringList names;
+        for (const QString &f : allNotOpened_ ? *it : it->mid(0, 3)) names << f.toHtmlEscaped();
+        more |= it->size() > 3;
+        if (it->size() > names.size()) names << QStringLiteral("and %1 more").arg(it->size() - names.size());
+        t += QStringLiteral("<p style='margin:4px 0 0 0'>") + names.join(QStringLiteral(", ")) + QStringLiteral("<br>") + muted(it.key().toHtmlEscaped()) + QStringLiteral("</p>");
+    }
+    const QString link = Theme::current().accent.name();
+    if (more) t += QStringLiteral("<p style='margin:4px 0 0 0'><a href='all:' style='color:%1'>%2</a></p>").arg(link, allNotOpened_ ? QStringLiteral("Show fewer") : QStringLiteral("Show all %1").arg(n));
+    unread_->setText(QStringLiteral("<b>Not opened (%1)</b>").arg(n) + t);
+    unread_->setVisible(n > 0);
 }
 
 void MainWindow::showSample(int k) {
@@ -678,7 +705,9 @@ void MainWindow::showDetails(const QString &anchor) {
 
 void MainWindow::changeEvent(QEvent *e) {
     QMainWindow::changeEvent(e);
-    if (e->type() != QEvent::PaletteChange || !sample_ || !stack_ || assessed_.isEmpty()) return;
+    if (e->type() != QEvent::PaletteChange || !sample_ || !stack_ || !unread_) return;
+    QTimer::singleShot(0, this, [this] { showNotOpened(); });
+    if (assessed_.isEmpty()) return;
     QTimer::singleShot(0, this, [this] {
         const int t = tabs_->currentIndex();
         showSample(sample_->currentIndex());
@@ -698,6 +727,9 @@ void MainWindow::clearAll() {
     save_->setEnabled(false);
     copy_->setEnabled(false);
     status_->setText(QStringLiteral("No files open"));
+    notOpened_.clear();
+    errors_.clear();
+    showNotOpened();
     tables_.clear();
     assessed_.clear();
     notLearned_.clear();

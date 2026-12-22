@@ -864,13 +864,13 @@ class Answers(Base):
         self.assertTrue(all(l.split("\t")[-1] for l in t[2:]))
 
     def test_survey_estimate_does_not_depend_on_the_factors_in_use(self):
-        """the window (the facility's factors) and the report (the published ones) give the same rough amount"""
+        """a rough amount from the survey does not follow a changed factor of another line"""
         reg = {**self.clean(), "P 2p": spectrum(127, 142, {"P 2p 3/2 A": (133.4, 1.1, 2000), "P 2p 1/2 A": (134.24, 1.1, 1000)})}
         sv = survey(self.COMMON + [(133.6, 2.5, 3000), (347.5, 2.5, 2500), (351.0, 2.5, 1250)])
         a = self.ask(reg, sv)
         old = dict(x.RSF)
         try:
-            x.RSF.update({**xa.FACILITY, "P 2p": 0.2})
+            x.RSF.update({"P 2p": 0.2})
             b = self.ask(reg, sv, name="b.xlsx")
         finally:
             x.RSF.clear()
@@ -928,6 +928,33 @@ class Answers(Base):
         self.assertRegex(a["todo"], r"^Refit Al 2p near 78\.\d eV\.$")
         self.assertRegex(self.row(a, "Al 2p")["text"], "Do not use: .* too low if that is Al")
         self.assertEqual(self.row(a, "O 1s")["text"], "Will change when Al is known.")
+
+    def test_unreadable_regions_are_named(self):
+        """a region sheet that cannot be checked is said to be so, with the reason, and the rest is still checked"""
+        p = self.path("s.xlsx")
+        write_xlsx(p, self.clean())
+        wb = openpyxl.load_workbook(p)
+        heads = {"N 1s": ["Binding energy (eV)", "Counts", "Background", "A", "Envelope"], "S 2p": ["Binding energy (eV)", "Spectrum", "Background", "A", "B"],
+                 "B 1s": ["Binding energy (eV)", "Spectrum", "Background", "A", "Envelope"]}
+        for name, head in heads.items():
+            ws = wb.create_sheet(name)
+            ws.append(head)
+            for i in range(3 if name == "B 1s" else 40):
+                ws.append([400 - 0.1 * i, 100, 90, 95, 95])
+            if name == "B 1s":   # an energy without an intensity is no point
+                for i in range(9):
+                    ws.append([396 - 0.1 * i, None, 90, 95, 95])
+        wb.save(p)
+        out = [r for r in x.run([p]) if r[0] == p][0][1]
+        why = {f[1]: f[2] for f in out if f[2].startswith("Not checked")}
+        self.assertEqual(set(why), set(heads))
+        self.assertIn("'Spectrum'", why["N 1s"])
+        self.assertIn("'Envelope'", why["S 2p"])
+        self.assertIn("fewer than 5", why["B 1s"])
+        self.assertIn("N 1s (could not be read)", out.assessment["checked"])
+
+    def test_default_factors_are_the_facilitys(self):
+        self.assertEqual((x.RSF["Li 1s"], x.RSF["P 2p"], x.RSF["F 1s"]), (0.022, 0.454, 1.0))   # the same in the window and librexps-cli
 
     def test_too_many_components_named_without_a_ladder(self):
         p = {f"C 1s {k}": (281 + d, 0.9, 900) for k, d in enumerate((0, 0.9, 2.3, 4.4, 5.8, 8.1, 9.3))}
@@ -1003,6 +1030,12 @@ class Window(Answers):
         many = {f"C 1s {k}": (281 + 1.1 * k, 0.9, 900) for k in range(11)}
         self.ask({"C 1s": spectrum(276, 298, many),
                   "P 2p": spectrum(127, 142, {"P 2p 3/2 <A>": (133.4, 1.1, 2000), "P 2p 1/2 <A>": (134.9, 1.1, 2000)})}, name="many.xlsx")
+        mixed = self.path("mixed")   # a folder with files of other programs in it
+        os.makedirs(os.path.join(mixed, "below"))
+        write_xlsx(os.path.join(mixed, "fit.xlsx"), self.clean())
+        for n in ("a.opju", "b.opj", "text.docx", *(f"picture{k}.png" for k in range(5)), os.path.join("below", "note.txt")):
+            with open(os.path.join(mixed, n), "w") as f:
+                f.write("x")
         r = subprocess.run([os.environ["LIBREXPS_WINDOWTEST"], self.d], capture_output=True, encoding="utf-8", env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 

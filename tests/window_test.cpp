@@ -7,6 +7,7 @@
 
 #include <QApplication>
 #include <QListWidget>
+#include <QLabel>
 #include <QTabBar>
 #include <QTableWidget>
 #include <cstdio>
@@ -109,6 +110,25 @@ int main(int argc, char **argv) {
         CHECK(h <= t->viewport()->height());   // more: the last row shown is cut
     }
     CHECK(seen == 1);
+    // a folder with other files: opened without a message box in the way; every file left out is named, by reason
+    MainWindow w3;
+    w3.resize(1536, 864);
+    w3.show();
+    w3.openFiles({dir + "/mixed"});   // (a message box would block here)
+    QLabel *left = nullptr;
+    for (auto *l : w3.findChildren<QLabel *>()) if (l->text().contains("Not opened (")) left = l;
+    CHECK(left && left->isVisible() && left->text().contains("Not opened (9)"));
+    if (left) {
+        CHECK(left->text().contains("a.opju, b.opj<br>") && left->text().contains("Origin projects"));
+        CHECK(left->text().contains("and 4 more") && !left->text().contains("text.docx"));
+        emit left->linkActivated("all:");
+        CHECK(left->text().contains("text.docx") && left->text().contains("note.txt") && left->text().contains("picture4.png"));
+    }
+    CHECK(w3.findChild<QTabBar *>()->count() == 2);
+    w3.openFiles({dir + "/clean.xlsx"});   // the next opening: its own list
+    CHECK(left && !left->isVisible());
+    // the answers table: the narrow columns narrow, the sentence wide
+    CHECK(page.contains("width='98%'"));
     std::printf("%s\n", bad ? "FAILED" : "ok");
     return bad != 0;
 }

@@ -33,14 +33,14 @@ These are suggestions, never proof; the analyst's names are kept.
 
 ## Sensitivity factors
 
-Published Kratos-library factors (sources in `docs/rsf.md`) turn fit areas into at.%. The table's at.% is
+The facility's factors, which are the published Kratos library with five lines of its own (`docs/rsf.md`), turn fit areas into at.%. The table's at.% is
 checked against them, and stoichiometry is checked from the areas when there is no table. Factors can also be
 estimated from your own fit files plus their tables, saved as CSV and used instead (see `docs/rsf.md`).
 
 ## Use
 
 The window has five modes: Check fits, Species, Compare samples, Quantify, and Estimate sensitivity factors. Open files
-or a folder, or drag them onto the window. File ▸ Save report writes the findings as text.
+or a folder, or drag them onto the window. Files in a folder that LibreXPS does not read are listed below the answers. File ▸ Save report writes the findings as text.
 
 On the command line:
 

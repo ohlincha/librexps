@@ -15,6 +15,6 @@ bool isSummaryTable(const QString &path);
 bool isTextExport(const QString &path);           // a text export ('Dataset ...') of a region or a survey
 bool isTextSurvey(const QString &path);
 bool loadTextSurvey(const QString &path, QVector<QPair<double, double>> *survey, QString *error);   // BE as measured, cps ÷ transmission
-QStringList expandPaths(const QStringList &paths); // folders become the xlsx files and text exports in them (and below)   // an analyst's summary table, not a fit export
+QStringList expandPaths(const QStringList &paths, QStringList *left = nullptr);   // left: the files in the folders that are not read; // folders become the xlsx files and text exports in them (and below)   // an analyst's summary table, not a fit export
 
 }  // namespace xps

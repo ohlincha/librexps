@@ -47,7 +47,7 @@ private:
     void fillQuant();
     void fillSpecies();
     void fillRsf();
-    void setRsfSource(int k); // 0 published, 1 from file, 2 estimated from these files
+    void setRsfSource(int k); // 0 the facility's, 1 from file, 2 estimated from these files
     void saveReport();
     QStringList paths_;
     QVector<xps::Sample> samples_;
@@ -60,7 +60,7 @@ private:
     QVector<QVector<xps::Assigned>> assigned_;       // per sample: every component with its likely species
     QString rsfFile_;
     QMap<QString, double> fileRsf_;
-    int rsfMode_ = 0;      // 0 published, 1 from file, 2 estimated from the open files
+    int rsfMode_ = 0;      // 0 the facility's, 1 from file, 2 estimated from the open files
     void applyRsf();      // the factors in use from the mode
     QStackedWidget *stack_ = nullptr;
     QTableWidget *grid_ = nullptr;      // Quantify / Estimate
@@ -72,6 +72,11 @@ private:
     QComboBox *sample_ = nullptr;
     QPushButton *open_ = nullptr, *clear_ = nullptr, *again_ = nullptr;
     QLabel *status_ = nullptr;
+    QLabel *unread_ = nullptr;                       // the files not opened, by reason
+    QMap<QString, QStringList> notOpened_;           // reason -> files, of the last opening
+    QStringList errors_;                             // "file: reason" from reading the files open
+    bool allNotOpened_ = false;
+    void showNotOpened();
     QWidget *answers_ = nullptr, *factors_ = nullptr;
     QFrame *answerBox_[2] = {};
     QLabel *answerWord_[2] = {}, *answerText_[2] = {}, *todo_ = nullptr, *checked_ = nullptr, *lineNote_ = nullptr;
