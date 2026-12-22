@@ -29,7 +29,8 @@ OVERLAPS = [("Fe", "Li 1s", "Fe 3p (~53-56 eV) lies under Li 1s: fit Fe 3p with 
             ("Mn", "Li 1s", "Mn 3p (~48-50 eV) lies near Li 1s"),
             ("Co", "Li 1s", "Co 3p (~60-61 eV) lies near Li 1s"),
             ("Ni", "Li 1s", "Ni 3p (~67-68 eV) lies near Li 1s"),
-            ("F", "Ni 2p", "F KLL (Al Kα, ~830-870 eV BE) lies on Ni 2p")]
+            ("F", "Ni 2p", "F KLL (Al Kα, ~830-870 eV BE) lies on Ni 2p"),
+            ("Cu", "Al 2p", "Cu 3p (~75-77 eV) lies under Al 2p: fit Cu 3p with its area fixed from Cu 2p")]
 # 2+ states that need shake-up satellites when claimed
 SATELLITE_REGIONS = {"Cu 2p": (940.0, 946.0), "Ni 2p": (860.0, 866.0), "Co 2p": (785.0, 790.0)}
 

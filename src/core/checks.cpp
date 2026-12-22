@@ -393,7 +393,8 @@ void checkSample(Sample *s) {
     struct O { const char *el, *region, *why; };
     for (const O &o : {O{"Fe", "Li 1s", "Fe 3p (~53-56 eV) lies under Li 1s: fit Fe 3p with its area fixed from Fe 2p"},
                        O{"Mn", "Li 1s", "Mn 3p (~48-50 eV) lies near Li 1s"}, O{"Co", "Li 1s", "Co 3p (~60-61 eV) lies near Li 1s"},
-                       O{"Ni", "Li 1s", "Ni 3p (~67-68 eV) lies near Li 1s"}, O{"F", "Ni 2p", "F KLL (Al Kα, ~830-870 eV BE) lies on Ni 2p"}})
+                       O{"Ni", "Li 1s", "Ni 3p (~67-68 eV) lies near Li 1s"}, O{"F", "Ni 2p", "F KLL (Al Kα, ~830-870 eV BE) lies on Ni 2p"},
+                       O{"Cu", "Al 2p", "Cu 3p (~75-77 eV) lies under Al 2p: fit Cu 3p with its area fixed from Cu 2p"}})
         if (names.contains(QLatin1String(o.region)) && present.contains(QLatin1String(o.el)))
             add(out, Finding::Note, QLatin1String(o.region), QLatin1String(o.why) + QLatin1Char('.'), QStringLiteral("Check the fit allows for it."), QStringLiteral("Another element's line lies in this window. If the fit does not include it, that signal is counted as this element."), QStringLiteral("overlap"));
     std::stable_sort(out.begin(), out.end(), [](const Finding &a, const Finding &b) { return a.level < b.level; });

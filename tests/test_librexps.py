@@ -925,6 +925,75 @@ class Answers(Base):
         b = self.ask(self.clean(), survey(self.COMMON), name="none.xlsx")
         self.assertEqual((b["corrected_for"], b["corrected"]), ([], {}))
 
+    def al_cu(self, cu, tail=0.0, comp=0.0, extra=0.0):
+        """Al 2p with Cu 3p beside it, not in the fit; Cu 2p areas in the ratio 0.10 to 0.20 to it"""
+        true = {"Al 2p A": (74.4, 1.6, 2000), "Cu 3p A": (76.8, 3.0, tail or 1e-6), "X": (72.0, 1.2, extra or 1e-6)}
+        fitted = {"Al 2p A": true["Al 2p A"], **({"Cu 3p A": (76.8, 3.0, comp)} if comp else {})}
+        reg = {**self.clean(), "Al 2p": spectrum(66, 86, true, fitted)}
+        if cu:
+            reg["Cu 2p"] = spectrum(925, 965, {"Cu 2p 3/2 A": (932.7, 2.0, cu), "Cu 2p 1/2 A": (952.5, 2.0, cu / 2)})
+        return reg
+
+    def test_cu3p_beside_al2p(self):
+        """signal missing where Cu 3p falls is said once, as the overlap; the corrected Al is in the details"""
+        a = self.ask(self.al_cu(6000, tail=1000), survey(self.COMMON))
+        band, = self.marks(a, "band")
+        self.assertEqual((band["line"], band["other"], band["from"], band["to"], band["element"]), ("Al 2p", "Cu 3p", 75, 77, "Cu"))
+        self.assertEqual(self.row(a, "Al 2p")["text"], f"Do not use: {band['share']} of the Al 2p signal may be Cu.")
+        fix = "Fit Cu 3p in Al 2p with its area fixed from Cu 2p."
+        self.assertEqual((band["todo"], a["amounts"]["todo"], a["species"]["todo"]), (fix, fix, fix))
+        self.assertNotIn("not in the fit;", str(a))
+        self.assertNotIn("Refit", str(a))
+        self.assertEqual(self.marks(a, "line", "Al 2p"), [])
+        self.assertEqual(list(a["explained"]), ["Al 2p"])
+        q, = a["corrected_for"]
+        al, whole = self.row(a, "Al 2p")["at"], 1 + 1000 * 3.0 / (2000 * 1.6)
+        self.assertAlmostEqual(q["whole"], whole, delta=0.08)
+        r0 = 2.478 / 25.39   # Cu 3p / Cu 2p
+        share = [r * 6000 * 2.0 * 1.5 / (2000 * 1.6 * q["whole"]) for r in (r0, r0 * (1411.6 / 553.6) ** 0.75)]
+        self.assertEqual([round(10 * v) for v in q["shares"]], [math.floor(10 * share[0]), math.ceil(10 * share[1])])
+        for k in (0, 1):
+            end = {l: v[k] for l, v in a["corrected"].items()}
+            self.assertAlmostEqual(sum(end.values()), 100, 6)
+            self.assertAlmostEqual(end["Al 2p"] / end["Cu 2p"] * self.row(a, "Cu 2p")["at"] / al, q["whole"] * (1 - q["shares"][k]), 6)
+        lo, hi = sorted(a["corrected"]["Al 2p"])
+        f = "{:.0f}" if hi >= 9.95 else "{:.1f}"
+        said = f"With Cu 3p taken out, Al is about {f.format(lo)}–{f.format(hi)} at.%."
+        self.assertIn(said, band["basis"])
+        self.assertIn(said, self.row(a, "Al 2p")["details"])
+
+    def test_cu3p_does_not_hide_other_missing_signal(self):
+        a = self.ask(self.al_cu(6000, tail=1000, extra=1500), survey(self.COMMON))   # a peak on the other side
+        m, = self.marks(a, "line", "Al 2p")
+        self.assertRegex(m["text"], r"^\d+ % of the signal is not in the fit, near 72\.\d eV\.$")
+        self.assertRegex(a["species"]["todo"], r"^Refit Al 2p near 72\.\d eV\.$")
+        self.assertTrue(self.marks(a, "band"))
+        b = self.ask(self.al_cu(1500, tail=2000), survey(self.COMMON), name="b.xlsx")   # far more there than Cu can give
+        self.assertEqual(self.row(b, "Al 2p")["level"], "no")
+        self.assertRegex(self.marks(b, "line", "Al 2p")[0]["text"], r"^\d+ % of the signal is not in the fit, near 7[67]\.\d eV\.$")
+
+    def test_cu3p_in_the_fit(self):
+        a = self.ask(self.al_cu(6000, tail=1000, comp=1000), survey(self.COMMON))
+        self.assertEqual((self.marks(a, "band"), a["corrected"]), ([], {}))
+        self.assertEqual((a["amounts"]["level"], a["species"]["level"]), ("ok", "ok"), a["amounts"])
+        self.assertEqual(self.row(a, "Cu 3p")["text"], "Not in the percentages: Cu is counted from Cu 2p.")
+
+    def test_al2p_without_cu(self):   # the same missing signal is Al that was not fitted, as before
+        a = self.ask(self.al_cu(0, tail=1000), survey(self.COMMON))
+        self.assertEqual(self.marks(a, "band"), [])
+        self.assertRegex(self.row(a, "Al 2p")["text"], r"^Do not use: 4\d % of the signal is not in the fit; too low if that is Al\.$")
+        self.assertRegex(a["amounts"]["todo"], r"^Refit Al 2p near 7[67]\.\d eV\.$")
+
+    def test_trace_cu_under_al2p(self):   # Cu 3p under 5 % of the signal: no warning
+        a = self.ask(self.al_cu(230), survey(self.COMMON))
+        self.assertEqual((self.marks(a, "band"), a["corrected"], a["amounts"]["level"]), ([], {}, "ok"), a["amounts"])
+        b = self.ask(self.al_cu(230, tail=1000), survey(self.COMMON), name="b.xlsx")   # and it explains no missing signal
+        self.assertRegex(self.row(b, "Al 2p")["text"], "too low if that is Al")
+        c = self.ask(self.al_cu(0), survey(self.COMMON + [(74.4, 2, 1500), (932.7, 3, 9000), (952.5, 3, 4500)]), name="c.xlsx")   # Cu 2p only in the survey
+        band, = self.marks(c, "band")
+        self.assertEqual(band["todo"], "Measure Cu 2p, then fit Cu 3p in Al 2p with its area fixed from Cu 2p.")
+        self.assertIn(" of the Al 2p signal.", self.row(c, "Cu 2p")["text"])
+
     def test_part_of_a_survey_clears_nothing(self):   # 0-60 eV says nothing about Fe 2p
         whole = survey(self.COMMON)
         a, part, none = (self.ask(self.clean(), q) for q in (whole, ([p for p in whole[0] if p[0] < 60], *whole[1:]), ([], *whole[1:])))

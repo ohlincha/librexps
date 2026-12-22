@@ -266,6 +266,12 @@ QVector<Part> parts(const Assessment &a, const xps::Sample &s) {
             const auto &f = s.findings[k];
             if (!ofFit.contains(f.topic) || linesOf(f) != QStringList{r.name}) continue;
             told[k] = true;
+            if (a.explained.contains(r.name) && (f.topic == QLatin1String("unfitted") || f.topic == QLatin1String("residual"))) {   // one cause, said once
+                worst = Level::Check;
+                if (topic.isEmpty()) topic = QStringLiteral("overlap");
+                if (!note.contains(a.explained[r.name])) note << a.explained[r.name];
+                continue;
+            }
             if (topic.isEmpty()) topic = f.topic;
             if (f.level != xps::Finding::Note) worst = Level::Check;
             if (f.topic == QLatin1String("residual")) note << QStringLiteral("The fit misses something; the shares of its components are uncertain. ") + f.todo;

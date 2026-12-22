@@ -33,10 +33,11 @@ struct Assessment {
     QString sample;
     Answer amounts, species;
     QString checked;
-    // the composition with overlapping 3p lines taken out of Li 1s, at the low and the high end of their share; each adds to 100
-    struct Overlap { QString line; double low, high, timesLow, timesHigh; };   // share of the Li 1s area, and signal per atom relative to Li 1s, at each end
+    // the composition with overlapping 3p lines taken out of Li 1s and Al 2p, at the low and the high end of their share; each adds to 100
+    struct Overlap { QString line; double low, high, timesLow, timesHigh, whole; };   // share of the overlapped line's signal, and signal per atom relative to it, at each end; its whole signal / fitted area
     QVector<Overlap> correctedFor;
     QMap<QString, QPair<double, double>> corrected;   // line -> at.% at the two ends
+    QMap<QString, QString> explained;   // region -> why the signal missing from its fit needs no mark of its own
     QStringList notes;               // seen, but no reason to mark anything: only in the details
     QVector<Mark> marks;
     QVector<TotalRow> totals;        // worst first

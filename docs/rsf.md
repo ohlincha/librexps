@@ -34,13 +34,17 @@ For every sample with a summary table, area ÷ table at.% is proportional to the
 sample is scaled so the reference line keeps its published value (C 1s when the sample has no F 1s).
 
 
-## Share of a 3p line under Li 1s
+## Share of a 3p line under Li 1s or Al 2p
 
 Cross-sections at 1487 eV, C 1s = 1: J. H. Scofield, J. Electron Spectrosc. Relat. Phenom. 8 (1976) 129-137, Table 2
 (read from the paper's table): Li 1s 0.0568; 2p (1/2 + 3/2) and 3p: Mn 4.74 + 9.17, 0.485 + 0.938; Fe 5.60 + 10.82,
-0.569 + 1.10; Co 6.54 + 12.62, 0.660 + 1.27; Ni 7.57 + 14.61, 0.757 + 1.46.
+0.569 + 1.10; Co 6.54 + 12.62, 0.660 + 1.27; Ni 7.57 + 14.61, 0.757 + 1.46; Cu 8.66 + 16.73, 0.848 + 1.63.
 
 Lower value: 3p/2p of the cross-sections. Upper value: that times (kinetic energy ratio)^0.75 for the escape depth (the
-exponent is an assumption, a common approximation). For Fe 0.10 to 0.16. From a survey, the upper value takes all signal above a Shirley background
+exponent is an assumption, a common approximation). For Fe 0.10 to 0.16, for Cu (Cu 3p under Al 2p) 0.10 to 0.20. From a survey, the upper value takes all signal above a Shirley background
 between 702 and 735 eV as Fe 2p (Cu LMM and F 1s losses included); the lower value only the sharp rise at the Fe 2p3/2
 edge, taken as a 2.5 eV wide peak plus half of it for 2p1/2.
+
+Cu 3p (about 75-77 eV) lies beside Al 2p, where a fit often leaves it out. The share is therefore of all signal in the
+Al 2p window, fitted or not, and signal missing from the fit between 74.5 and 79 eV is put down to Cu 3p up to the
+upper value; only what is left over is reported as missing. The Al range counts everything that is not Cu 3p as Al.
