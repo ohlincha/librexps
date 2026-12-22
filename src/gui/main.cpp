@@ -5,6 +5,7 @@
 #include <QApplication>
 #include "app/plot.h"
 
+#include <QDialog>
 #include <QIcon>
 #include <QMouseEvent>
 #include <QListWidget>
@@ -19,7 +20,8 @@ int main(int argc, char **argv) {
     Theme::apply(&app, Theme::saved("LIBREXPS_THEME"));
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/icon.png")));
     MainWindow w;
-    w.resize(1536, 864);
+    const QStringList size = qEnvironmentVariable("LIBREXPS_SIZE", "1536x864").split(QLatin1Char('x'));
+    w.resize(size.value(0).toInt(), size.value(1).toInt());
     w.show();
     if (app.arguments().size() > 1) w.openFiles(app.arguments().mid(1));
     if (qEnvironmentVariableIsSet("LIBREXPS_MODE"))
@@ -42,7 +44,13 @@ int main(int argc, char **argv) {
         const int tab = shot.section(',', 2, 2).isEmpty() ? -1 : shot.section(',', 2, 2).toInt();
         if (tab >= 0) QTimer::singleShot(500, &w, [&w, tab] { if (auto *t = w.findChild<QTabBar *>()) t->setCurrentIndex(tab); });
         QTimer::singleShot(int(1000 * (shot.section(',', 1, 1).isEmpty() ? 2 : shot.section(',', 1, 1).toDouble())), &w, [&w, shot] {
-            w.grab().save(shot.section(',', 0, 0));
+            QWidget *top = &w;   // LIBREXPS_DETAILS=PLACE: the Details page instead
+            if (qEnvironmentVariableIsSet("LIBREXPS_DETAILS")) {
+                w.showDetails(qEnvironmentVariable("LIBREXPS_DETAILS"));
+                if (auto *d = w.findChild<QDialog *>()) top = d;
+                QApplication::processEvents();
+            }
+            top->grab().save(shot.section(',', 0, 0));
             QApplication::quit();
         });
     }

@@ -16,7 +16,7 @@ struct Mark {
     QString line;                    // region or line ("Li 1s")
     QString component, partner;      // component; what it may be a copy of (draw the arrow partner -> component)
     double distance = NAN;           // eV between the two
-    double from = NAN, to = NAN;     // energy band of an overlap (eV)
+    double from = NAN, to = NAN;     // energy band of an overlap, or of a line in the survey (eV)
     QString element, text, details, topic;   // topic: Help section
 };
 struct TotalRow {

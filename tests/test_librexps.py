@@ -907,5 +907,20 @@ class SpeciesLinks(Base):
         self.assertNotIn("LiF", out)
 
 
+@unittest.skipUnless(os.environ.get("LIBREXPS_WINDOWTEST"), "needs LIBREXPS_WINDOWTEST")
+class Window(Answers):
+    """the window's rules, offscreen (tests/window_test.cpp)"""
+    def test_window(self):
+        import subprocess
+        self.ask(self.clean(), survey(self.COMMON, ["C 1s"]), name="clean.xlsx")
+        self.ask(self.laddered(), survey(self.COMMON + self.FE + [(55.5, 3.0, 400)], ["C 1s", "Fe traces + Cu LMM"], steps=[(709, 300)]), name="ladder.xlsx")
+        r = subprocess.run([os.environ["LIBREXPS_WINDOWTEST"], self.d], capture_output=True, encoding="utf-8", env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+for _n in [n for n in dir(Window) if n.startswith("test_") and n != "test_window"]:
+    setattr(Window, _n, None)   # only the helpers of Answers, not its tests again
+
+
 if __name__ == "__main__":
     unittest.main()

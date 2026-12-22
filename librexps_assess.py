@@ -283,7 +283,8 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
         big = e >= 2 if e is not None else not trace
         eff = 0.0 if not big else e if e is not None else 1.0
         lev = "check"
-        mark("survey", lev, l, words, details, "overlap" if el in causes_missing else "survey", element=el)
+        mark("survey", lev, l, words, details, "overlap" if el in causes_missing else "survey", element=el,
+             **next(({"from": k[1], "to": k[2]} for k in SURVEY if k[0] == l), {}))
         row(l, lev, {"seen": f"Not measured: seen in the survey{f', {amount}' if amount else ''}.", "maybe": f"Not measured: may be in the survey{f', {amount}' if amount else ''}.",
                      "label": "Not measured: labelled in the survey, signal not clear."}[how], details, "survey", eff if how != "maybe" or el in labelled else 0.0,
             f"{el} was not measured but {'is seen' if how == 'seen' else 'may be' if how == 'maybe' else 'is labelled'} in the survey"
@@ -443,7 +444,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
             groups.setdefault(p, []).append(line)   # one phrase per kind, with its lines
         ph = [p.replace("{}", join(v)) for p, v in groups.items()] + extra
         if len(ph) > 3:
-            ph = ph[:2] + ["other marks on the lines"]
+            ph = ph[:2] + ["more in Details"]
         band = [m for m in marks if m["place"] == "band"]
         if not ph and band:
             ph = [f"part of {band[0]['line']} may be {NAMES[band[0]['element']]}"]

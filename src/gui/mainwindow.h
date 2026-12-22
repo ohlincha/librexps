@@ -2,6 +2,7 @@
 #include "core/model.h"
 #include "core/summary.h"
 #include "core/species.h"
+#include "core/assess.h"
 
 #include <QMainWindow>
 
@@ -16,14 +17,17 @@ class QDialog;
 class QComboBox;
 class QAction;
 class QStackedWidget;
+class QFrame;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     MainWindow();
     void openFiles(const QStringList &paths);
+    void showDetails(const QString &anchor);   // everything about the sample, at a line or component
 
 protected:
+    void changeEvent(QEvent *e) override;   // another theme: draw again
     void dragEnterEvent(QDragEnterEvent *e) override;
     void dropEvent(QDropEvent *e) override;
 
@@ -34,7 +38,9 @@ private:
     void showSample(int k);   // its regions as tabs
     void showRegion(int k);
     void clearAll();
-    void updateSummary();
+    void showSurvey();        // the last tab, when the files have one
+    void updateAnswers();
+    void fillCompare();
     void about();
     void showHelp(const QString &topic);   // Help ▸ What the findings mean, at a topic
     void showMode();          // the centre for the mode chosen on the left
@@ -47,6 +53,8 @@ private:
     QVector<xps::Sample> samples_;
     QVector<xps::Finding> across_;
     QVector<xps::TableMatch> tables_;
+    QVector<xps::Assessment> assessed_;              // per sample: the answers and the marks
+    QStringList notLearned_;                         // amounts too doubtful to learn factors from
     QVector<xps::RsfEstimate> estimate_;
     QVector<xps::SpeciesReport> species_;            // per sample
     QVector<QVector<xps::Assigned>> assigned_;       // per sample: every component with its likely species
@@ -63,12 +71,16 @@ private:
     QListWidget *modes_ = nullptr;
     QComboBox *sample_ = nullptr;
     QPushButton *open_ = nullptr, *clear_ = nullptr, *again_ = nullptr;
-    QLabel *verdict_ = nullptr, *status_ = nullptr;
-    QTextBrowser *summary_ = nullptr;
+    QLabel *status_ = nullptr;
+    QWidget *answers_ = nullptr, *factors_ = nullptr;
+    QFrame *answerBox_[2] = {};
+    QLabel *answerWord_[2] = {}, *answerText_[2] = {}, *todo_ = nullptr, *checked_ = nullptr, *lineNote_ = nullptr;
+    QPushButton *copyTable_ = nullptr;
+    QDialog *details_ = nullptr;
+    QTextBrowser *detailsText_ = nullptr;
     QString rsfLabel() const;
-    QString compareText() const;   // the factors actually in use, for the report and the status line
+   // the factors actually in use, for the report and the status line
     QTabBar *tabs_ = nullptr;
     Plot *plot_ = nullptr, *resid_ = nullptr;
     QTableWidget *table_ = nullptr;
-    QTextBrowser *findings_ = nullptr;
 };

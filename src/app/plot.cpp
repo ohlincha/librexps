@@ -60,6 +60,7 @@ void Plot::setXCategories(const QStringList &c) {
 }
 void Plot::clear() {
     m_s.clear();
+    m_notes.clear();
     update();
 }
 
@@ -165,6 +166,8 @@ void Plot::boundsFree() {
         a -= m_logX ? 0 : px, b += m_logX ? 0 : px;
         c -= py, d += py;
     }
+    // room above the data for the arrows and the words
+    if (std::any_of(m_notes.cbegin(), m_notes.cend(), [](const Note &n) { return n.kind != Note::Band; })) d += 0.3 * (d - c);
     m_x0 = a;
     m_x1 = b;
     m_y0 = c;
@@ -378,6 +381,12 @@ void Plot::paintEvent(QPaintEvent *) {
         return;
     }
     p.setClipRect(r.adjusted(-5, -5, 5, 5));
+    for (const Note &n : m_notes)
+        if (n.kind == Note::Band) {
+            QColor c = n.color;
+            c.setAlpha(38);
+            p.fillRect(QRectF(QPointF(px(n.from.x()), r.top()), QPointF(px(n.to.x()), r.bottom())).normalized().intersected(r), c);
+        }
     const QColor bad(200, 30, 30);
     for (const Series &s : m_s) {
         if (s.line && s.pts.size() > 1) {
@@ -392,7 +401,12 @@ void Plot::paintEvent(QPaintEvent *) {
                 if (!started) path.moveTo(z), started = true;
                 else path.lineTo(z);
             }
-            p.setPen(QPen(s.color, 2));
+            p.setPen(s.dashed ? QPen(s.color, 2, Qt::CustomDashLine) : QPen(s.color, 2));
+            if (s.dashed) {
+                QPen d = p.pen();
+                d.setDashPattern({4, 3});
+                p.setPen(d);
+            }
             p.setBrush(Qt::NoBrush);
             p.drawPath(path);
         }
@@ -548,6 +562,7 @@ void Plot::paintEvent(QPaintEvent *) {
         const int room = std::max(20, int(r.right()) - (lx + 24) - 4);
         p.drawText(lx + 24, ly + 19, p.fontMetrics().elidedText(s.label, Qt::ElideRight, room));
     }
+    drawNotes(p, r, lw > 0 ? QRectF(lo.x(), lo.y(), lw - 6, 8 + 22 * rows) : QRectF());
     // readout
     if (r.contains(m_mouse)) {
         double best = 30;
@@ -645,6 +660,163 @@ void Plot::zoomTo(double x0, double x1, double y0, double y1) {
     update();
 }
 
+QString Plot::noteAt(const QPointF &q) const {
+    for (int k = int(m_noteHits.size()) - 1; k >= 0; --k)   // labels and arrows lie over the bands
+        if (m_noteHits[k].first.contains(q)) return m_noteHits[k].second;
+    return QString();
+}
+
+void Plot::drawNotes(QPainter &p, const QRectF &r, const QRectF &legend) {
+    m_noteRects.clear();
+    m_noteHits.clear();
+    if (m_notes.isEmpty()) return;
+    // how much is drawn in each 6 px cell, summed from the top left, so any rectangle is counted at once
+    const double cell = 6;
+    const int nx = int(r.width() / cell) + 2, ny = int(r.height() / cell) + 2;
+    QVector<int> used((nx + 1) * (ny + 1), 0);
+    auto dot = [&](const QPointF &z) {
+        const int i = int((z.x() - r.left()) / cell), j = int((z.y() - r.top()) / cell);
+        if (i >= 0 && j >= 0 && i < nx && j < ny) used[(j + 1) * (nx + 1) + i + 1] = 1;
+    };
+    for (const Series &s : m_s) {
+        QPointF prev;
+        bool have = false;
+        for (const QPointF &q : s.pts) {
+            if (!usable(q, s.rightAxis)) { have = false; continue; }
+            const QPointF z(px(q.x()), py(q.y(), s.rightAxis));
+            const int n = have && s.line ? std::clamp(int(QLineF(prev, z).length() / 4), 1, 200) : 1;
+            for (int k = 1; k <= n; ++k) dot(n == 1 ? z : prev + (z - prev) * (double(k) / n));
+            prev = z, have = true;
+        }
+    }
+    QVector<QRectF> taken;   // nothing else may be written there
+    if (!legend.isNull()) taken << legend;
+    if (m_view) taken << m_resetRect.adjusted(-4, -4, 4, 4);
+    auto isFree = [&](const QRectF &b) {
+        return r.adjusted(2, 2, -2, -2).contains(b) && std::none_of(taken.cbegin(), taken.cend(), [&](const QRectF &t) { return t.intersects(b); });
+    };
+    p.save();
+    p.setClipRect(r);
+    p.setBrush(Qt::NoBrush);
+    auto hit = [&](const QPainterPath &path, const QString &id) { if (!id.isEmpty()) m_noteHits << qMakePair(path, id); };
+    for (const Note &n : m_notes)
+        if (n.kind == Note::Band) {
+            QPainterPath b;
+            b.addRect(QRectF(QPointF(px(n.from.x()), r.top()), QPointF(px(n.to.x()), r.bottom())).normalized().intersected(r));
+            hit(b, n.id);
+        }
+    QFont tf = font(), sf = font();
+    tf.setPixelSize(14), tf.setWeight(QFont::DemiBold);
+    sf.setPixelSize(13);
+    struct Tip { QPointF at; QString text; QColor color; };
+    QVector<Tip> tips;
+    for (const Note &n : m_notes) {
+        if (n.kind != Note::Arrow) continue;
+        const QPointF a(px(n.from.x()), py(n.from.y()) - 5), b(px(n.to.x()), py(n.to.y()) - 6);
+        if (!r.contains(a) && !r.contains(b)) continue;
+        const double top = std::max(r.top() + 4, std::min(a.y(), b.y()) - 46);
+        QPainterPath arc(a);
+        arc.cubicTo(QPointF(a.x() + (b.x() - a.x()) * 0.15, top), QPointF(b.x() - (b.x() - a.x()) * 0.15, top), b);
+        p.setPen(QPen(n.color, 2));
+        p.drawPath(arc);
+        const double ang = std::atan2(b.y() - arc.pointAtPercent(0.9).y(), b.x() - arc.pointAtPercent(0.9).x());
+        for (double d : {2.6, -2.6}) p.drawLine(b, b + 10 * QPointF(std::cos(ang + d), std::sin(ang + d)));
+        QPainterPathStroker st;
+        st.setWidth(12);
+        hit(st.createStroke(arc), n.id);
+        for (int k = 0; k <= 60; ++k) dot(arc.pointAtPercent(k / 60.0));
+        tips << Tip{arc.pointAtPercent(0.5), n.text, n.color};
+    }
+    QColor back = palette().color(QPalette::Base);
+    back.setAlphaF(0.88);
+    p.setFont(sf);
+    for (const Tip &t : tips) {   // the distance at the top of its arrow; left out when there is no room (the table has it)
+        const QSizeF size(p.fontMetrics().horizontalAdvance(t.text) + 6, 17);
+        for (double up : {20.0, 37.0, 54.0}) {
+            const QRectF b(QPointF(t.at.x() - size.width() / 2, t.at.y() - up), size);
+            if (!isFree(b)) continue;
+            p.fillRect(b, back);
+            p.setPen(t.color);
+            p.drawText(b, Qt::AlignCenter, t.text);
+            taken << b;
+            m_noteRects << qMakePair(b, t.text);
+            break;
+        }
+    }
+    for (int j = 1; j <= ny; ++j)
+        for (int i = 1; i <= nx; ++i) used[j * (nx + 1) + i] += used[(j - 1) * (nx + 1) + i] + used[j * (nx + 1) + i - 1] - used[(j - 1) * (nx + 1) + i - 1];
+    auto covered = [&](const QRectF &b) {
+        const int i0 = std::clamp(int((b.left() - r.left()) / cell), 0, nx), i1 = std::clamp(int((b.right() - r.left()) / cell) + 1, 0, nx);
+        const int j0 = std::clamp(int((b.top() - r.top()) / cell), 0, ny), j1 = std::clamp(int((b.bottom() - r.top()) / cell) + 1, 0, ny);
+        return used[j1 * (nx + 1) + i1] - used[j0 * (nx + 1) + i1] - used[j1 * (nx + 1) + i0] + used[j0 * (nx + 1) + i0];
+    };
+    auto onBand = [&](const QRectF &b) {   // words over a band read as if they were about it
+        return std::any_of(m_notes.cbegin(), m_notes.cend(), [&](const Note &n) {
+            return n.kind == Note::Band && b.right() > std::min(px(n.from.x()), px(n.to.x())) && b.left() < std::max(px(n.from.x()), px(n.to.x())); });
+    };
+    for (const Note &n : m_notes) {
+        if (n.title.isEmpty()) continue;
+        double x = px(n.from.x()), y = r.top() + 40;
+        double x1 = n.kind == Note::Band ? px(n.to.x()) : x;
+        if (x > x1) std::swap(x, x1);
+        if (x1 < r.left() || x > r.right()) continue;   // zoomed away from it
+        if (n.kind == Note::Point) {   // the data there
+            double best = 1e9;
+            for (const Series &s : m_s)
+                if (s.markers || s.line)
+                    for (const QPointF &q : s.pts)
+                        if (usable(q) && std::abs(q.x() - n.from.x()) < best) best = std::abs(q.x() - n.from.x()), y = py(q.y());
+        } else if (n.kind == Note::Label) y = py(n.from.y());
+        const QFontMetrics fm(tf), fs(sf);
+        QRectF spot;
+        QSizeF ts, ss;
+        double cost = 1e18;
+        for (double w : {260.0, 190.0, 130.0}) {
+            w = std::min(w, r.width() - 24);
+            ts = QSizeF(fm.boundingRect(QRect(0, 0, int(w), 999), Qt::TextWordWrap, n.title).size());
+            ss = n.text.isEmpty() ? QSizeF(0, 0) : QSizeF(fs.boundingRect(QRect(0, 0, int(w), 999), Qt::TextWordWrap, n.text).size());
+            const QSizeF size(std::max(ts.width(), ss.width()) + 14, ts.height() + ss.height() + 8);
+            for (double cy = r.top() + 4; cy + size.height() < r.bottom() - 2; cy += 6)
+                for (double cx = r.left() + 4; cx + size.width() < r.right() - 2; cx += 6) {
+                    const QRectF b(QPointF(cx, cy), size);
+                    if (!isFree(b)) continue;
+                    const double dx = std::max({0.0, x - b.right(), b.left() - x1}), dy = std::max({0.0, y - b.bottom(), b.top() - y});
+                    const double c = 60.0 * covered(b) + 1.0 * dx + 0.6 * dy + (n.kind == Note::Point && std::hypot(dx, dy) < 26 ? 200 : 0) + (w < 200 ? 30 : 0)
+                        + (n.kind == Note::Band ? 0.5 * std::abs(b.center().x() - (x + x1) / 2) : 0) + (n.kind == Note::Label && onBand(b) ? 150 : 0);
+                    if (c < cost) cost = c, spot = b;
+                }
+            if (!spot.isNull() && cost < 300) break;   // else try narrower
+        }
+        if (spot.isNull()) continue;   // no room at all: the words also stand under the plot
+        if (n.kind == Note::Point) {
+            const QPointF at(x, y), near(std::clamp(x, spot.left(), spot.right()), std::clamp(y, spot.top(), spot.bottom()));
+            const QLineF l(near, at);
+            if (l.length() > 14) {
+                const QPointF tip = at - (at - near) * (7 / l.length());
+                p.setPen(QPen(n.color, 2));
+                p.drawLine(near, tip);
+                const double ang = std::atan2(tip.y() - near.y(), tip.x() - near.x());
+                for (double d : {2.6, -2.6}) p.drawLine(tip, tip + 9 * QPointF(std::cos(ang + d), std::sin(ang + d)));
+            }
+        }
+        p.fillRect(spot, back);
+        p.setFont(tf);
+        p.setPen(n.color);
+        const QRectF in = spot.adjusted(7, 4, -5, 0);
+        p.drawText(in, Qt::TextWordWrap, n.title);
+        p.setFont(sf);
+        p.setPen(palette().color(QPalette::Text));
+        p.drawText(in.translated(0, ts.height()), Qt::TextWordWrap, n.text);
+        taken << spot;
+        m_noteRects << qMakePair(spot, n.title);
+        QPainterPath b;
+        b.addRect(spot);
+        hit(b, n.id);
+    }
+    p.restore();
+    p.setFont(font());
+}
+
 void Plot::mousePressEvent(QMouseEvent *e) {
     if (m_interactive && e->button() == Qt::LeftButton && m_view && m_resetRect.contains(e->position())) {
         resetView();
@@ -659,7 +831,7 @@ void Plot::mousePressEvent(QMouseEvent *e) {
     }
     if (m_interactive && e->button() == Qt::LeftButton && area().contains(e->position())) {
         m_dragging = true;
-        m_mouse = e->position();
+        m_pressed = m_mouse = e->position();
         setCursor(Qt::ClosedHandCursor);
     } else {
         QWidget::mousePressEvent(e);
@@ -667,6 +839,8 @@ void Plot::mousePressEvent(QMouseEvent *e) {
 }
 
 void Plot::mouseReleaseEvent(QMouseEvent *e) {
+    if (e->button() == Qt::LeftButton && m_dragging && (e->position() - m_pressed).manhattanLength() < 4)
+        if (const QString id = noteAt(e->position()); !id.isEmpty()) emit noteClicked(id);
     if (m_boxing) {
         m_boxing = false;
         unsetCursor();

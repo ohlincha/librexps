@@ -2,6 +2,7 @@
 // An x-y plot (QPainter): series of markers and/or lines, log axes, equal scaling (Nyquist), points marked as
 // failing a check (a red ring), and a readout of the point under the mouse.
 #include <QColor>
+#include <QPainterPath>
 #include <QPointF>
 #include <QVector>
 #include <QWidget>
@@ -14,7 +15,7 @@ public:
     struct Series {
         QVector<QPointF> pts;
         QColor color;
-        bool line = false, markers = true;
+        bool line = false, markers = true, dashed = false;
         QString label;
         QVector<bool> flagged;   // per point: ringed in red
         QVector<bool> faded;     // per point: drawn faint (outside the range used)
@@ -25,6 +26,16 @@ public:
         bool rightAxis = false;  // use the secondary vertical scale
         QVector<QColor> pointColor;   // per point: its own colour (e.g. a gradient by order); empty: the series colour
     };
+    // what a check says about a place in the plot; a click on it emits noteClicked(id). Labels are placed where they cover
+    // the least data, never over each other or the legend, and wrap inside a narrow plot.
+    struct Note {
+        enum Kind { Band, Arrow, Point, Label } kind = Label;   // shaded x range; from -> to; a pointer at the data near from.x; text only
+        QPointF from, to;
+        QColor color;
+        QString title, text, id;   // the arrow's text (its distance) stands at its top
+    };
+    void setNotes(const QVector<Note> &n) { m_notes = n; update(); }
+    QVector<QPair<QRectF, QString>> noteRects() const { return m_noteRects; }   // the labels as drawn, with their text (tests)
     explicit Plot(QWidget *parent = nullptr);
     void setSeries(const QVector<Series> &s);
     void setRightLabel(const QString &label);
@@ -57,6 +68,7 @@ public:
     QSize minimumSizeHint() const override { return {300, 200}; }
 
 signals:
+    void noteClicked(const QString &id);
     void xRangeChanged(double lo, double hi);   // the x axis as drawn (data units)
 
 protected:
@@ -86,7 +98,13 @@ private:
         double rightLo, rightHi;
     };
     void anchorView();
+    void drawNotes(QPainter &p, const QRectF &r, const QRectF &legend);
+    QString noteAt(const QPointF &p) const;
     QVector<Series> m_s;
+    QVector<Note> m_notes;
+    QVector<QPair<QRectF, QString>> m_noteRects;
+    QVector<QPair<QPainterPath, QString>> m_noteHits;   // where a click counts
+    QPointF m_pressed;
     bool m_latestOn = false, m_latestRight = false;
     QPointF m_latest;
     QStringList m_cat;

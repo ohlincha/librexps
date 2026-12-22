@@ -309,7 +309,9 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
             + (!rival.isEmpty() && how == Seen ? " Lines of " + join(rival) + " lie there too, so it may be less." : S())
             + (el == "Li" ? " Lithium gives a very weak signal, so even a small peak can be a lot of lithium." : "") + "\nWhat to do: Measure " + l + ".";
         const bool big = hasE ? e >= 2 : !labelled.value(el).contains("trace");
-        mark("survey", Level::Check, l, words, details, causesMissing.contains(el) ? "overlap" : "survey").element = el;
+        Mark &m = mark("survey", Level::Check, l, words, details, causesMissing.contains(el) ? "overlap" : "survey");
+        m.element = el;
+        for (const Look &k : looks) if (l == QLatin1String(k.line)) m.from = k.lo, m.to = k.hi;   // where to look in the survey
         const S tail = amount.isEmpty() ? S() : ", " + amount;
         row(l, Level::Check, how == Seen ? "Not measured: seen in the survey" + tail + "." : how == Maybe ? "Not measured: may be in the survey" + tail + "."
                 : S("Not measured: labelled in the survey, signal not clear."), details, "survey",
@@ -504,7 +506,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
         }
         for (const S &p : order) ph << S(p).replace("{}", join(groups[p]));
         ph << extra;
-        if (ph.size() > 3) ph = ph.mid(0, 2) << S("other marks on the lines");
+        if (ph.size() > 3) ph = ph.mid(0, 2) << S("more in Details");
         if (ph.isEmpty())
             for (const Mark &m : marks) if (m.place == "band") { ph << "part of " + m.line + " may be " + names()[m.element]; break; }
         A.species = ph.isEmpty() ? Answer{Level::Ok, "No problem found."} : Answer{C, cap(ph.join("; ")) + "."};
