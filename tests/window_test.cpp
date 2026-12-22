@@ -128,7 +128,7 @@ int main(int argc, char **argv) {
     w3.openFiles({dir + "/clean.xlsx"});   // the next opening: its own list
     CHECK(unread && !unread->isVisible());
     // the answers table: the narrow columns narrow, the sentence wide
-    CHECK(page.contains("width='98%'"));
+    CHECK(page.contains("width='90'") && page.contains("width='130'") && !page.contains("width='1%'"));
     std::printf("%s\n", bad ? "FAILED" : "ok");
     return bad != 0;
 }

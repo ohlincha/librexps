@@ -501,7 +501,7 @@ void MainWindow::showNotOpened() {
         for (const QString &f : allNotOpened_ ? *it : it->mid(0, 3)) names << f.toHtmlEscaped();
         more |= it->size() > 3;
         if (it->size() > names.size()) names << QStringLiteral("and %1 more").arg(it->size() - names.size());
-        t += QStringLiteral("<p style='margin:4px 0 0 0'>") + names.join(QStringLiteral(", ")) + QStringLiteral("<br>") + muted(it.key().toHtmlEscaped()) + QStringLiteral("</p>");
+        t += QStringLiteral("<p style='margin:4px 0 0 0'>") + names.join(QStringLiteral(", ")) + QStringLiteral("<br>") + muted((it.key().left(1).toUpper() + it.key().mid(1)).toHtmlEscaped()) + QStringLiteral("</p>");
     }
     const QString link = Theme::current().accent.name();
     if (more) t += QStringLiteral("<p style='margin:4px 0 0 0'><a href='all:' style='color:%1'>%2</a></p>").arg(link, allNotOpened_ ? QStringLiteral("Show fewer") : QStringLiteral("Show all %1").arg(n));
