@@ -33,6 +33,10 @@ struct Assessment {
     QString sample;
     Answer amounts, species;
     QString todo, checked;           // todo: empty when all is well
+    // the composition with overlapping 3p lines taken out of Li 1s, at the low and the high end of their share; each adds to 100
+    struct Overlap { QString line; double low, high, timesLow, timesHigh; };   // share of the Li 1s area, and signal per atom relative to Li 1s, at each end
+    QVector<Overlap> correctedFor;
+    QMap<QString, QPair<double, double>> corrected;   // line -> at.% at the two ends
     QStringList notes;               // seen, but no reason to mark anything: only in the details
     QVector<Mark> marks;
     QVector<TotalRow> totals;        // worst first

@@ -347,7 +347,7 @@ QVector<Part> parts(const Assessment &a, const xps::Sample &s) {
         const bool table = f.topic == QLatin1String("table") || f.topic == QLatin1String("quant");
         (table ? y : z).rows << Row{c(f.where), about(f.what, table ? QString() : f.topic, f.level == xps::Finding::Note ? Level::Ok : Level::Check), c(f.todo)};
     }
-    for (const QString &w : a.notes) z.rows << Row{c(QStringLiteral("Peaks")), about(w, QStringLiteral("charging")), c(QString())};
+    for (const QString &w : a.notes) z.rows << Row{c(QStringLiteral("Peaks")), about(w, w.contains(QStringLiteral("KLL")) ? QStringLiteral("auger") : QStringLiteral("charging")), c(QString())};
     if (!y.rows.isEmpty()) out << y;
     if (!z.rows.isEmpty()) out << z;
     return out;

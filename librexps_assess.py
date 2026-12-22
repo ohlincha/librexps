@@ -126,8 +126,13 @@ class Survey:
         return best
 
 
+def tens(lo, hi):
+    """a share as it is said: outward to whole tens of a percent"""
+    return math.floor(10 * lo + 1e-9) * 10, math.ceil(10 * min(hi, 1.0) - 1e-9) * 10
+
+
 def percent_range(lo, hi):
-    a, b = math.floor(10 * lo + 1e-9) * 10, math.ceil(10 * min(hi, 1.0) - 1e-9) * 10
+    a, b = tens(lo, hi)
     if a >= 90:
         return "most or all"
     if a < 10:
@@ -218,7 +223,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
     # lines of one element under another's
     unknown_overlap, present = [], measured | set(labelled) | {e for e, v in seen.items() if v[1] != "label"}
     regs = {r.name: r for r in first}
-    causes_missing = set()
+    causes_missing, taken = set(), []   # taken: (element, its 3p line, main line, shares at the two ends, signal per atom relative to Li 1s at each)
     for (el, line), (other, b0, b1) in BANDS.items():
         r = regs.get(line)
         if not r or not r.fitted or not fit.get(line):
@@ -246,6 +251,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
                     how = f"{main} in the survey"
         if share:
             rng = percent_range(*share)
+            taken.append((el, other, main, [q / 100 if q >= 10 else 0.0 for q in tens(*share)], [r * rsf[main] / rsf[line] for r in (r0, r1)], share[1] > 0.05))
             details = (f"{other} lies at {b0:.0f}–{b1:.0f} eV. From {how}, {el} can make up {rng} of the {line} signal. This is an estimate: "
                        f"{other} is {100 * r0:.0f}–{100 * r1:.0f} % as strong as {main} (Scofield, J. Electron Spectrosc. Relat. Phenom. 8 (1976) 129; "
                        "the upper value allows for the greater escape depth), and a thin layer on top would raise the share. "
@@ -281,6 +287,20 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
             f"measure {el} 2p too" if areas.get(el + " 2p", 0) <= 0 and el in SIGMA else f"fit {other} in {line}")
         if el not in measured:
             causes_missing.add(el)
+
+    # the composition with the overlapping 3p lines taken out of Li 1s, at the two ends of the shares: each end adds to 100
+    ends, counts = {}, [q for q in taken if q[5]]
+    if counts and (li := at.get("Li 1s") or 0.0) > 0:
+        for k in (0, 1):
+            much = max(1.0, sum(q[3][k] for q in counts))   # no more than the whole line
+            comp = {l: v for l, v in at.items() if v is not None}
+            comp["Li 1s"] = li * (1 - sum(q[3][k] for q in counts) / much)
+            for el, _, main, s, t, _ in counts:
+                if not areas.get(main, 0) > 0:   # not acquired: its atoms, from the share and the signal per atom
+                    comp[main] = s[k] / much * li / t[k]
+            whole = sum(comp.values())
+            for l, v in comp.items():
+                ends.setdefault(l, []).append(100 * v / whole)
 
     for el in sorted(seen):
         l, how, rival = seen[el]
@@ -528,7 +548,8 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
     place = ["sample", "line", "component", "band", "total", "survey"]
     marks.sort(key=lambda m: (place.index(m["place"]), m["line"]))
     return {"sample": sample, "amounts": {"level": amounts[0], "text": amounts[1]}, "species": {"level": species[0], "text": species[1]}, "todo": todo,
-            "checked": checked, "notes": notes, "marks": marks, "totals": [{k: r[k] for k in ("line", "at", "table", "level", "text", "details", "topic")} for r in total_rows]}
+            "checked": checked, "notes": notes, "marks": marks, "corrected_for": [{"line": q[1], "shares": q[3], "times": q[4]} for q in counts] if ends else [],
+            "corrected": ends, "totals": [{k: r[k] for k in ("line", "at", "table", "level", "text", "details", "topic")} for r in total_rows]}
 
 
 def loud(text):

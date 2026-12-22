@@ -120,8 +120,11 @@ struct Survey {
     }
 };
 
+QPair<int, int> tens(double lo, double hi) {   // a share as it is said: outward to whole tens of a percent
+    return {int(std::floor(10 * lo + 1e-9)) * 10, int(std::ceil(10 * std::min(hi, 1.0) - 1e-9)) * 10};
+}
 S percentRange(double lo, double hi) {
-    const int a = int(std::floor(10 * lo + 1e-9)) * 10, b = int(std::ceil(10 * std::min(hi, 1.0) - 1e-9)) * 10;
+    const auto [a, b] = tens(lo, hi);
     if (a >= 90) return "most or all";
     if (a < 10) return b >= 100 ? S("up to all") : S("up to about %1 %").arg(b);
     return b >= 100 ? S("about %1 % or more").arg(a) : S("about %1–%2 %").arg(a).arg(b);
@@ -239,6 +242,8 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
     // lines of one element under another's
     QStringList unknownOverlap;
     QSet<S> present = measured, causesMissing;
+    struct Taken { S el, other, main; double s[2], t[2]; bool counts; };
+    QVector<Taken> taken;   // the shares of the Li 1s area at the two ends, and the 3p signal per atom relative to Li 1s at each
     for (const S &el : labelled.keys()) present << el;
     for (auto it = seen.cbegin(); it != seen.cend(); ++it) if (it.value().how != Label) present << it.key();
     for (const Band &b : bands) {
@@ -275,6 +280,9 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
         const S where = other + " lies at " + f0(b.b0) + "–" + f0(b.b1) + " eV. ";
         if (share) {
             rng = percentRange(s0, s1);
+            const double scale = factors[main] / factors[line];
+            const auto e = tens(s0, s1);
+            taken << Taken{el, other, main, {e.first >= 10 ? e.first / 100.0 : 0.0, e.second >= 10 ? e.second / 100.0 : 0.0}, {r0 * scale, r1 * scale}, s1 > 0.05};
             details = where + "From " + how + ", " + el + " can make up " + rng + " of the " + line + " signal. This is an estimate: " + other + " is " + f0(100 * r0) + "–" + f0(100 * r1)
                 + " % as strong as " + main + " (Scofield, J. Electron Spectrosc. Relat. Phenom. 8 (1976) 129; the upper value allows for the greater escape depth), and a thin layer on top would raise the share. "
                 + (sf.rival.isEmpty() ? S() : "Lines of " + join(sf.rival) + " lie under " + main + " in the survey, which makes the highest value too high. ")
@@ -305,6 +313,24 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
             !hasMain && known ? "measure " + main + " too" : "fit " + other + " in " + line);
         if (!measured.contains(el)) causesMissing << el;
     }
+    // the composition with the overlapping 3p lines taken out of Li 1s, at the two ends of the shares: each end adds to 100
+    QMap<S, QPair<double, double>> ends;
+    taken.removeIf([](const Taken &q) { return !q.counts; });
+    const double li = std::isfinite(at.value("Li 1s")) ? at.value("Li 1s") : 0;
+    if (!taken.isEmpty() && li > 0)
+        for (int k = 0; k < 2; ++k) {
+            double sum = 0, whole = 0;
+            for (const Taken &q : taken) sum += q.s[k];
+            const double much = std::max(1.0, sum);   // no more than the whole line
+            QMap<S, double> comp;
+            for (auto it = at.cbegin(); it != at.cend(); ++it) if (std::isfinite(it.value())) comp[it.key()] = it.value();
+            comp["Li 1s"] = li * (1 - sum / much);
+            for (const Taken &q : taken) if (!(areas.value(q.main) > 0)) comp[q.main] = q.s[k] / much * li / q.t[k];   // not acquired: its atoms, from the share and the signal per atom
+            for (double v : comp) whole += v;
+            for (auto it = comp.cbegin(); it != comp.cend(); ++it) (k ? ends[it.key()].second : ends[it.key()].first) = 100 * it.value() / whole;
+        }
+    A.corrected = ends;
+    if (!ends.isEmpty()) for (const Taken &q : taken) A.correctedFor << Assessment::Overlap{q.other, q.s[0], q.s[1], q.t[0], q.t[1]};
     for (auto it = seen.cbegin(); it != seen.cend(); ++it) {
         const S el = it.key(), l = it.value().line;
         const How how = it.value().how;
@@ -650,7 +676,11 @@ QJsonObject toJson(const Assessment &a) {
                           {"other", m.other}, {"share", m.share}, {"basis", m.basis}, {"todo", m.todo}};
     for (const TotalRow &r : a.totals)
         ts << QJsonObject{{"line", r.line}, {"at", n(r.at)}, {"table", n(r.table)}, {"level", lev(r.level)}, {"text", r.text}, {"details", r.details}, {"topic", r.topic}};
-    return {{"sample", a.sample}, {"amounts", QJsonObject{{"level", lev(a.amounts.level)}, {"text", a.amounts.text}}},
+    QJsonArray over;
+    for (const auto &q : a.correctedFor) over << QJsonObject{{"line", q.line}, {"shares", QJsonArray{q.low, q.high}}, {"times", QJsonArray{q.timesLow, q.timesHigh}}};
+    QJsonObject ends;
+    for (auto it = a.corrected.cbegin(); it != a.corrected.cend(); ++it) ends[it.key()] = QJsonArray{it.value().first, it.value().second};
+    return {{"sample", a.sample}, {"corrected_for", over}, {"corrected", ends}, {"amounts", QJsonObject{{"level", lev(a.amounts.level)}, {"text", a.amounts.text}}},
             {"species", QJsonObject{{"level", lev(a.species.level)}, {"text", a.species.text}}}, {"todo", a.todo}, {"checked", a.checked}, {"notes", QJsonArray::fromStringList(a.notes)}, {"marks", ms}, {"totals", ts}};
 }
 

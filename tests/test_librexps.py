@@ -917,6 +917,24 @@ class Answers(Base):
         self.assertEqual(self.row(a, "N 1s")["text"], "N is labelled in the survey, but no clear N peak is seen there.")
         self.assertEqual({m["element"] for m in self.marks(a, "survey")}, {"Fe", "N"})
 
+    def test_corrected_composition(self):
+        """Fe 3p taken out of Li 1s at both ends of its share: each end adds to 100, and share and at.% convert into each other"""
+        a = self.ask({**self.clean(), "Li 1s": spectrum(48, 62, {"Li 1s A": (55.5, 1.5, 300)})}, survey(self.COMMON + self.FE + [(55.5, 3.0, 400)], ["Fe 2p"], steps=[(709, 300)]))
+        q, = a["corrected_for"]
+        r0 = 1.669 / 16.42
+        self.assertEqual(q["line"], "Fe 3p")
+        for k, r in enumerate((r0, r0 * (1431.6 / 775.6) ** 0.75)):
+            end = {l: v[k] for l, v in a["corrected"].items()}
+            self.assertAlmostEqual(sum(end.values()), 100, 6)
+            self.assertAlmostEqual(q["times"][k], r * x.RSF["Fe 2p"] / x.RSF["Li 1s"], 6)
+            li = self.row(a, "Li 1s")["at"]
+            left = end["Li 1s"] / end["C 1s"] * self.row(a, "C 1s")["at"]          # Li on the scale of the total as fitted
+            fe = end["Fe 2p"] / end["C 1s"] * self.row(a, "C 1s")["at"]
+            self.assertAlmostEqual(1 - left / li, q["shares"][k], 6)               # at.% -> share
+            self.assertAlmostEqual(fe * q["times"][k] / li, q["shares"][k], 6)     # the Fe atoms give that share
+        b = self.ask(self.clean(), survey(self.COMMON), name="none.xlsx")
+        self.assertEqual((b["corrected_for"], b["corrected"]), ([], {}))
+
     def test_part_of_a_survey_clears_nothing(self):   # 0-60 eV says nothing about Fe 2p
         whole = survey(self.COMMON)
         a, part, none = (self.ask(self.clean(), q) for q in (whole, ([p for p in whole[0] if p[0] < 60], *whole[1:]), ([], *whole[1:])))
