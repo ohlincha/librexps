@@ -338,7 +338,20 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
         const double net = at.value(orb);
         if (t == "unfitted") {
             if (f.what.startsWith("Measured but")) {
-                row(orb, C, "Not in the percentages: a clear peak that was not fitted.", d, t, 2, orb + " holds a clear peak that was not fitted.", "fit " + orb);
+                double e = 2, whole = 0;   // the size of the peak as this element, in the amounts of the others
+                for (auto it = areas.cbegin(); it != areas.cend(); ++it) if (factors.contains(it.key()) && it.value() > 0) whole += it.value() / factors[it.key()];
+                const Region *r = nullptr;
+                for (const Region &q : smp.regions) if (!r && q.name == f.where) r = &q;
+                const bool known = r && factors.contains(orb) && whole > 0;
+                if (known) {
+                    double a = 0, sum = 0;
+                    int n = 0;
+                    for (const auto &l : r->lumps()) a += l.area;
+                    for (double v : r->trans) if (v > 0) sum += v, ++n;
+                    a = a / (n ? sum / n : 1.0) / factors[orb];
+                    e = 100 * a / (whole + a);
+                }
+                row(orb, C, S("Not in the percentages: a clear peak that was not fitted") + (known && e < 1 ? ", less than 1 at.%." : "."), d, t, e, orb + " holds a clear peak that was not fitted.", "fit " + orb);
                 lines[line] << Q{2, C, "A clear peak here was not fitted.", d, t, "a peak was not fitted in {}"};
                 refit << qMakePair(0, orb);
                 continue;
@@ -415,6 +428,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
         l.sort();
         A.notes << "Some peaks in " + join(l) + " lie about " + f1(lad.mean) + " eV apart. Ordinary chemistry often gives equal distances; uneven charging can do it too.";
     }
+    for (const Finding &f : found) if (f.topic == "auger") A.notes << f.what;
     if (sure)
         for (const S &line : lad.hit)
             for (int i : lad.main[line]) {
@@ -489,7 +503,8 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
         const TotalRow &w = bad[0];
         A.amounts = {w.level == N && w.effect >= 1 ? N : C, w.answer};
         if (w.effect >= 1) A.amounts.text += w.answer.contains("may be in the survey") ? " All percentages would change." : " All percentages are affected.";
-        else if (w.level == N) A.amounts.text += " The other percentages hardly change.";
+        else if (!namesWrong.isEmpty()) A.amounts.text += " The percentages will change when " + join(namesWrong) + (namesWrong.size() > 1 ? " are" : " is") + " known.";
+        else if (w.level == N || w.topic == "unfitted") A.amounts.text += " The other percentages hardly change.";
     }
     if (sure) A.species = {N, "The sample probably charged unevenly: some peaks may be copies of others."};
     else {

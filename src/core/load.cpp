@@ -225,8 +225,43 @@ bool isTextExport(const QString &path) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return false;
     const QString head = QString::fromUtf8(f.readLine(512));
-    return head.startsWith(QLatin1String("Dataset")) && !head.startsWith(QLatin1String("Dataset wide"))
-        && !QFileInfo(path).fileName().contains(QLatin1String("survey"), Qt::CaseInsensitive);
+    return head.startsWith(QLatin1String("Dataset"));
+}
+
+bool isTextSurvey(const QString &path) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return false;
+    const QString head = QString::fromUtf8(f.readLine(512));
+    return head.startsWith(QLatin1String("Dataset"))
+        && (head.startsWith(QLatin1String("Dataset wide")) || QFileInfo(path).fileName().contains(QLatin1String("survey"), Qt::CaseInsensitive));
+}
+
+bool loadTextSurvey(const QString &path, QVector<QPair<double, double>> *survey, QString *error) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        if (error) *error = f.errorString();
+        return false;
+    }
+    int b = -1, y = -1, t = -1;
+    while (!f.atEnd()) {
+        const QStringList c = QString::fromUtf8(f.readLine()).split(QLatin1Char('\t'));
+        if (b < 0) {
+            if (!c[0].startsWith(QLatin1String("Kinetic Energy"))) continue;
+            QStringList cols;
+            for (const QString &q : c) cols << strip(q.trimmed());
+            b = cols.indexOf(QStringLiteral("Binding Energy")), y = cols.indexOf(QStringLiteral("Intensity")), t = cols.indexOf(QStringLiteral("Transmission Value"));
+            if (b < 0 || y < 0) break;
+            continue;
+        }
+        auto num = [&](int k) { bool ok = false; const double v = k < c.size() ? c[k].trimmed().toDouble(&ok) : 0; return ok ? v : NAN; };
+        const double e = num(b), v = num(y), tr = t < 0 ? 1.0 : num(t);
+        if (std::isfinite(e) && std::isfinite(v) && tr > 0) *survey << qMakePair(e, v / tr);
+    }
+    if (b < 0 || y < 0) {
+        if (error) *error = QStringLiteral("no 'Binding Energy' and 'Intensity' columns");
+        return false;
+    }
+    return true;
 }
 
 QStringList expandPaths(const QStringList &paths) {
@@ -300,6 +335,12 @@ QVector<Sample> loadSamples(const QStringList &paths, QStringList *errors) {
         for (const QString &p : groups[full]) {
             Region r;
             QString e;
+            if (isTextSurvey(p)) {
+                if (!s.survey.isEmpty()) continue;
+                if (loadTextSurvey(p, &s.survey, &e)) s.surveyPath = p;
+                else errors->append(QStringLiteral("%1: %2").arg(QFileInfo(p).fileName(), e));
+                continue;
+            }
             if (loadText(p, &r, &e)) rs << r;
             else if (!e.startsWith(QLatin1String("not a region"))) errors->append(QStringLiteral("%1: %2").arg(QFileInfo(p).fileName(), e));
         }
@@ -322,12 +363,15 @@ QVector<Sample> loadSamples(const QStringList &paths, QStringList *errors) {
                         r = again;
                     }
                 }
+            for (auto &q : s.survey) q.first += mid;   // measured scale as well
             for (Region &r : rs)
                 if (!r.hasFit() && r.fromText)
                     for (double &b : r.be) b += mid;
         }
         s.regions = rs;
         if (!rs.isEmpty()) out << s;
+        else if (!s.surveyPath.isEmpty())
+            errors->append(QStringLiteral("%1: a survey without the measured lines. Open it together with the sample's regions").arg(QFileInfo(s.surveyPath).fileName()));
     }
     return out;
 }

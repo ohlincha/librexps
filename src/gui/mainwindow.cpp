@@ -404,7 +404,7 @@ void MainWindow::openFiles(const QStringList &paths) {
             if (std::any_of(fresh.cbegin(), fresh.cend(), [&](const QString &f) { return e.startsWith(QFileInfo(f).fileName()); })) notes << QStringLiteral("Not read: %1").arg(e);
         for (const QString &f : opened) {   // opened, but nothing of it is shown and no reason was given
             const bool shown = tables.contains(f) || std::any_of(samples_.cbegin(), samples_.cend(), [&](const xps::Sample &q) {
-                return std::any_of(q.regions.cbegin(), q.regions.cend(), [&](const xps::Region &r) { return r.path == f; }) || q.file == QFileInfo(f).fileName(); });
+                return std::any_of(q.regions.cbegin(), q.regions.cend(), [&](const xps::Region &r) { return r.path == f; }) || q.surveyPath == f || q.file == QFileInfo(f).fileName(); });
             if (shown || std::any_of(errors.cbegin(), errors.cend(), [&](const QString &e) { return e.startsWith(QFileInfo(f).fileName()); })) continue;
             refused << f;
             paths_.removeAll(f);

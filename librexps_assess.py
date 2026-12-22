@@ -29,7 +29,7 @@ LADDER_TODO = "Measure the sample again, with the charge neutraliser on"
 
 def topic(what):
     """the Help section of a finding, from its words (the C++ engine stores it)"""
-    for t, keys in (("charging", ("Laddering due", "Possible laddering", "are corrected by different", "move together")),
+    for t, keys in (("auger", ("Na KLL (Auger)",)), ("charging", ("Laddering due", "Possible laddering", "are corrected by different", "move together")),
                     ("notchecked", ("Not checked:", "Not read:", "Fewer than 5 points")), ("unfitted", ("is not fitted (at", "Measured but not fitted")),
                     ("edge", ("at the edge of the fitted window",)), ("components", ("Too many components",)),
                     ("doublets", ("Doublets fitted wrongly",)), ("residual", ("Residual ",)), ("weak", ("Weak signal",)),
@@ -307,7 +307,15 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
         net = max(at.get(orb) or 0, 0)
         if t == "unfitted":
             if "Measured but" in what:
-                row(orb, "check", "Not in the percentages: a clear peak that was not fitted.", full(f), t, 2.0, f"{orb} holds a clear peak that was not fitted.", f"fit {orb}")
+                # the size of the peak as this element, in the amounts of the others
+                r, e = next((q for q in regions if q.name == where), None), None
+                whole = sum(a / rsf[l] for l, a in areas.items() if l in rsf and a > 0)
+                if r and orb in rsf and whole > 0:
+                    tr = [v for v in (r.trans or []) if v]
+                    a = sum(q[1] for q in r.lumps()) / (sum(tr) / len(tr) if tr else 1.0) / rsf[orb]
+                    e = 100 * a / (whole + a)
+                small = e is not None and e < 1
+                row(orb, "check", "Not in the percentages: a clear peak that was not fitted" + (", less than 1 at.%." if small else "."), full(f), t, e if e is not None else 2.0, f"{orb} holds a clear peak that was not fitted.", f"fit {orb}")
                 lines.setdefault(line, []).append((2, "check", "A clear peak here was not fitted.", full(f), t, "a peak was not fitted in {}"))
                 refit.append((0, orb))
                 continue
@@ -383,6 +391,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
     notes = []
     if lad and not sure:
         notes.append(f"Some peaks in {join(sorted(lad['hit']))} lie about {f1(lad['mean'])} eV apart. Ordinary chemistry often gives equal distances; uneven charging can do it too.")
+    notes += [f[2] for f, t in found if t == "auger"]
     if sure:
         for line in lad["hit"]:
             cs = [c for c in fit[line] if id(c) in lad["ids"]]
@@ -437,7 +446,9 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
         text = w["answer"]
         if w["effect"] >= 1:
             text += " All percentages would change." if "may be in the survey" in text else " All percentages are affected."
-        elif w["level"] == "no":
+        elif names_wrong:
+            text += f" The percentages will change when {join(names_wrong)} {'are' if len(names_wrong) > 1 else 'is'} known."
+        elif w["level"] == "no" or w["topic"] == "unfitted":
             text += " The other percentages hardly change."
         amounts = (level, text)
     if sure:

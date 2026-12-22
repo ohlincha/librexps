@@ -130,6 +130,39 @@ def align(net, env, kmax=60, hint=None):
     return best
 
 
+def text_head(path):
+    """first line of a text export ('Dataset ...'), or ''"""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as h:
+            head = h.readline()
+    except OSError:
+        return ""
+    return head if head.startswith("Dataset") else ""
+
+
+def is_text_survey(path):
+    return bool(text_head(path)) and ("survey" in os.path.basename(path).lower() or text_head(path).startswith("Dataset wide"))
+
+
+def load_text_survey(path):
+    """a survey's text export: (BE as measured, cps ÷ transmission); its background, if any, is not a fit"""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        lines = f.read().splitlines()
+    head = next((k for k, l in enumerate(lines) if l.startswith("Kinetic Energy")), None)
+    cols = [c.replace("(cps)", "").replace("(eV)", "").strip() for c in lines[head].split("\t")] if head is not None else []
+    if "Binding Energy" not in cols or "Intensity" not in cols:
+        raise ValueError("no 'Binding Energy' and 'Intensity' columns")
+    b, y = cols.index("Binding Energy"), cols.index("Intensity")
+    t = cols.index("Transmission Value") if "Transmission Value" in cols else None
+    out = []
+    for l in lines[head + 1:]:
+        row = [finite(v) for v in l.split("\t")]
+        be, v, tr = (row[k] if k is not None and k < len(row) else None for k in (b, y, t))
+        if be is not None and v is not None and (t is None or (tr or 0) > 0):
+            out.append((be, v / tr if t is not None else v))
+    return out
+
+
 def load_text(path, hint=None):
     """the facility's text export, one region per file: 'Dataset Nb 3d:6(sample)', dwell time, sweeps, then columns
     Kinetic Energy, Binding Energy, Intensity(cps), Transmission, Background(cps), components (net), Envelope (net)"""
@@ -200,6 +233,10 @@ def load_text(path, hint=None):
 def load(path, survey=None):
     """regions and survey labels; survey: a list that receives the survey's (BE, cps ÷ transmission)"""
     if not path.lower().endswith((".xlsx", ".xlsm")):
+        if is_text_survey(path):
+            if survey is not None and not survey:
+                survey += load_text_survey(path)
+            return [], []
         r = load_text(path)
         return [r], []
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
@@ -299,7 +336,10 @@ def partners(comps, region):
     return {id(b) for pairs, _ in doublets(comps, region).values() for _, b in pairs}
 
 
-def check_region(r, out):
+NA_KLL = (534.5, 538.5)   # Na KLL (Auger) with Al K-alpha, "about 535 eV" (Thermo Fisher XPS reference pages, O), before charge referencing
+
+
+def check_region(r, out, measured=()):
     comps = [c for c in (r.component(n) for n in r.comps) if c]
     if not r.fitted:
         return comps
@@ -309,6 +349,14 @@ def check_region(r, out):
                     "Remove the empty components or fit them again; they carry no area."))
     net = sum(r.spec[i] - r.bg[i] for i in r.fitted) * r.step
     found = r.lumps()
+    auger = [l for l in found if NA_KLL[0] <= l[0] <= NA_KLL[1]] if base(r.name) == "O 1s" and "Na" in measured and r.has_fit else []
+    if auger and net > 0 and sum(a for _, a, _ in auger) / net > 0.02:
+        out.append(("Note", r.name, f"The peak near {max(auger, key=lambda l: l[1])[0]:.1f} eV is probably Na KLL (Auger), not O. Leaving it out of the O amount is right.",
+                    "Compare it with the Na 1s signal, or fit it as Na KLL; do not name it as an O species."))
+        found = [l for l in found if l not in auger]
+        net -= sum(a for _, a, _ in auger)
+    else:
+        auger = []
     left = sum(a for _, a, _ in found)
     where = ", ".join(f"{b:.1f} eV ({z:.0f}σ)" for b, _, z in sorted(found, key=lambda x: -x[1])[:3])
     if not r.has_fit:
@@ -331,8 +379,9 @@ def check_region(r, out):
                         "Count longer (more sweeps) before fitting; otherwise report it as a trace with one doublet and fixed widths."))
     # reduced χ² with the fit's degrees of freedom (about 3 parameters per component); the residual is reported
     # as a multiple of the counting noise, i.e. sqrt(χ²)
-    dof = max(1, len(r.fitted) - 3 * len(comps))
-    chi = sum((r.spec[i] - r.env[i]) ** 2 / r.sigma(i) ** 2 for i in r.fitted) / dof
+    pts = [i for i in r.fitted if not auger or r.be[i] < NA_KLL[0]]
+    dof = max(1, len(pts) - 3 * len(comps))
+    chi = sum((r.spec[i] - r.env[i]) ** 2 / r.sigma(i) ** 2 for i in pts) / dof
     if chi > 4:
         est = "" if r.exposure else "; noise estimated from cps, the file gives no counting time"
         out.append(("Warning", r.name, f"Residual {chi ** 0.5:.1f}× the counting noise (reduced χ² {chi:.1f}{est}).",
@@ -946,12 +995,7 @@ def expand(paths):
                 if n.lower().endswith((".xlsx", ".xlsm")) and not n.startswith("~$"):
                     out.append(f)
                 elif "." not in n or n.lower().endswith(".txt"):
-                    try:
-                        with open(f, encoding="utf-8", errors="replace") as h:
-                            head = h.readline()
-                    except OSError:
-                        continue
-                    if head.startswith("Dataset") and "survey" not in n.lower() and not head.startswith("Dataset wide"):
+                    if text_head(f):
                         out.append(f)
     return out
 
@@ -994,6 +1038,8 @@ def run(paths, keep=None):
                 continue
             regions += rr
             labels += ll
+        if survey and not regions and not out:
+            out.append(("Stop", os.path.basename(members[0]), "Not read: a survey without the measured lines.", "Open it together with the sample's regions."))
         seen = {}
         for r in regions:   # two exports of one region (or two sheets of one name) stay apart
             seen[r.name] = seen.get(r.name, 0) + 1
@@ -1009,6 +1055,8 @@ def run(paths, keep=None):
                     regions[j] = r2
                     out.append(("Note", r.name, "Fit lined up with the data using the other regions' charge correction "
                                 "(the region alone gives no clear offset).", "Check this region's fit by eye."))
+        if known and any(r.from_text for r in regions):   # a text survey is on the measured scale as well
+            survey = [(b + statistics.median(known), y) for b, y in survey]
         for r in regions:   # an unfitted text export: put it on the sample's corrected scale
             if not r.has_fit and known and r.from_text:
                 r.be = [x + statistics.median(known) for x in r.be]
@@ -1018,7 +1066,7 @@ def run(paths, keep=None):
         fit = {}
         every = {}
         for r in regions:
-            comps = every[r.name] = check_region(r, out)
+            comps = every[r.name] = check_region(r, out, {base(q.name).split()[0] for q in regions})
             if not re.search(r" \(\d+\)$", r.name):   # a repeated scan of a region is not a second region (ladder test)
                 fit[r.name] = comps
         corr = {r.name: r.correction for r in regions if r.correction is not None}

@@ -87,6 +87,22 @@ namespace {
 
 QString f1(double v) { return fixed(v, 1); }
 
+// Na KLL (Auger) with Al Kα, "about 535 eV" (Thermo Fisher XPS reference pages, O), before charge referencing
+constexpr double AugerFrom = 534.5, AugerTo = 538.5;
+bool isAuger(double be) { return be >= AugerFrom && be <= AugerTo; }
+
+void findAuger(QVector<Region> &regions) {
+    const bool na = std::any_of(regions.cbegin(), regions.cend(), [](const Region &r) { return base(r.name).section(' ', 0, 0) == QLatin1String("Na"); });
+    for (Region &r : regions) {
+        r.auger = NAN;
+        if (!na || base(r.name) != QLatin1String("O 1s") || !r.hasFit()) continue;
+        double net = 0, a = 0;
+        for (int i : r.fitted()) net += (r.spec[i] - r.bg[i]) * r.step;
+        for (const auto &l : r.lumps()) if (isAuger(l.be)) a += l.area;
+        if (net > 0 && a / net > 0.02) r.auger = AugerFrom;
+    }
+}
+
 void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Finding> &out) {
     const QVector<int> fit = r.fitted();
     if (fit.isEmpty()) return;
@@ -100,9 +116,22 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
     for (int i : fit) net += r.spec[i] - r.bg[i];
     net *= r.step;
     QVector<Region::Lump> found = r.lumps();
+    std::sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.area > b.area; });
+    if (std::isfinite(r.auger)) {
+        QVector<Region::Lump> rest;
+        double top = NAN;
+        for (const auto &l : found) {
+            if (!isAuger(l.be)) { rest << l; continue; }
+            if (std::isnan(top)) top = l.be;
+            net -= l.area;
+        }
+        add(out, Finding::Note, r.name, QStringLiteral("The peak near %1 eV is probably Na KLL (Auger), not O. Leaving it out of the O amount is right.").arg(f1(top)),
+            QStringLiteral("Compare it with the Na 1s signal, or fit it as Na KLL; do not name it as an O species."),
+            QStringLiteral("Na gives an Auger line on the high-energy side of O 1s when the X-rays are Al Kα."), QStringLiteral("auger"));
+        found = rest;
+    }
     double left = 0;
     for (const auto &l : found) left += l.area;
-    std::sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.area > b.area; });
     QStringList w;
     for (int k = 0; k < std::min(3, int(found.size())); ++k) w << QStringLiteral("%1 eV (%2σ)").arg(f1(found[k].be)).arg(fixed(found[k].z, 0));
     const QString where = w.join(QStringLiteral(", "));
@@ -310,6 +339,7 @@ void checkSample(Sample *s) {
     QVector<Finding> &out = s->findings;
     out.clear();
     QMap<QString, QVector<Component>> fit;
+    findAuger(s->regions);
     for (const QString &k : s->skipped)
         add(out, Finding::Stop, k.section(QStringLiteral(": "), 0, 0), QStringLiteral("Not checked: %1.").arg(k.section(QStringLiteral(": "), 1)),
             QStringLiteral("Export the region again with Spectrum, Background, the components and the Envelope."), QStringLiteral("LibreXPS could not read this region's fit, so nothing about it has been checked."), QStringLiteral("notchecked"));

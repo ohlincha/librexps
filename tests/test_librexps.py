@@ -323,6 +323,49 @@ class TextExport(Base):
         self.assertAlmostEqual(r.correction, 2.5, places=6)
         self.assertAlmostEqual(r.component("C 1s A")["centre"], 284.8, places=6)
 
+    def test_survey_of_its_own(self):
+        # Ca only in the survey file; everything measured 2.5 eV too low
+        a = self.write("T", "C 1s", {"C 1s A": (282.3, 1.2, 3000)}, 2.5)
+        b = self.write("T", "O 1s", {"O 1s A": (529.5, 1.4, 5000)}, 2.5)
+        points, _ = survey([(282.3, 3, 9000), (529.5, 3, 20000), (344.8, 3, 9000), (348.3, 3, 4500)])
+        s = self.path("T_survey")
+        be, y = [q[0] for q in points], [q[1] for q in points]
+        write_text(s, "wide", be, y, [0.0] * len(be), {}, trans=10.0)
+        out = next(f for p, f in x.run([a, b, s]) if p.endswith("T"))
+        self.assertIn("and the survey", out.assessment["checked"])
+        ca = next(r for r in out.assessment["totals"] if r["line"] == "Ca 2p")
+        self.assertIn("seen in the survey", ca["text"])
+        self.has(texts(x.run([s]))["T"], "a survey without the measured lines")
+
+    def test_na_auger_beside_o1s(self):
+        o = {"O 1s A": (529.5, 1.6, 5000), "Na KLL": (533.5, 3.0, 800)}
+        a = self.write("T", "O 1s", o, 2.5, fitted={"O 1s A": o["O 1s A"]})
+        f = next(f for p, f in x.run([a]) if p.endswith("T"))
+        self.has(texts([("T", f)])["T"], "is not fitted (at 53")   # without Na: a missing peak
+        b = self.write("T", "Na 1s", {"Na 1s": (1069.0, 1.6, 5000)}, 2.5)
+        f = next(f for p, f in x.run([a, b]) if p.endswith("T"))
+        self.has(texts([("T", f)])["T"], "probably Na KLL (Auger), not O")
+        self.lacks(texts([("T", f)])["T"], "is not fitted (at")
+        self.assertEqual(next(r for r in f.assessment["totals"] if r["line"] == "O 1s")["level"], "ok")
+
+    def test_small_unfitted_peak_changes_little(self):
+        a = self.write("T", "O 1s", {"O 1s A": (529.5, 1.6, 30000)}, 2.5)
+        be, spec, bg, _ = spectrum(195, 214, {"X": (204.0, 1.5, 100)}, scale=10.0)
+        b = self.path("T_Nb3d")
+        write_text(b, "Nb 3d", be, spec, bg, {}, 0, sweeps=10)
+        out = next(f for p, f in x.run([a, b]) if p.endswith("T")).assessment
+        self.assertIn("hardly change", out["amounts"]["text"])
+        self.assertEqual({r["line"]: r["level"] for r in out["totals"]}, {"Nb 3d": "check", "O 1s": "ok"})
+
+    @unittest.skipUnless(CLI, "needs LIBREXPS_CLI (the C++ engine)")
+    def test_unreadable_files_are_named(self):
+        p = self.path("fit.opju")
+        with open(p, "wb") as f:
+            f.write(b"CPYUA 4.3811 184\n")
+        q = subprocess.run([CLI, "--table", p], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(q.returncode, 1)
+        self.assertIn("fit.opju: an Origin project, not read", q.stderr)
+
     def test_regions_corrected_differently(self):
         a = self.write("T", "C 1s", {"C 1s A": (282.3, 1.2, 3000)}, 2.5)
         b = self.write("T", "O 1s", {"O 1s A": (528.0, 1.4, 5000)}, 3.0)

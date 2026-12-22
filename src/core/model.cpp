@@ -32,8 +32,10 @@ double Region::chi2() const {
     const QVector<int> fit = fitted();
     if (fit.isEmpty()) return NAN;
     double chi = 0;
-    for (int i : fit) chi += (spec[i] - env[i]) * (spec[i] - env[i]) / (sigma(i) * sigma(i));
-    return chi / std::max(1, int(fit.size()) - 3 * int(comps.size()));
+    int n = 0;
+    for (int i : fit)
+        if (!(be[i] >= auger)) chi += (spec[i] - env[i]) * (spec[i] - env[i]) / (sigma(i) * sigma(i)), ++n;
+    return chi / std::max(1, n - 3 * int(comps.size()));
 }
 
 Component Region::component(int k) const {

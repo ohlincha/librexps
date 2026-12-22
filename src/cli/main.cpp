@@ -19,7 +19,19 @@
 namespace {
 QVector<xps::Sample> run(const QStringList &paths, QVector<xps::TableMatch> *tables) {
     QStringList errors;
+    int tableFiles = 0;
+    for (const QString &p : paths) {   // nothing is left out silently
+        const QFileInfo fi(p);
+        const bool excel = fi.suffix().compare(QLatin1String("xlsx"), Qt::CaseInsensitive) == 0;
+        if (excel) tableFiles += xps::isSummaryTable(p);
+        else if (!fi.exists()) errors << fi.fileName() + QStringLiteral(": no such file");
+        else if (!xps::isTextExport(p))
+            errors << fi.fileName() + (fi.suffix().startsWith(QLatin1String("opj"), Qt::CaseInsensitive)
+                ? QStringLiteral(": an Origin project, not read. Open the facility's Excel file with the same fits (.xlsx)")
+                : QStringLiteral(": not a file LibreXPS reads (the facility's .xlsx or text export)"));
+    }
     QVector<xps::Sample> samples = xps::loadSamples(paths, &errors);
+    if (samples.isEmpty() && tableFiles) errors << QStringLiteral("Only a table of results: open the fit files too");
     for (const QString &e : errors) std::fprintf(stderr, "%s\n", qPrintable(e));
     for (auto &s : samples) xps::checkSample(&s);
     *tables = xps::applyTables(samples, paths);
@@ -96,5 +108,5 @@ int main(int argc, char **argv) {
     for (int k = 0; k < reports.size(); ++k) text += xps::speciesText(samples[k], reports[k]);
     const QByteArray out = text.toUtf8();   // UTF-8 on every platform (σ, →, χ²)
     std::fwrite(out.constData(), 1, size_t(out.size()), stdout);
-    return 0;
+    return samples.isEmpty() ? 1 : 0;   // 1: nothing could be checked
 }

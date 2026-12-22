@@ -31,6 +31,7 @@ struct Region {
     QVector<int> fitted() const;   // points with spectrum, background and envelope
     bool hasFit() const;
     double sigma(int i) const;     // counting noise of point i (cps)
+    double auger = NAN;       // above this BE a peak is Na KLL (Auger), not O 1s: not part of chi2 (set by checkSample)
     double chi2() const;           // reduced χ² of the fit; its root is the residual in units of the noise (NaN: no fit)
     Component component(int k) const;
     QVector<Component> components() const;
@@ -55,6 +56,7 @@ struct Sample {
     QString file;   // shown across samples: the xlsx file's name, or the text exports' common stem
     QVector<Region> regions;
     QStringList surveyLabels;
+    QString surveyPath;                      // a survey in a text export of its own
     QVector<QPair<double, double>> survey;   // BE as recorded, cps ÷ transmission
     QStringList skipped;   // region sheets that could not be checked, with the reason
     QVector<Finding> findings;
