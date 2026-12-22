@@ -1,0 +1,45 @@
+#pragma once
+// The two answers per sample (amounts, species), one thing to do, and marks attached to the line, component, total,
+// survey element or energy band they concern. Same rules and words as librexps_assess.py: change both together.
+#include "core/model.h"
+#include "core/summary.h"
+
+#include <QJsonObject>
+
+namespace xps {
+
+enum class Level { Ok, Change, Check, No };   // Change: fine itself, but will change when another total is known
+
+struct Mark {
+    QString place;                   // sample, line, component, band, total, survey
+    Level level = Level::Check;
+    QString line;                    // region or line ("Li 1s")
+    QString component, partner;      // component; what it may be a copy of (draw the arrow partner -> component)
+    double distance = NAN;           // eV between the two
+    double from = NAN, to = NAN;     // energy band of an overlap (eV)
+    QString element, text, details, topic;   // topic: Help section
+};
+struct TotalRow {
+    QString line;
+    double at = NAN, table = NAN;    // NaN: not measured / not in the table
+    Level level = Level::Ok;
+    QString text, details, topic;
+    double effect = 0;               // at.% by which the other elements are affected
+    QString answer, todo;            // internal
+};
+struct Answer { Level level = Level::Ok; QString text; };
+struct Assessment {
+    QString sample;
+    Answer amounts, species;
+    QString todo, checked;           // todo: empty when all is well
+    QVector<Mark> marks;
+    QVector<TotalRow> totals;        // worst first
+};
+
+Assessment assess(const Sample &s, const TableMatch &table = TableMatch());   // after checkSample and applyTables
+QString answerWords(Level l);                // Can be reported / Check first / Do not report
+QString amountsTable(const Assessment &a);   // the copied table: the answer, then every row with its mark in words (tabs)
+QString answersText(const Assessment &a);    // the report as text
+QJsonObject toJson(const Assessment &a);
+
+}  // namespace xps

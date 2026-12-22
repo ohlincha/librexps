@@ -52,7 +52,7 @@ int align(const QVector<double> &net, const QVector<double> &env, int hint) {
 QString strip(QString c) { return c.remove(QStringLiteral("(cps)")).remove(QStringLiteral("(eV)")).trimmed(); }
 }  // namespace
 
-bool loadXlsxFit(const QString &path, QVector<Region> *regions, QStringList *surveyLabels, QString *error, QStringList *skipped) {
+bool loadXlsxFit(const QString &path, QVector<Region> *regions, QStringList *surveyLabels, QString *error, QStringList *skipped, QVector<QPair<double, double>> *survey) {
     QVector<Sheet> sheets;
     if (!readXlsx(path, &sheets, error)) return false;
     for (const Sheet &s : sheets) {
@@ -63,6 +63,14 @@ bool loadXlsxFit(const QString &path, QVector<Region> *regions, QStringList *sur
         QStringList head;
         for (const QVariant &v : s.rows[hi]) head << (v.typeId() == QMetaType::QString ? v.toString().trimmed() : QString());
         if (s.name.toLower().startsWith(QLatin1String("survey")) || !head.contains(QLatin1String("Background"))) {
+            const int iy = std::max(head.indexOf(QLatin1String("Counts per second")), head.indexOf(QLatin1String("Spectrum")));
+            int it = -1;
+            for (int c = 0; c < head.size() && it < 0; ++c) if (head[c].startsWith(QLatin1String("Trans"))) it = c;
+            if (survey && survey->isEmpty() && iy >= 0 && s.name.toLower().startsWith(QLatin1String("survey")))
+                for (int r = hi + 1; r < s.rows.size(); ++r) {
+                    const double b = num(s.at(r, 0)), v = num(s.at(r, iy)), tr = it < 0 ? 1.0 : num(s.at(r, it));
+                    if (std::isfinite(b) && std::isfinite(v) && tr > 0) *survey << qMakePair(b, v / tr);
+                }
             for (const auto &row : s.rows)   // labels written on the survey
                 if (row.size() > 7 && row[5].typeId() == QMetaType::QString && row[5].toString() != QLatin1String("Label")
                     && !row[5].toString().trimmed().isEmpty())
@@ -272,7 +280,7 @@ QVector<Sample> loadSamples(const QStringList &paths, QStringList *errors) {
             s.name = fi.completeBaseName();
             s.file = fi.fileName();
             QString e;
-            if (!loadXlsxFit(p, &s.regions, &s.surveyLabels, &e, &s.skipped)) errors->append(QStringLiteral("%1: %2").arg(fi.fileName(), e));
+            if (!loadXlsxFit(p, &s.regions, &s.surveyLabels, &e, &s.skipped, &s.survey)) errors->append(QStringLiteral("%1: %2").arg(fi.fileName(), e));
             else if (s.regions.isEmpty() && s.skipped.isEmpty()) errors->append(QStringLiteral("%1: no fitted regions").arg(fi.fileName()));
             else {
                 uniqueNames(s.regions);

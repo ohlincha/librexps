@@ -1,0 +1,624 @@
+#include "core/assess.h"
+#include "core/checks.h"
+
+#include <QHash>
+#include <QJsonArray>
+#include <QScopedPointer>
+#include <QRegularExpression>
+#include <algorithm>
+#include <functional>
+
+namespace xps {
+namespace {
+
+using S = QString;
+S f0(double v) { return fixed(v, 0); }
+S f1(double v) { return fixed(v, 1); }
+S join(const QStringList &w) { return w.size() < 2 ? w.join(S()) : w.mid(0, w.size() - 1).join(", ") + " and " + w.last(); }
+S cap(const S &s) { return s.isEmpty() ? s : s.left(1).toUpper() + s.mid(1); }
+S el0(const S &line) { return line.section(' ', 0, 0); }
+S full(const Finding &f) { return f.what + "\nWhat to do: " + f.todo; }
+S notEmpty(const S &a, const S &b) { return a.isEmpty() ? b : b.isEmpty() ? a : a + "\n\n" + b; }
+
+const QMap<S, S> &names() {
+    static const QMap<S, S> m{{"Fe", "iron"}, {"Mn", "manganese"}, {"Co", "cobalt"}, {"Ni", "nickel"}, {"F", "fluorine"}};
+    return m;
+}
+// photoionisation cross-sections at 1487 eV (C 1s = 1): J. H. Scofield, J. Electron Spectrosc. Relat. Phenom. 8 (1976)
+// 129-137, Table 2, p1/2 + p3/2; and the binding energies (eV) used for the electrons' escape depth
+struct Sigma { double s2, s3, e2, e3; };
+const QMap<S, Sigma> &sigmas() {
+    static const QMap<S, Sigma> m{{"Mn", {4.74 + 9.17, 0.485 + 0.938, 641.0, 49.0}}, {"Fe", {5.60 + 10.82, 0.569 + 1.10, 711.0, 55.0}},
+                                  {"Co", {6.54 + 12.62, 0.660 + 1.27, 780.0, 60.5}}, {"Ni", {7.57 + 14.61, 0.757 + 1.46, 855.0, 67.5}}};
+    return m;
+}
+struct Band { const char *el, *line, *other; double b0, b1; };
+const Band bands[] = {{"Fe", "Li 1s", "Fe 3p", 53, 56}, {"Mn", "Li 1s", "Mn 3p", 48, 50}, {"Co", "Li 1s", "Co 3p", 60, 61},
+                      {"Ni", "Li 1s", "Ni 3p", 67, 68}, {"F", "Ni 2p", "F KLL", 830, 870}};
+// main lines looked for in the survey: line, range of the (2p3/2, 3d5/2) peak, width of the whole line above it, and the
+// elements whose Auger, core or energy-loss lines lie there too (then the signal alone does not prove the element)
+struct Look { const char *line; double lo, hi, wide; const char *rivals; };
+const Look looks[] = {{"Li 1s", 53, 58, 5, "Fe Mn Co Cu Al"}, {"Al 2p", 72, 77, 5, "Cu"}, {"Si 2p", 98, 104, 5, ""},
+    {"P 2p", 129, 136, 5, "Al"}, {"S 2p", 161, 170, 6, ""}, {"Cl 2p", 198, 201, 6, "P"}, {"Ca 2p", 346, 349, 9, "Mg"},
+    {"N 1s", 396, 404, 5, "Cd"}, {"Ti 2p", 454, 460, 11, ""}, {"Mn 2p", 639, 643, 17, "Cu Ni"}, {"F 1s", 684, 690, 6, ""},
+    {"Fe 2p", 706, 712, 23, "Cu Ni Co F"}, {"Co 2p", 778, 782, 22, "Fe Ni"}, {"Ni 2p", 852, 857, 25, "F Mn"},
+    {"Cu 2p", 932, 936, 30, ""}, {"Zn 2p", 1021, 1024, 27, ""}, {"Na 1s", 1070, 1074, 6, ""}};
+
+S shortName(const S &name, const S &line, double centre) {
+    static const QRegularExpression j("^\\d/\\d");
+    const S n = name.startsWith(line) ? name.mid(line.size()).trimmed() : name;
+    return !n.isEmpty() && !j.match(n).hasMatch() ? n : "the " + f1(centre) + " eV peak";   // '3/2 A' says too little
+}
+
+// the survey spectrum, on the energy scale of the measured lines, divided by the transmission
+struct Survey {
+    QVector<QPair<double, double>> p;
+    double step = 1;
+    Survey(const QVector<QPair<double, double>> &points, const QVector<Region> &regions, const QMap<S, QVector<Component>> &fit) : p(points) {
+        std::sort(p.begin(), p.end());
+        QVector<double> d;
+        for (const Region &r : regions) {   // each line's strongest component against the survey's top near it
+            const auto cs = fit.value(r.name);
+            if (cs.isEmpty()) continue;
+            const double c = std::max_element(cs.cbegin(), cs.cend(), [](const Component &a, const Component &b) { return a.height < b.height; })->centre;
+            const QPair<double, double> *top = nullptr;
+            for (const auto &q : p) if (std::abs(q.first - c) <= 6 && (!top || q.second > top->second)) top = &q;
+            if (top) d << c - top->first;
+        }
+        std::sort(d.begin(), d.end());
+        const double s = d.isEmpty() ? 0 : (d[(d.size() - 1) / 2] + d[d.size() / 2]) / 2;
+        for (auto &q : p) q.first += s;
+        step = (p.last().first - p.first().first) / (p.size() - 1);
+    }
+    QVector<double> cut(double lo, double hi) const {
+        QVector<double> y;
+        for (const auto &q : p) if (lo <= q.first && q.first <= hi) y << q.second;
+        return y;
+    }
+    double noise(double lo, double hi) const {   // scatter of the points: median of the second differences, ±40 eV around
+        const auto y = cut(lo - 40, hi + 40);
+        QVector<double> d;
+        for (int i = 1; i + 1 < y.size(); ++i) d << std::abs(y[i - 1] - 2 * y[i] + y[i + 1]);
+        std::sort(d.begin(), d.end());
+        return d.isEmpty() ? 0 : d[d.size() / 2] / (0.6745 * std::sqrt(6.0));
+    }
+    QPair<double, double> area(double lo, double hi) const {   // above a Shirley background, and its noise
+        const auto y = cut(lo, hi);
+        const int n = int(y.size());
+        if (n < 8) return {0, 0};
+        const double a = (y[0] + y[1] + y[2]) / 3, b = (y[n - 3] + y[n - 2] + y[n - 1]) / 3;
+        QVector<double> bg(n), cum(n);
+        for (int i = 0; i < n; ++i) bg[i] = a + (b - a) * i / (n - 1);
+        for (int k = 0; b > a && k < 30; ++k) {
+            double run = 0;
+            for (int i = 0; i < n; ++i) run += std::max(0.0, y[i] - bg[i]), cum[i] = run;
+            if (run <= 0) break;
+            for (int i = 0; i < n; ++i) bg[i] = a + (b - a) * cum[i] / run;
+        }
+        double sum = 0;
+        for (int i = 0; i < n; ++i) sum += y[i] - bg[i];
+        return {sum * step, noise(lo, hi) * std::sqrt(double(n)) * step};
+    }
+    double mean(double c, double h) const {
+        const auto v = cut(c - h, c + h);
+        double s = 0;
+        for (double y : v) s += y;
+        return v.isEmpty() ? NAN : s / v.size();
+    }
+    // the sharp rise on the low-energy side of a photoelectron peak, above the slope before it, when the signal falls
+    // again behind the peak; broad Auger and energy-loss humps rise slowly and give nothing. 0: none
+    double edge(double lo, double hi) const {
+        double best = 0;
+        const double s = noise(lo, hi);
+        for (double b = lo - 4; b <= hi; b += 0.5) {
+            const double q0 = mean(b - 6, 1.01), q1 = mean(b, 0.51), q2 = mean(b + 3.5, 1.01);
+            if (std::isnan(q0) || std::isnan(q1) || std::isnan(q2) || !(q1 > 0)) continue;
+            const double r = q2 - q1 - std::max(0.0, (q1 - q0) / 6 * 3.5);
+            double back = INFINITY;
+            for (double k : {8.0, 10.0, 12.0}) { const double v = mean(b + k, 1.01); if (!std::isnan(v)) back = std::min(back, v); }
+            if (r > best && r > 8 * s && r > 0.03 * q1 && back < q2 - 0.25 * r) best = r;
+        }
+        return best;
+    }
+};
+
+S percentRange(double lo, double hi) {
+    const int a = int(std::floor(10 * lo + 1e-9)) * 10, b = int(std::ceil(10 * std::min(hi, 1.0) - 1e-9)) * 10;
+    if (a >= 90) return "most or all";
+    if (a < 10) return b >= 100 ? S("up to all") : S("up to about %1 %").arg(b);
+    return b >= 100 ? S("about %1 % or more").arg(a) : S("about %1–%2 %").arg(a).arg(b);
+}
+S strip(const S &t) { S r = t.mid(8); if (r.endsWith(" too")) r.chop(4); return r; }   // "measure Fe 2p too" -> "Fe 2p"
+}  // namespace
+
+Assessment assess(const Sample &smp, const TableMatch &table) {
+    Assessment A;
+    A.sample = smp.name;
+    QVector<Mark> marks;
+    QMap<S, TotalRow> rows;
+    QMap<S, double> factors = rsf();   // the factors in use; the facility's own for lines they lack
+    for (auto it = facilityRsf().cbegin(); it != facilityRsf().cend(); ++it) if (!factors.contains(it.key())) factors[it.key()] = it.value();
+    auto mark = [&](const S &place, Level level, const S &line, const S &text, const S &details, const S &topic) -> Mark & {
+        Mark m;
+        m.place = place, m.level = level, m.line = line, m.text = text, m.details = details, m.topic = topic;
+        marks << m;
+        return marks.last();
+    };
+    QVector<Region> first;
+    QMap<S, QVector<Component>> fit;
+    QMap<S, const Region *> regs;
+    QSet<S> measured;
+    for (const Region &r : smp.regions) {
+        measured << el0(r.name);
+        if (r.hasFit() && r.fitted().size() < 5) continue;
+        if (r.name == base(r.name)) first << r;
+        fit[r.name] = r.components();
+        regs[r.name] = &r;
+        for (const Component &c : fit[r.name]) measured << el0(orbitalOf(c.name, r.name));
+    }
+    QMap<S, QVector<Component>> fit1;   // first scans only (ladder test)
+    for (const Region &r : first) fit1[r.name] = fit[r.name];
+    const QMap<S, double> areas = lineAreas(smp), have = table.found ? tableAt(table.entry) : QMap<S, double>();
+    QMap<S, double> at;
+    double tot = 0;
+    for (auto it = areas.cbegin(); it != areas.cend(); ++it) if (factors.contains(it.key()) && it.value() > 0) at[it.key()] = it.value() / factors[it.key()], tot += at[it.key()];
+    for (double &v : at) v = 100 * v / tot;
+    auto newRow = [&](const S &l) { TotalRow r; r.line = l, r.at = at.value(l, NAN), r.table = have.value(l, NAN); return r; };
+    for (const S &l : areas.keys() + have.keys())
+        if (!rows.contains(l) && (areas.value(l) > 0 || have.contains(l))) rows[l] = newRow(l), rows[l].text = "No problem found.";
+    // the worst mark of a total is shown, the others go to its details
+    auto row = [&](const S &line, Level level, const S &text, const S &details, const S &topic, double effect = 0, const S &answer = S(), const S &todo = S()) {
+        if (!rows.contains(line)) rows[line] = newRow(line), rows[line].at = NAN;
+        TotalRow &r = rows[line];
+        if (level > r.level) r.details = notEmpty(details, r.details), r.level = level, r.text = text, r.topic = topic, r.answer = answer, r.todo = todo;
+        else r.details = notEmpty(r.details, details);
+        r.effect = std::max(r.effect, std::floor(effect * 1e6 + 0.5) / 1e6);
+    };
+    QVector<Finding> found = smp.findings;   // a fixed order, the same in both engines
+    std::sort(found.begin(), found.end(), [](const Finding &a, const Finding &b) {
+        return a.level != b.level ? a.level < b.level : a.where != b.where ? a.where < b.where : a.topic != b.topic ? a.topic < b.topic : a.what < b.what; });
+    const Ladder lad = ladderTest(fit1);
+    const bool sure = lad.found && lad.sure;
+    S ladFull;
+    for (const Finding &f : found) if (ladFull.isEmpty() && f.topic == "charging" && f.what.contains("addering")) ladFull = full(f);
+
+    // the survey: elements seen but not measured
+    const bool sv = smp.survey.size() > 50;
+    QScopedPointer<Survey> survey(sv ? new Survey(smp.survey, first, fit) : nullptr);
+    enum How { None, Seen, Maybe, Label };
+    struct Found { S line; How how = None; QStringList rival; };
+    QMap<S, Found> seen;
+    QMap<S, double> edges, est;
+    QMap<S, S> labelled;
+    static const QRegularExpression labelRx("^[A-Z][a-z]?( traces\\b| \\d[spdf]\\b| [KLM]{3}\\b|$)");
+    for (const S &l : smp.surveyLabels)
+        for (const S &w0 : l.split(" + ")) {
+            const S w = w0.trimmed(), el = el0(w.simplified());
+            if (elements().contains(el) && labelRx.match(w).hasMatch() && !labelled.contains(el)) labelled[el] = l.trimmed();
+        }
+    double total = 0;
+    if (sv) {
+        auto add = [&](const Look &k) {
+            if (areas.contains(k.line) && factors.contains(k.line)) total += std::max(0.0, survey->area(k.lo - 4, k.hi + k.wide).first) / factors[k.line];
+        };
+        for (const Look &k : looks) add(k);
+        add(Look{"C 1s", 283, 286, 6, ""});
+        add(Look{"O 1s", 529, 533, 6, ""});
+        for (const Look &k : looks) {
+            const S l = k.line, el = el0(l);
+            const double e = survey->edge(k.lo, k.hi);
+            edges[el] = e;
+            if (measured.contains(el)) continue;
+            const auto a = survey->area(k.lo - 4, k.hi + k.wide);
+            QStringList rival;
+            for (const S &r : S(k.rivals).split(' ', Qt::SkipEmptyParts)) if (measured.contains(r) || labelled.contains(r)) rival << r;
+            const bool clear = a.first > 5 * a.second && (e > 0 || labelled.contains(el));
+            if (clear && !labelled.contains(el) && !rival.isEmpty()) {
+                // the rivals explain it; it matters only where it could hide under Li 1s
+                if ((el != "Fe" && el != "Mn" && el != "Co") || !areas.contains("Li 1s")) continue;
+                seen[el] = Found{l, Maybe, rival};
+            } else if (clear) seen[el] = Found{l, labelled.value(el).contains('?') ? Maybe : Seen, rival};
+            else if (labelled.contains(el)) seen[el] = Found{l, Label, rival};
+            if (clear && total > 0 && factors.contains(l)) est[el] = 100 * a.first / factors[l] / (total + a.first / factors[l]);
+        }
+    }
+    for (const S &el : labelled.keys())
+        if (!measured.contains(el) && !seen.contains(el)) {
+            S line = el;
+            for (const Look &k : looks) if (el0(k.line) == el) line = k.line;
+            seen[el] = Found{line, Label, {}};
+        }
+
+    // lines of one element under another's
+    QStringList unknownOverlap;
+    QSet<S> present = measured, causesMissing;
+    for (const S &el : labelled.keys()) present << el;
+    for (auto it = seen.cbegin(); it != seen.cend(); ++it) if (it.value().how != Label) present << it.key();
+    for (const Band &b : bands) {
+        const S el = b.el, line = b.line, other = b.other, nm = names()[el], main = el + " 2p";
+        const Region *r = regs.value(line);
+        if (!r || r->fitted().isEmpty() || fit[line].isEmpty() || !present.contains(el)) continue;
+        double lo = INFINITY, hi = -INFINITY;
+        for (int i : r->fitted()) lo = std::min(lo, r->be[i]), hi = std::max(hi, r->be[i]);
+        if (b.b1 < lo || b.b0 > hi) continue;
+        bool fitted = false;   // the fit has a component for it
+        for (const Component &c : fit[line]) fitted |= orbitalOf(c.name, line) == other;
+        if (fitted) continue;
+        const Found sf = seen.value(el);
+        const bool hasMain = areas.value(main) > 0, known = sigmas().contains(el);
+        bool share = false;
+        double s0 = 0, s1 = 0, r0 = 0, r1 = 0;
+        S how;
+        if (known && areas.value(line) > 0) {
+            const Sigma g = sigmas()[el];
+            r0 = g.s3 / g.s2, r1 = r0 * std::pow((1486.6 - g.e3) / (1486.6 - g.e2), 0.75);
+            if (hasMain) share = true, s0 = r0 * areas[main] / areas[line], s1 = r1 * areas[main] / areas[line], how = "the measured " + main;
+            else if (sv && (sf.how == Seen || sf.how == Maybe)) {
+                const Look *k = std::find_if(std::begin(looks), std::end(looks), [&](const Look &q) { return main == QLatin1String(q.line); });
+                const double a = survey->area(k->lo - 4, k->hi + k->wide).first;
+                const auto own = survey->area(48, 62);
+                if (own.first > 5 * own.second && a > 0) {
+                    const double surePart = sf.how == Maybe ? 0 : edges[el] * 1.06 * 2.5 * 1.5;
+                    share = true, s0 = r0 * std::min(a, surePart) / own.first, s1 = r1 * a / own.first, how = main + " in the survey";
+                }
+            }
+        }
+        S rng, size, details;
+        Level level;
+        const S where = other + " lies at " + f0(b.b0) + "–" + f0(b.b1) + " eV. ";
+        if (share) {
+            rng = percentRange(s0, s1);
+            details = where + "From " + how + ", " + nm + " can make up " + rng + " of the " + line + " signal. This is an estimate: " + other + " is " + f0(100 * r0) + "–" + f0(100 * r1)
+                + " % as strong as " + main + " (Scofield, J. Electron Spectrosc. Relat. Phenom. 8 (1976) 129; the upper value allows for the greater escape depth), and a thin layer on top would raise the share. "
+                + (sf.rival.isEmpty() ? S() : "Lines of " + join(sf.rival) + " lie under " + main + " in the survey, which makes the highest value too high. ")
+                + "\nWhat to do: " + (hasMain ? S("Fit ") : "Measure " + main + ", then fit ") + other + " in " + line + " with its area fixed from " + main + ".";
+            level = s1 > 0.25 ? Level::No : s1 > 0.05 ? Level::Check : Level::Ok;
+            if (level == Level::No && sf.how == Maybe) level = Level::Check;
+            size = rng + " of the " + line + " signal may be " + nm;
+        } else {
+            level = other == "Fe 3p" ? Level::No : Level::Check;
+            size = "an unknown share of the " + line + " signal may be " + nm;
+            details = where + "Its share of the " + line + " signal is unknown" + (known ? ": no usable " + main + " signal" : ": it cannot be calculated from another line of " + nm)
+                + ".\nWhat to do: " + (known ? "Measure " + main + ", then fit " : S("Fit ")) + other + " in " + line + ".";
+            unknownOverlap << "how much of " + line + " is " + other;
+        }
+        if (level == Level::Ok) { row(line, level, S(), details, "overlap"); continue; }
+        Mark &m = mark("band", level, line, cap(nm) + " (" + other + ") falls here: " + (rng.isEmpty() ? S("its share is unknown.") : rng + " of the signal."), details, "overlap");
+        m.element = el, m.from = b.b0, m.to = b.b1;
+        for (const Component &c : fit[line])
+            if (b.b0 - 0.5 <= c.centre && c.centre <= b.b1 + 0.5) {
+                Mark &k = mark("component", level, line, (line == "Li 1s" ? S("Lithium") : S("Nickel")) + ", " + nm + " or both.", details, "overlap");
+                k.component = c.name, k.element = el;
+            }
+        row(line, level, (level == Level::No ? "Do not use: " : "Check: ") + size + ".", details, "overlap", at.value(line) * (share ? std::min(1.0, s1) : 0.5),
+            cap(nm) + " " + (measured.contains(el) ? "is" : sf.how == Maybe || sf.how == Label ? "may be" : "is probably") + " present and overlaps " + line + ": " + size + ".",
+            !hasMain && known ? "measure " + main + " too" : "fit " + other + " in " + line);
+        if (!measured.contains(el)) causesMissing << el;
+    }
+    for (auto it = seen.cbegin(); it != seen.cend(); ++it) {
+        const S el = it.key(), l = it.value().line;
+        const How how = it.value().how;
+        const QStringList rival = it.value().rival;
+        const bool hasE = est.contains(el);
+        const double e = est.value(el);
+        const S amount = !hasE ? S() : e < 1 ? S("less than 1 at.%") : "roughly " + (e < 10 ? f0(e) : f0(10 * std::floor(e / 10 + 0.5))) + " at.%";
+        const S words = how == Seen ? el + " is seen in the survey but was not measured." : how == Maybe
+            ? el + " may be in the survey" + (rival.isEmpty() ? S(".") : ", but lines of " + join(rival) + " lie there too.") : el + " is labelled in the survey, but its signal is not clear.";
+        const S details = words + (labelled.contains(el) ? " Label: \"" + labelled[el] + "\"." : S())
+            + (hasE ? " Estimated amount: " + amount + ", from the peak sizes in the survey (could be wrong by a factor of two or more)." : S(" The amount is unknown."))
+            + (!rival.isEmpty() && how == Seen ? " Lines of " + join(rival) + " lie there too, so it may be less." : S())
+            + (el == "Li" ? " Lithium gives a very weak signal, so even a small peak can be a lot of lithium." : "") + "\nWhat to do: Measure " + l + ".";
+        const bool big = hasE ? e >= 2 : !labelled.value(el).contains("trace");
+        mark("survey", Level::Check, l, words, details, causesMissing.contains(el) ? "overlap" : "survey").element = el;
+        const S tail = amount.isEmpty() ? S() : ", " + amount;
+        row(l, Level::Check, how == Seen ? "Not measured: seen in the survey" + tail + "." : how == Maybe ? "Not measured: may be in the survey" + tail + "."
+                : S("Not measured: labelled in the survey, signal not clear."), details, "survey",
+            how == Maybe && !labelled.contains(el) ? 0 : !big ? 0 : hasE ? e : 1,
+            big ? el + " was not measured but " + (how == Seen ? "is seen" : how == Maybe ? "may be" : "is labelled") + " in the survey" + (hasE ? " (" + amount + ")" : S()) + "." : S(),
+            "measure " + l + " too");
+    }
+
+    // findings -> effect on amounts (rows) and species (line marks)
+    struct Q { int rank; Level level; S text, details, topic, phrase; };
+    QMap<S, QVector<Q>> lines;
+    const QStringList hit = sure ? lad.hit : QStringList();
+    QStringList extra;
+    QVector<QPair<int, S>> refit;
+    const Level C = Level::Check, N = Level::No;
+    static const QRegularExpression atRx("\\(at ([\\d.]+) eV"), edgeRx("^Component (.*) peaks at the edge"), errRx("±(\\d+) %"),
+        lineRx("([A-Z][a-z]? \\d[spdf])(?: \\d/\\d)?$"), quantRx("([A-Z][a-z]? \\d[spdf])(?: table|: against)");
+    for (const Finding &f : found) {
+        const S t = f.topic, line = f.where, orb = base(f.where), d = full(f);
+        const auto comps = fit.value(line);
+        const double net = at.value(orb);
+        if (t == "unfitted") {
+            if (f.what.startsWith("Measured but")) {
+                row(orb, C, "Not in the percentages: a clear peak that was not fitted.", d, t, 2, orb + " holds a clear peak that was not fitted.", "fit " + orb);
+                lines[line] << Q{2, C, "A clear peak here was not fitted.", d, t, "a peak was not fitted in {}"};
+                refit << qMakePair(0, orb);
+                continue;
+            }
+            const double p = f.what.section(" %", 0, 0).toDouble();
+            const S be = atRx.match(f.what).captured(1);
+            const bool big = p >= 25;
+            row(orb, big ? N : C, (big ? "Do not use: too low, " : "Probably too low: ") + f0(p) + " % of the signal is not in the fit.", d, t, p < 100 ? net * p / (100 - p) : 100,
+                f0(p) + " % of the " + orb + " signal is not in the fit.", "refit " + orb + " near " + be + " eV");
+            lines[line] << Q{2, C, f0(p) + " % of the signal is not in the fit, near " + be + " eV.", d, t, "signal is missing from the fit of {}"};
+            refit << qMakePair(0, orb + " near " + be + " eV");
+        } else if (t == "edge") {
+            const S nm = edgeRx.match(f.what).captured(1);
+            double whole = 0, own = 0;
+            bool got = false;
+            for (const Component &c : comps) { whole += c.area; if (!got && c.name == nm) own = c.area, got = true; }
+            const double sh = whole > 0 ? own / whole : 0;
+            mark("component", N, line, "Position set by the window, not by the data.", d, t).component = nm;
+            if (sh > 0.05)
+                row(orb, sh > 0.25 ? N : C, (sh > 0.25 ? "Do not use: " : "Check: ") + f0(100 * sh) + " % of it is a peak at the edge of the window.", d, t, net * sh,
+                    f0(100 * sh) + " % of " + orb + " is a peak at the edge of the measured window.", "refit " + orb + " without the peak at the edge");
+            lines[line] << Q{3, C, "One peak sits at the edge of the measured window.", d, t, "a peak sits at the edge of the window in {}"};
+            refit << qMakePair(1, orb);
+        } else if (t == "notchecked") {
+            row(orb, C, "Not checked: this line could not be read.", d, t, 1, orb + " could not be checked.", "export " + orb + " again");
+            lines[line] << Q{0, C, "Not checked: this line could not be read.", d, t, "no check was possible in {}"};
+        } else if (t == "alignment" && f.level != Finding::Note) {
+            row(orb, C, "Check: the fit could not be lined up with the data.", d, t, 1, "The " + orb + " fit could not be lined up with the data.", "export " + orb + " again");
+            lines[line] << Q{1, C, "The fit could not be lined up with the data.", d, t, "fit and data could not be lined up in {}"};
+        } else if (t == "transmission")
+            row(orb, C, "Check: not corrected for the analyser transmission.", d, t, 1, orb + " is not corrected for the analyser transmission.", "export " + orb + " again");
+        else if (t == "weak") {
+            const double err = errRx.match(f.what).captured(1).toDouble();
+            if (err > 10) row(orb, C, "Check: weak signal, ±" + f0(err) + " %.", d, t, net * err / 100, orb + " is weak (±" + f0(err) + " %).", "count longer on " + orb);
+            lines[line] << Q{6, C, "Weak signal: the fit follows the noise.", d, t, "the signal is too weak to split into species in {}"};
+        } else if (t == "detection") {
+            row(orb, Level::Ok, S(), d, t);
+            if (rows[orb].level == Level::Ok) rows[orb].text = "Not found: no peak above the noise.", rows[orb].topic = t;
+        } else if (t == "cu") {
+            for (const Component &c : comps)
+                if (c.centre > 933.5 && c.centre < 950) mark("component", C, line, "Probably not Cu²⁺: its satellites are missing.", d, t).component = c.name;
+            lines[line] << Q{4, C, "Probably not Cu²⁺: its satellites are missing.", d, t, "Cu²⁺ is not supported: no satellites in {}"};
+        } else if (t == "components" || t == "doublets") {
+            lines[line] << Q{5, C, f.what.section('\n', 0, 0).section('.', 0, 0) + ".", d, t, t == "components" ? "too many components in {}" : "doublets fitted wrongly in {}"};
+            if (!hit.contains(line)) refit << qMakePair(2, orb);
+        } else if (t == "residual") lines[line] << Q{7, C, "The fit does not follow the data.", d, t, "the fit does not follow the data in {}"};
+        else if (t == "empty") lines[line] << Q{9, C, "Some components hold no signal.", d, t, "some components are empty in {}"};
+        else if (t == "table") {
+            const auto m = lineRx.match(line);
+            const S l = m.hasMatch() ? m.captured(1) : line;
+            if (f.level != Finding::Note) lines[l] << Q{8, C, "The table and the fit disagree.", d, t, "the table and the fit disagree in {}"};
+            else lines[l] << Q{10, Level::Ok, S(), d, t, S()};
+        } else if (t == "unsupported" || t == "stoichiometry" || t == "oxide" || ((t == "charging" || t == "reference") && line.endsWith("charge correction"))) {
+            if (f.level == Finding::Note) continue;
+            const S sp = line.section(' ', -1);
+            const bool corr = t == "charging" || t == "reference";
+            extra << (t == "charging" ? S("the lines were charge-corrected by different amounts") : t == "reference" ? S("the table and the files are shifted by different amounts")
+                      : t == "unsupported" ? sp + " is named without all its elements" : "the amounts do not fit " + sp);
+            mark("sample", C, S(), f.what.section('\n', 0, 0), d, t).element = corr ? S() : sp;
+        } else if (t == "quant") {
+            auto i = quantRx.globalMatch(f.what);
+            while (i.hasNext()) {
+                const S l = i.next().captured(1);
+                row(l, C, "Check: your table and the fit areas disagree.", d, t, std::abs(have.value(l) - at.value(l)), "Your table and the fit areas disagree for " + l + ".",
+                    "calculate the table again from the fit areas");
+            }
+        }
+    }
+
+    // charging: which peaks may be copies of which
+    QSet<S> copies;
+    if (lad.found)
+        for (const S &line : lad.hit)
+            for (int i : lad.main[line]) {
+                const Component &c = fit[line][i];
+                int best = -1;
+                double off = 0;
+                for (int k : lad.main[line]) {
+                    const double o = std::abs(c.centre - fit[line][k].centre - lad.g);
+                    if (o <= 0.2 && (best < 0 || o < off)) best = k, off = o;
+                }
+                if (best < 0) continue;
+                const Component &q = fit[line][best];
+                copies << c.name;
+                Mark &m = mark("component", sure ? N : C, line, "May be " + shortName(q.name, line, q.centre) + ", shifted " + f1(c.centre - q.centre) + " eV by charging"
+                                   + (sure ? "." : ", or another species."), ladFull, "charging");
+                m.component = c.name, m.partner = q.name, m.distance = f1(c.centre - q.centre).toDouble();
+            }
+    QStringList marked = lines.keys() + hit;
+    std::sort(marked.begin(), marked.end());
+    marked.removeDuplicates();
+    for (const S &line : marked) {
+        QVector<Q> v = lines.value(line);
+        std::stable_sort(v.begin(), v.end(), [](const Q &a, const Q &b) { return a.rank < b.rank; });
+        int w = -1;
+        for (int k = 0; k < v.size() && w < 0; ++k) if (v[k].level != Level::Ok) w = k;
+        QStringList det;
+        if (hit.contains(line)) {   // the cause; what follows from it is only in the details
+            det << ladFull;
+            for (const Q &q : v) det << q.details;
+            mark("line", N, line, "Some peaks may be copies made by charging.", det.join("\n\n"), "charging");
+        } else if (w >= 0) {
+            det << v[w].details;
+            for (int k = 0; k < v.size(); ++k) if (k != w) det << v[k].details;
+            mark("line", v[w].level, line, v[w].text, det.join("\n\n"), v[w].topic);
+        }
+    }
+
+    // lines without a factor cannot be in the percentages
+    for (const S &l : rows.keys()) {
+        TotalRow &r = rows[l];
+        if (std::isnan(r.at) && areas.value(l) > 0)
+            row(l, C, "Not in the percentages: no sensitivity factor for this line.", "Give a factor for this line in the table of sensitivity factors.", "quant", 1,
+                l + " has no sensitivity factor and is not in the percentages.", "give the missing sensitivity factor");
+        else if (!areas.contains(l) && r.level == Level::Ok && r.topic != "detection")
+            r.text = "In your table only: no fit here to check it.", r.level = C, r.details = S(), r.topic = "table";
+    }
+    // a wrong total changes every other percentage
+    auto worse = [](const TotalRow &a, const TotalRow &b) { return a.level != b.level ? a.level > b.level : a.effect != b.effect ? a.effect > b.effect : a.line < b.line; };
+    QVector<TotalRow> wrong, strong, bad;
+    for (const TotalRow &r : rows) if (r.effect >= 1 && r.level >= C) wrong << r;
+    std::sort(wrong.begin(), wrong.end(), worse);
+    for (const TotalRow &r : wrong) if (r.level == N) strong << r;
+    if (strong.isEmpty()) strong = wrong;
+    QStringList namesWrong;
+    for (const TotalRow &r : strong) namesWrong << el0(r.line);
+    QStringList cm = causesMissing.values();
+    std::sort(cm.begin(), cm.end());
+    namesWrong << cm;
+    namesWrong.removeDuplicates();
+    for (TotalRow &r : rows) {
+        QStringList others = namesWrong;
+        others.removeAll(el0(r.line));
+        if (r.level == Level::Ok && !std::isnan(r.at) && !others.isEmpty())
+            r.level = Level::Change, r.text = "Will change when " + join(others) + (others.size() > 1 ? " are" : " is") + " known.", r.topic = strong.isEmpty() ? S("overlap") : strong[0].topic;
+    }
+
+    // answers
+    for (const TotalRow &r : rows) if (r.level >= C && !r.answer.isEmpty()) bad << r;
+    std::sort(bad.begin(), bad.end(), worse);
+    if (bad.isEmpty()) {
+        A.amounts = {Level::Ok, sv ? S("No problem found.") : S("No problem found in the lines measured. No survey here, so other elements could be missed.")};
+        if (!sv && areas.contains("Li 1s") && !(areas.value("Fe 2p") > 0)) A.amounts = {C, "Without a survey, iron under Li 1s cannot be ruled out."};
+    } else {
+        const TotalRow &w = bad[0];
+        A.amounts = {w.level == N && w.effect >= 1 ? N : C, w.answer};
+        if (w.effect >= 1) A.amounts.text += w.answer.contains("may be in the survey") ? " All percentages would change." : " All percentages are affected.";
+        else if (w.level == N) A.amounts.text += " The other percentages hardly change.";
+    }
+    if (sure) A.species = {N, "The sample probably charged unevenly: some peaks may be copies of others."};
+    else {
+        struct P { int rank; S line, phrase; };
+        QVector<P> ps;
+        for (auto it = lines.cbegin(); it != lines.cend(); ++it) {
+            const Q *best = nullptr;
+            for (const Q &q : it.value()) if (q.level != Level::Ok && (!best || q.rank < best->rank)) best = &q;
+            if (best) ps << P{best->rank, it.key(), best->phrase};
+        }
+        std::sort(ps.begin(), ps.end(), [](const P &a, const P &b) { return a.rank != b.rank ? a.rank < b.rank : a.line < b.line; });
+        QStringList order, ph;
+        QHash<S, QStringList> groups;   // one phrase per kind, with its lines
+        for (const P &p : ps) {
+            if (!groups.contains(p.phrase)) order << p.phrase;
+            groups[p.phrase] << p.line;
+        }
+        for (const S &p : order) ph << S(p).replace("{}", join(groups[p]));
+        ph << extra;
+        if (!copies.isEmpty()) ph = ph.mid(0, 2) << S("some peaks may be copies made by charging");
+        else if (ph.size() > 3) ph = ph.mid(0, 2) << S("other marks on the lines");
+        if (ph.isEmpty())
+            for (const Mark &m : marks) if (m.place == "band") { ph << "part of " + m.line + " may be " + names()[m.element]; break; }
+        A.species = ph.isEmpty() ? Answer{Level::Ok, "No problem found."} : Answer{C, cap(ph.join("; ")) + "."};
+    }
+
+    // one thing to do
+    QStringList miss;
+    for (const TotalRow &r : bad) if (r.todo.startsWith("measure ") && !miss.contains(strip(r.todo))) miss << strip(r.todo);
+    if (sure) A.todo = "Measure the sample again, with the charge neutraliser on" + (miss.isEmpty() ? S() : " and with " + join(miss) + " added") + ".";
+    else {
+        QStringList steps, fix, seenLines;
+        if (!miss.isEmpty()) steps << "measure " + join(miss) + " too";
+        std::sort(refit.begin(), refit.end());
+        for (const auto &r : refit) {
+            const S l = r.second.section(" near ", 0, 0);
+            if (!seenLines.contains(l)) seenLines << l, fix << r.second;
+        }
+        if (!fix.isEmpty()) steps << "refit " + join(fix);
+        for (const TotalRow &r : bad) {
+            if (steps.size() >= 2 || r.todo.isEmpty() || steps.contains(r.todo)) continue;
+            const bool plain = !r.todo.startsWith("measure ") && !r.todo.startsWith("refit ") && !r.todo.startsWith("fit ");
+            if (plain || (r.topic == "overlap" && r.todo.startsWith("fit "))) steps << r.todo;
+        }
+        if (steps.isEmpty()) {
+            auto with = [&](const S &t) {
+                QStringList l;
+                for (auto it = lines.cbegin(); it != lines.cend(); ++it)
+                    if (std::any_of(it.value().cbegin(), it.value().cend(), [&](const Q &q) { return q.topic == t && q.level != Level::Ok; })) l << it.key();
+                return l;
+            };
+            QStringList comp;
+            for (const Mark &m : marks) if (m.place == "component") comp << m.line;
+            std::sort(comp.begin(), comp.end());
+            comp.removeDuplicates();
+            if (!with("residual").isEmpty()) steps << "check the background and the components of " + join(with("residual"));
+            else if (!with("table").isEmpty()) steps << "compare your table with the fit of " + join(with("table"));
+            else if (!with("weak").isEmpty()) steps << "count longer on " + join(with("weak"));
+            else if (!copies.isEmpty()) steps << "look for the other elements of a compound before you name it";
+            else if (!comp.isEmpty()) steps << "check the peaks marked in " + join(comp);
+            else if (!extra.isEmpty()) steps << "check the marked assignments";
+            else if (A.amounts.level == C) steps << "measure a survey too";
+        }
+        if (!steps.isEmpty()) A.todo = cap(steps.mid(0, 2).join(", then ")) + ".";
+    }
+    QStringList done, skipped;
+    bool guess = false;
+    for (const Region &r : smp.regions) {
+        if (!r.fitted().isEmpty() && !fit.value(r.name).isEmpty()) done << r.name;
+        guess |= r.hasFit() && !std::isfinite(r.exposure);
+    }
+    A.checked = S("Checked: %1 line").arg(done.size()) + (done.size() == 1 ? "" : "s") + (sv ? " and the survey" : "") + (done.isEmpty() ? S() : ": " + done.join(", ")) + ".";
+    if (!sv) skipped << "other elements (no survey)";
+    for (const Finding &f : found) if (f.topic == "notchecked") skipped << f.where + " (could not be read)";
+    skipped << unknownOverlap;
+    if (guess) skipped << "the exact noise (no counting time in the file)";
+    if (!skipped.isEmpty()) A.checked += " Not checked: " + skipped.join("; ") + ".";
+
+    for (const TotalRow &r : rows) A.totals << r;
+    std::stable_sort(A.totals.begin(), A.totals.end(), [](const TotalRow &a, const TotalRow &b) { return a.level > b.level; });
+    for (const TotalRow &r : A.totals) if (r.level != Level::Ok) mark("total", r.level, r.line, r.text, r.details, r.topic);
+    QSet<S> twice;   // a copy's own mark says enough: no second one for the overlap
+    for (const Mark &m : marks) if (m.place == "component" && m.topic == "charging") twice << m.component;
+    for (const Mark &m : marks) if (!(m.place == "component" && m.topic == "overlap" && twice.contains(m.component))) A.marks << m;
+    static const QStringList place{"sample", "line", "component", "band", "total", "survey"};
+    std::stable_sort(A.marks.begin(), A.marks.end(), [](const Mark &a, const Mark &b) {
+        const auto x = place.indexOf(a.place), y = place.indexOf(b.place);
+        return x != y ? x < y : a.line < b.line; });
+    return A;
+}
+
+QString answerWords(Level l) { return l == Level::No ? S("Do not report") : l == Level::Check ? S("Check first") : S("Can be reported"); }
+
+namespace {
+S loud(const S &t) {   // 'Do not use: ...' -> 'DO NOT USE: ...', so that the mark survives in a pasted table
+    const auto k = t.indexOf(':');
+    return k > 0 ? t.left(k).toUpper() + t.mid(k) : t.startsWith("Will change") ? "WILL CHANGE" + t.mid(11) : t;
+}
+S num(double v) { return std::isnan(v) ? S("–") : f1(v); }
+S rowsText(const Assessment &a) {
+    const bool tab = std::any_of(a.totals.cbegin(), a.totals.cend(), [](const TotalRow &r) { return !std::isnan(r.table); });
+    S o = S("Line\tat.%\t") + (tab ? "at.% in your table\t" : "") + "Note\n";
+    for (const TotalRow &r : a.totals) o += r.line + "\t" + num(r.at) + "\t" + (tab ? num(r.table) + "\t" : S()) + loud(r.text) + "\n";
+    return o;
+}
+}  // namespace
+
+QString amountsTable(const Assessment &a) { return a.sample + ": " + answerWords(a.amounts.level) + ". " + a.amounts.text + "\n" + rowsText(a); }
+
+QString answersText(const Assessment &a) {
+    S o = a.sample + "\nAMOUNTS: " + answerWords(a.amounts.level) + ". " + a.amounts.text + "\nSPECIES: " + answerWords(a.species.level) + ". " + a.species.text + "\n"
+        + (a.todo.isEmpty() ? S() : "What to do: " + a.todo + "\n") + a.checked + "\n\n" + rowsText(a);
+    static const QVector<QPair<S, S>> parts{{"sample", "Sample"}, {"line", "Lines"}, {"component", "Peaks"}, {"band", "Overlaps"}, {"survey", "Survey"}};
+    for (const auto &p : parts) {
+        bool head = false;
+        for (const Mark &m : a.marks) {
+            if (m.place != p.first) continue;
+            if (!head) o += "\n" + p.second + "\n", head = true;
+            o += "  ";
+            if (!m.line.isEmpty()) o += (p.first == "component" ? m.component : m.line) + (p.first == "band" ? " " + f0(m.from) + "–" + f0(m.to) + " eV" : S()) + ": ";
+            o += (m.level == Level::No ? "Do not use" : m.level == Level::Check ? "Check" : "Will change") + S(". ") + m.text + "\n";
+        }
+    }
+    return o;
+}
+
+QJsonObject toJson(const Assessment &a) {
+    auto lev = [](Level l) { return l == Level::No ? S("no") : l == Level::Check ? S("check") : l == Level::Change ? S("change") : S("ok"); };
+    auto n = [](double v) { return std::isnan(v) ? QJsonValue() : QJsonValue(v); };
+    QJsonArray ms, ts;
+    for (const Mark &m : a.marks)
+        ms << QJsonObject{{"place", m.place}, {"level", lev(m.level)}, {"line", m.line}, {"component", m.component}, {"partner", m.partner}, {"distance", n(m.distance)},
+                          {"from", n(m.from)}, {"to", n(m.to)}, {"element", m.element}, {"text", m.text}, {"details", m.details}, {"topic", m.topic}};
+    for (const TotalRow &r : a.totals)
+        ts << QJsonObject{{"line", r.line}, {"at", n(r.at)}, {"table", n(r.table)}, {"level", lev(r.level)}, {"text", r.text}, {"details", r.details}, {"topic", r.topic}};
+    return {{"sample", a.sample}, {"amounts", QJsonObject{{"level", lev(a.amounts.level)}, {"text", a.amounts.text}}},
+            {"species", QJsonObject{{"level", lev(a.species.level)}, {"text", a.species.text}}}, {"todo", a.todo}, {"checked", a.checked}, {"marks", ms}, {"totals", ts}};
+}
+
+}  // namespace xps

@@ -23,7 +23,8 @@ void compareQuant(const QString &name, const TableEntry &t, const Sample &s, QVe
 TableEntry tableFromAreas(const Sample &s);
 QMap<QString, double> tableAt(const TableEntry &t);              // at.% per line (rows summed)
 QMap<QString, double> quantify(const QMap<QString, double> &areas);   // at.% from areas ÷ the factors in use
-QString reportText(const QVector<Sample> &samples, const QVector<Finding> &across);   // as librexps-cli prints it   // no table: at.% from the fit areas and the factors in use
+// the list of all findings (acrossToo: the part across files even with fewer than two samples given)
+QString reportText(const QVector<Sample> &samples, const QVector<Finding> &across, bool acrossToo = false);
 
 // sensitivity factors
 const QMap<QString, double> &publishedRsf();

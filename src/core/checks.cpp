@@ -197,14 +197,18 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
     }
 }
 
-void ladders(const QMap<QString, QVector<Component>> &fit, const QStringList &totalsOff, QVector<Finding> &out) {
+}  // namespace
+
+Ladder ladderTest(const QMap<QString, QVector<Component>> &fit) {
+    Ladder res;
     QMap<QString, QVector<double>> lines;
+    QMap<QString, QVector<int>> main;
     for (auto it = fit.cbegin(); it != fit.cend(); ++it) {
         QSet<int> skip;
         for (const auto &p : doubletPairs(it.value(), it.key())) for (const auto &pr : p.pairs) skip << pr.second;
         QVector<double> v;
         for (int i = 0; i < it.value().size(); ++i)
-            if (!skip.contains(i)) v << it.value()[i].centre;
+            if (!skip.contains(i)) v << it.value()[i].centre, main[it.key()] << i;
         std::sort(v.begin(), v.end());
         if (v.size() <= 30) lines[it.key()] = v;   // more is not a fit a ladder test can say anything about (and costs O(n³))
     }
@@ -245,7 +249,22 @@ void ladders(const QMap<QString, QVector<Component>> &fit, const QStringList &to
             bestHit.sort();
         }
     }
-    if (bestL < 0) return;
+    if (bestL < 0) return res;
+    res.found = true, res.sure = bestL >= 3 && beyondCO, res.rungLines = bestL, res.mean = bestMean, res.g = bestG, res.hit = bestHit;
+    for (const QString &h : bestHit) res.main[h] = main[h];
+    return res;
+}
+
+namespace {
+void ladders(const QMap<QString, QVector<Component>> &fit, const QStringList &totalsOff, QVector<Finding> &out) {
+    const Ladder lad = ladderTest(fit);
+    if (!lad.found) return;
+    const QStringList &bestHit = lad.hit;
+    const double bestMean = lad.mean, bestG = lad.g;
+    const int bestL = lad.rungLines, bestH = int(lad.hit.size());
+    QMap<QString, QVector<double>> lines;
+    for (const QString &h : bestHit)
+        for (int i : lad.main[h]) lines[h] << fit[h][i].centre;
     // which peaks may be copies, by name: what the reader has to stop trusting
     QStringList copies;
     for (const QString &h : bestHit) {
@@ -266,7 +285,7 @@ void ladders(const QMap<QString, QVector<Component>> &fit, const QStringList &to
         if (!pairs.isEmpty()) copies << h + QStringLiteral(": ") + pairs.join(QStringLiteral("; "));
     }
     // too many components or doublets off in a laddered line: the extra peaks are in the spectrum, a refit does not help
-    const bool sure = bestL >= 3 && beyondCO;
+    const bool sure = lad.sure;
     for (Finding &f : out) {
         if (!bestHit.contains(f.where) || (f.topic != QLatin1String("components") && f.topic != QLatin1String("doublets"))) continue;
         if (sure) {

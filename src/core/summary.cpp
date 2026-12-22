@@ -455,7 +455,7 @@ QMap<QString, double> quantify(const QMap<QString, double> &areas) {
     return x;
 }
 
-QString reportText(const QVector<Sample> &samples, const QVector<Finding> &across) {
+QString reportText(const QVector<Sample> &samples, const QVector<Finding> &across, bool acrossToo) {
     QString o;
     const char *lv[] = {"Stop", "Warning", "Note"};
     auto one = [&](const QString &title, const QString &verdict, const QVector<Finding> &fs) {
@@ -468,7 +468,7 @@ QString reportText(const QVector<Sample> &samples, const QVector<Finding> &acros
             }
     };
     for (const auto &s : samples) one(s.name, s.verdict(), s.findings);
-    if (samples.size() > 1) {
+    if (samples.size() > 1 || acrossToo) {
         Sample a;
         a.findings = across;
         one(QStringLiteral("Across files"), a.verdict(), across);

@@ -197,7 +197,8 @@ def load_text(path, hint=None):
     return r
 
 
-def load(path):
+def load(path, survey=None):
+    """regions and survey labels; survey: a list that receives the survey's (BE, cps ÷ transmission)"""
     if not path.lower().endswith((".xlsx", ".xlsm")):
         r = load_text(path)
         return [r], []
@@ -215,6 +216,13 @@ def load(path):
             for r in rows:   # labels written on the survey
                 if r and len(r) > 7 and isinstance(r[5], str) and r[5] != "Label":
                     survey_labels.append(r[5].strip())
+            if survey is not None and not survey and title.lower().startswith("survey"):
+                y = next((k for k, c in enumerate(head) if c in ("Counts per second", "Spectrum")), None)
+                t = next((k for k, c in enumerate(head) if isinstance(c, str) and c.startswith("Trans")), None)
+                for r in rows[hi + 1:] if y is not None else []:
+                    b, v, tr = (finite(r[k]) if k is not None and k < len(r) else None for k in (0, y, t))
+                    if b is not None and v is not None and (t is None or (tr or 0) > 0):
+                        survey.append((b, v / tr if t is not None else v))
             continue
         isp, ibg = head.index("Spectrum") if "Spectrum" in head else None, head.index("Background")
         if isp is None:
@@ -380,7 +388,7 @@ def check_region(r, out):
     return comps
 
 
-def ladders(fit, out):
+def ladder_test(fit):
     """equal spacings between components that recur in three or more regions: replicas from differential charging.
     Spin-orbit partners are left out first; every candidate spacing is tested for ladders (three or more rungs)
     before the best is chosen, since single pairs at ~1.4-1.8 eV are often chemistry (C-C/C-O, oxide/hydroxide)"""
@@ -399,12 +407,20 @@ def ladders(fit, out):
         hit = {n for _, n in near}
         if len(hit) >= 3:
             laddered = {n for n in hit if rungs(n, g)}
-            cands.append((len(laddered), len(hit), bool(laddered - {"C 1s", "O 1s"}), hit, sum(x for x, _ in near) / len(near)))
+            cands.append((len(laddered), len(hit), bool(laddered - {"C 1s", "O 1s"}), hit, sum(x for x, _ in near) / len(near), g))
     if not cands:
+        return None
+    nl, nh, beyond, hit, mean, g = max(cands, key=lambda c: c[:2])
+    ids = {id(c) for n in hit for c in fit[n] if id(c) not in partners(fit[n], n)}
+    return {"nl": nl, "nh": nh, "hit": sorted(hit), "mean": mean, "g": g, "sure": nl >= 3 and beyond, "ids": ids}
+
+
+def ladders(fit, out):
+    lad = ladder_test(fit)
+    if not lad:
         return
-    nl, nh, beyond, hit, mean = max(cands, key=lambda c: c[:2])
+    nl, nh, hit, mean, sure = (lad[k] for k in ("nl", "nh", "hit", "mean", "sure"))
     # too many components or doublets off in a laddered line: the extra peaks are in the spectrum, a refit does not help
-    sure = nl >= 3 and beyond
     for i, (level, where, what, todo) in enumerate(out):
         many = what.startswith("Too many components")
         if where not in hit or not (many or what.startswith("Doublets fitted wrongly")):
@@ -951,6 +967,11 @@ def expand(paths):
     return out
 
 
+class Findings(list):
+    """a sample's findings; assessment: the two answers and the marks (librexps_assess.py)"""
+    assessment = None
+
+
 def run(paths, keep=None):
     """[(title, findings)] for each sample, then 'Across files'. A file that cannot be read gets its own report.
     keep: a list that receives (title, regions, fit, table entry or None) per sample"""
@@ -975,10 +996,10 @@ def run(paths, keep=None):
         key = p if p.lower().endswith((".xlsx", ".xlsm")) else sample_key(p)
         groups.setdefault(key, []).append(p)
     for p, members in groups.items():
-        regions, labels, out = [], [], []
+        regions, labels, out, survey = [], [], Findings(), []
         for m in members:
             try:
-                rr, ll = load(m)
+                rr, ll = load(m, survey)
             except Exception as e:   # noqa: BLE001
                 out.append(("Stop", os.path.basename(m), f"Not read: {type(e).__name__}: {e}.", "Check the file is a complete export."))
                 continue
@@ -1006,8 +1027,9 @@ def run(paths, keep=None):
                 out.append(("Warning", r.name, f"Fit and data could not be lined up ({r.align}); positions are on the measured scale.",
                             "Check the export: the envelope may be flat or the charge correction larger than the window allows."))
         fit = {}
+        every = {}
         for r in regions:
-            comps = check_region(r, out)
+            comps = every[r.name] = check_region(r, out)
             if not re.search(r" \(\d+\)$", r.name):   # a repeated scan of a region is not a second region (ladder test)
                 fit[r.name] = comps
         corr = {r.name: r.correction for r in regions if r.correction is not None}
@@ -1048,6 +1070,8 @@ def run(paths, keep=None):
                         label = tag(c["name"], orb) or (tag(m["name"], orb) if m else "")
                         fake["lines"].setdefault(orb, []).append((c["centre"], at[orb] * area / tot, label))
             species_checks("fit areas", fake, regions, out)
+        import librexps_assess
+        out.assessment = librexps_assess.assess(stem(p), regions, fit, every, out, labels, survey, summaries[match] if match else None)
         if keep is not None:
             keep.append((p, regions, fit, summaries[match] if match else None))
         results.append((p, out))
@@ -1070,6 +1094,9 @@ def main(argv):
     ap.add_argument("--ref", default="F 1s", help="line that keeps its published factor when estimating (default F 1s)")
     ap.add_argument("--save-rsf", metavar="FILE", help="write the estimated factors as CSV (use later with --rsf)")
     ap.add_argument("--no-transmission", action="store_true", help="estimate from areas not divided by the transmission")
+    ap.add_argument("--findings", action="store_true", help="add the list of all findings with their numbers")
+    ap.add_argument("--table", action="store_true", help="print only the table of amounts, each row with its mark")
+    ap.add_argument("--json", action="store_true", help="answers, marks and table of amounts as JSON")
     a = ap.parse_args(argv)
     if a.rsf:
         RSF.update(load_rsf(a.rsf))
@@ -1089,9 +1116,24 @@ def main(argv):
     if not a.paths:
         ap.print_help()
         return
-    for title, out in run(a.paths):
-        report(title, out)
+    import json
+    import librexps_assess as assess
+    results = run(a.paths)
+    if a.json:
+        print(json.dumps([out.assessment for _, out in results if getattr(out, "assessment", None)], ensure_ascii=False, indent=1))
+        return
+    for title, out in results:
+        if getattr(out, "assessment", None) and not a.table:
+            print(assess.report_text(out.assessment))
+        elif getattr(out, "assessment", None):
+            print(assess.table_text(out.assessment))
+        elif not a.table:
+            report(title, out)
+    if a.findings:
+        for title, out in results:
+            report(title, out)
 
 
 if __name__ == "__main__":
+    sys.modules["librexps"] = sys.modules["__main__"]   # librexps_assess uses this module's functions and factors
     main(sys.argv[1:])

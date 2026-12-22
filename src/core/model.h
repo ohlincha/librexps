@@ -54,6 +54,7 @@ struct Sample {
     QString file;   // shown across samples: the xlsx file's name, or the text exports' common stem
     QVector<Region> regions;
     QStringList surveyLabels;
+    QVector<QPair<double, double>> survey;   // BE as recorded, cps ÷ transmission
     QStringList skipped;   // region sheets that could not be checked, with the reason
     QVector<Finding> findings;
     bool laddered() const;                 // laddering found: species cannot be assigned from this fit

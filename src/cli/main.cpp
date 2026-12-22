@@ -1,6 +1,9 @@
 // librexps-cli [--species] [--rsf FILE] [--rsf-from PATH... [--ref LINE] [--save-rsf FILE]] [PATH...]
 // checks XPS fit exports (xlsx, text exports) against summary tables and prints one report per sample;
+// the report: two answers, what to do, the table of amounts and the marks; --findings adds every finding with its numbers,
+// --table prints only the table, --json everything as data
 // --species adds the likely species of each component and the links between the elements of each compound
+#include "core/assess.h"
 #include "core/checks.h"
 #include "core/load.h"
 #include "core/species.h"
@@ -8,6 +11,8 @@
 
 #include <QCoreApplication>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <algorithm>
 #include <cstdio>
 
@@ -26,7 +31,7 @@ int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     QStringList args = app.arguments().mid(1), paths, from;
     QString ref = QStringLiteral("F 1s"), save;
-    bool species = false;
+    bool species = false, findings = false, table = false, json = false;
     QStringList *into = &paths;
     for (int i = 0; i < args.size(); ++i) {
         const QString a = args[i];
@@ -37,11 +42,14 @@ int main(int argc, char **argv) {
         else if (a == QLatin1String("--save-rsf") && i + 1 < args.size()) save = args[++i];
         else if (a == QLatin1String("--rsf-from")) into = &from;
         else if (a == QLatin1String("--species")) species = true;
+        else if (a == QLatin1String("--findings")) findings = true;
+        else if (a == QLatin1String("--table")) table = true;
+        else if (a == QLatin1String("--json")) json = true;
         else if (a == QLatin1String("--")) into = &paths;
         else into->append(a);
     }
     if (paths.isEmpty() && from.isEmpty()) {
-        std::fprintf(stderr, "librexps-cli [--species] [--rsf FILE] [--rsf-from PATH... [--ref LINE] [--save-rsf FILE] --] PATH...\n");
+        std::fprintf(stderr, "librexps-cli [--findings] [--table] [--json] [--species] [--rsf FILE] [--rsf-from PATH... [--ref LINE] [--save-rsf FILE] --] PATH...\n");
         return 2;
     }
     if (!from.isEmpty()) {
@@ -66,6 +74,14 @@ int main(int argc, char **argv) {
             if (!xps::rsf().contains(it.key())) xps::rsf().insert(it.key(), it.value());
     QVector<xps::TableMatch> t;
     QVector<xps::Sample> samples = run(xps::expandPaths(paths), &t);
+    QString text;
+    QJsonArray all;
+    for (int k = 0; k < samples.size(); ++k) {
+        const xps::Assessment a = xps::assess(samples[k], t[k]);
+        if (json) all << xps::toJson(a);
+        else text += (table ? xps::amountsTable(a) : xps::answersText(a)) + QLatin1Char('\n');
+    }
+    if (json) text = QString::fromUtf8(QJsonDocument(all).toJson());
     QVector<xps::SpeciesReport> reports;
     if (species)
         for (auto &s : samples) {
@@ -74,7 +90,9 @@ int main(int argc, char **argv) {
             std::stable_sort(s.findings.begin(), s.findings.end(), [](const xps::Finding &a, const xps::Finding &b) { return a.level < b.level; });
         }
     const QVector<xps::Finding> across = samples.size() > 1 ? xps::checkAcross(samples) : QVector<xps::Finding>();
-    QString text = xps::reportText(samples, across);
+    if (json || table) species = false, reports.clear();
+    else if (findings || species) text += xps::reportText(samples, across);
+    else if (samples.size() > 1) text += xps::reportText({}, across, true);
     for (int k = 0; k < reports.size(); ++k) text += xps::speciesText(samples[k], reports[k]);
     const QByteArray out = text.toUtf8();   // UTF-8 on every platform (σ, →, χ²)
     std::fwrite(out.constData(), 1, size_t(out.size()), stdout);

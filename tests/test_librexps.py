@@ -14,6 +14,7 @@ import openpyxl
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import librexps as x  # noqa: E402
+import librexps_assess as xa  # noqa: E402
 
 BG = 1000.0
 
@@ -23,14 +24,30 @@ CLI = os.environ.get("LIBREXPS_CLI")
 
 
 def _body(text):
-    return sorted(l.rstrip() for l in text.splitlines() if l.startswith("  ") and "What it means:" not in l and "Possible extra peaks:" not in l or l.startswith("Not reportable: species.") or l in ("Usable", "Usable, with care", "Not reportable"))
+    return sorted(l.rstrip() for l in text.splitlines() if (l.startswith(" " * 10) or l.startswith(("  Stop ", "  Warning ", "  Note "))) and "What it means:" not in l and "Possible extra peaks:" not in l or l.startswith("Not reportable: species.") or l in ("Usable", "Usable, with care", "Not reportable"))
 
 
 if CLI:
     import contextlib
     import io
+    import json
     import subprocess
     _run = x.run
+
+    def _same(a, b, where=""):
+        """two assessments, numbers within rounding"""
+        if isinstance(a, dict) and isinstance(b, dict):
+            if a.keys() != b.keys():
+                raise AssertionError(f"{where}: {a.keys()} {b.keys()}")
+            for k in a:
+                _same(a[k], b[k], f"{where}/{k}")
+        elif isinstance(a, list) and isinstance(b, list):
+            if len(a) != len(b):
+                raise AssertionError(f"{where}: Python {a}\nC++ {b}")
+            for k, (q, r) in enumerate(zip(a, b)):
+                _same(q, r, f"{where}/{k}")
+        elif not (a == b or isinstance(a, (int, float)) and isinstance(b, (int, float)) and abs(a - b) < 1e-6 * max(1, abs(a))):
+            raise AssertionError(f"{where}: Python {a!r}\nC++ {b!r}")
 
     def _parity_run(paths, keep=None):
         res = _run(paths, keep)
@@ -40,10 +57,17 @@ if CLI:
                 for t, out in res:
                     x.report(t, list(out))
             py = _body(buf.getvalue())
-            cc = _body(subprocess.run([CLI, *paths], capture_output=True, encoding="utf-8").stdout)
+            cc = _body(subprocess.run([CLI, "--findings", *paths], capture_output=True, encoding="utf-8").stdout)
             if py != cc:
                 raise AssertionError("C++ and Python differ:\n  only Python: %s\n  only C++: %s"
                                      % ([l for l in py if l not in cc], [l for l in cc if l not in py]))
+            mine = sorted((o.assessment for _, o in res if getattr(o, "assessment", None)), key=lambda a: a["sample"])
+            theirs = json.loads(subprocess.run([CLI, "--json", *paths], capture_output=True, encoding="utf-8").stdout)
+            _same(mine, sorted(theirs, key=lambda a: a["sample"]))
+            text = subprocess.run([CLI, *paths], capture_output=True, encoding="utf-8").stdout
+            for a in mine:
+                if xa.report_text(a) not in text:
+                    raise AssertionError(f"reports differ:\n{xa.report_text(a)}\n---\n{text}")
         return res
     x.run = _parity_run
 
@@ -73,6 +97,26 @@ def write_xlsx(path, regions):
         for i in range(len(be)):
             ws.append([be[i], spec[i], bg[i], *[v[i] + bg[i] for v in comps.values()],
                        bg[i] + sum(v[i] for v in comps.values())])
+    wb.save(path)
+
+
+def survey(peaks, labels=(), bg=800.0, seed=3, steps=()):
+    """1 eV survey 1200 ... 0 eV; peaks [(BE, fwhm, height)], steps [(BE, height)] on the high-energy side"""
+    rnd = random.Random(seed)
+    out = []
+    for e in range(1200, -1, -1):
+        y = bg + sum(peak(e, *p) for p in peaks) + sum(h / (1 + math.exp(-(e - b) / 1.0)) for b, h in steps)
+        out.append((e, 10 * (y + rnd.gauss(0, math.sqrt(y) / 3)), 10.0))
+    return out, list(labels)
+
+
+def add_survey(path, points, labels):
+    wb = openpyxl.load_workbook(path)
+    ws = wb.create_sheet("Survey", 0)
+    ws.append([None, "test"] + [None] * 6)
+    ws.append(["Binding energy (eV)", "Counts per second", "Trans Fn", None, None, "TEXT ANNOTATION", None, None])
+    for i, p in enumerate(points):
+        ws.append([*p, None, None, labels[i] if i < len(labels) else None, *([1.0, 1.0] if i < len(labels) else [None, None])])
     wb.save(path)
 
 
@@ -166,7 +210,7 @@ class RegionChecks(Base):
 
     def test_too_many_components(self):
         p = {f"C 1s {k}": (283 + 1.2 * k, 1.0, 500) for k in range(7)}
-        self.has(self.run_xlsx({"C 1s": spectrum(278, 296, p)})["s.xlsx"], "7 components")
+        self.has(self.run_xlsx({"C 1s": spectrum(278, 296, p)})["s.xlsx"], "Too many components (7)")
 
     def test_doublet_splitting_and_ratio(self):
         good = {"P 2p 3/2": (133.4, 1.1, 2000), "P 2p 1/2": (134.24, 1.1, 1000)}
@@ -689,6 +733,127 @@ class Sensitivity(Base):
         bad = self.sample("w", "S2", {"Ca 2p": 10.0, "F 1s": 60.0}, x.PUBLISHED_RSF, table=False, labels=lab)
         self.lacks(texts(x.run(ok))["S1"], "CaF2")
         self.has(texts(x.run(bad))["S2"], "F:Ca", "CaF2")
+
+
+class Answers(Base):
+    """the two answers, what to do, and the marks at their place (librexps_assess.py, src/core/assess.cpp)"""
+    # C 1s, O 1s, F 1s for the survey: heights that go with the regions below
+    COMMON = [(284.8, 2.5, 3000), (531.0, 2.5, 5000), (685.0, 2.5, 6000)]
+    FE = [(711.0, 4.0, 900), (724.1, 4.5, 400)]
+
+    def ask(self, regions, sv=None, name="s.xlsx"):
+        write_xlsx(self.path(name), regions)
+        if sv:
+            add_survey(self.path(name), *sv)
+        return x.run([self.path(name)])[0][1].assessment
+
+    def path(self, name):
+        return os.path.join(self.d, name)
+
+    def marks(self, a, place, line=None):
+        return [m for m in a["marks"] if m["place"] == place and line in (None, m["line"])]
+
+    def row(self, a, line):
+        return next(r for r in a["totals"] if r["line"] == line)
+
+    def clean(self):
+        return {"C 1s": spectrum(278, 292, {"C 1s A": (284.8, 1.4, 3000)}), "O 1s": spectrum(525, 538, {"O 1s A": (531.0, 1.6, 5000)}),
+                "F 1s": spectrum(679, 692, {"F 1s A": (685.0, 1.8, 6000)})}
+
+    def ladder(self, el, c0, rungs=3, h=3000):
+        return spectrum(c0 - 6, c0 + 11, {f"{el} {'ABC'[k]}": (c0 + k * 1.7, 1.2, h / (k + 1)) for k in range(rungs)})
+
+    def laddered(self):
+        return {"C 1s": self.ladder("C 1s", 284.8), "O 1s": self.ladder("O 1s", 531.0, h=5000), "F 1s": self.ladder("F 1s", 685.0, h=6000),
+                "Li 1s": self.ladder("Li 1s", 54.6, h=400)}
+
+    def test_clean_with_survey(self):
+        a = self.ask(self.clean(), survey(self.COMMON, ["C 1s", "O 1s", "F 1s"]))
+        self.assertEqual((a["amounts"]["level"], a["species"]["level"], a["todo"], a["marks"]), ("ok", "ok", "", []))
+        self.assertIn("3 lines and the survey", a["checked"])
+        self.assertTrue(all(r["text"] == "No problem found." for r in a["totals"]))
+
+    def test_clean_without_survey_says_so(self):
+        a = self.ask(self.clean())
+        self.assertEqual(a["amounts"]["level"], "ok")
+        self.assertIn("No survey", a["amounts"]["text"])
+        self.assertIn("Not checked: other elements (no survey)", a["checked"])
+        b = self.ask({**self.clean(), "Li 1s": spectrum(48, 62, {"Li 1s A": (55.0, 1.5, 300)})}, name="li.xlsx")
+        self.assertEqual(b["amounts"], {"level": "check", "text": "Without a survey, iron under Li 1s cannot be ruled out."})
+
+    def test_ladder_with_iron_in_the_survey(self):
+        a = self.ask(self.laddered(), survey(self.COMMON + self.FE + [(55.5, 3.0, 400)], ["C 1s", "Fe traces + Cu LMM"], steps=[(709, 300)]))
+        self.assertEqual((a["amounts"]["level"], a["species"]["level"]), ("no", "no"))
+        self.assertIn("Iron is probably present and overlaps Li 1s", a["amounts"]["text"])
+        self.assertEqual(a["species"]["text"], "The sample probably charged unevenly: some peaks may be copies of others.")
+        self.assertEqual(a["todo"], "Measure the sample again, with the charge neutraliser on and with Fe 2p added.")
+        band, = self.marks(a, "band")
+        self.assertEqual((band["line"], band["from"], band["to"], band["element"]), ("Li 1s", 53, 56, "Fe"))
+        self.assertIn("Scofield", band["details"])
+        b = next(m for m in self.marks(a, "component", "Li 1s") if m["component"] == "Li 1s B")
+        self.assertEqual((b["text"], b["partner"], b["distance"]), ("May be A, shifted 1.7 eV by charging.", "Li 1s A", 1.7))
+        self.assertIn("The distance between the rungs is about 1.7 eV", b["details"])
+        self.assertTrue(self.row(a, "Li 1s")["text"].startswith("Do not use: "))
+        self.assertTrue(self.row(a, "Fe 2p")["text"].startswith("Not measured: seen in the survey"))
+        self.assertEqual(self.row(a, "C 1s")["text"], "Will change when Li and Fe are known.")
+        for r in a["totals"]:   # the amounts never mention charging
+            self.assertNotIn("harging", r["text"])
+        t = xa.table_text(a).splitlines()
+        self.assertIn("Do not report", t[0])
+        self.assertIn("DO NOT USE: ", t[2])
+        self.assertTrue(all(l.split("\t")[-1] for l in t[2:]))
+
+    def test_share_from_a_measured_line(self):
+        # Fe 3p is 0.10 to 0.16 of Fe 2p: Li 1s 300 x 1.5 against Fe 2p (900 + 450) x 3 gives 0.92 to 1.4; a tenth of the iron 0.09 to 0.14
+        reg = lambda k: {"Li 1s": spectrum(48, 62, {"Li 1s A": (55.5, 1.5, 300)}),
+                         "Fe 2p": spectrum(700, 735, {"Fe 2p 3/2": (711.0, 3, 900 * k), "Fe 2p 1/2": (724.1, 3, 450 * k)})}
+        self.assertIn("most or all of the Li 1s signal may be iron", self.ask(reg(1))["amounts"]["text"])
+        a = self.ask(reg(0.1), name="b.xlsx")
+        self.assertEqual(a["amounts"]["level"], "check")
+        self.assertIn("up to about 20 %", self.row(a, "Li 1s")["text"])
+
+    def test_loss_hump_is_not_iron(self):
+        a = self.ask({**self.clean(), "Li 1s": spectrum(48, 62, {"Li 1s A": (55.5, 1.5, 300)})},
+                     survey(self.COMMON + [(710, 16, 900), (55.5, 3.0, 400)], ["F 1s"]))
+        self.assertEqual((a["amounts"]["level"], self.marks(a, "survey"), self.marks(a, "band")), ("ok", [], []))
+
+    def test_unmeasured_element(self):
+        a = self.ask(self.clean(), survey(self.COMMON + [(347.5, 2.5, 2500), (351.0, 2.5, 1250)]))
+        self.assertIn("Ca was not measured but is seen in the survey", a["amounts"]["text"])
+        self.assertEqual(a["todo"], "Measure Ca 2p too.")
+        self.assertEqual(self.row(a, "C 1s")["text"], "Will change when Ca is known.")
+
+    def test_missing_signal_absorbs_the_residual(self):
+        true = {"Al 2p A": (74.0, 1.4, 2000), "X": (78.5, 1.4, 2000)}
+        a = self.ask({**self.clean(), "Al 2p": spectrum(68, 84, true, {"Al 2p A": true["Al 2p A"]})}, survey(self.COMMON + [(74.0, 2, 2000)]))
+        m, = self.marks(a, "line")
+        self.assertRegex(m["text"], r"^5\d % of the signal is not in the fit, near 78\.\d eV\.$")
+        self.assertIn("Residual", m["details"])
+        self.assertEqual((a["amounts"]["level"], a["species"]["level"]), ("no", "check"))
+        self.assertRegex(a["todo"], r"^Refit Al 2p near 78\.\d eV\.$")
+        self.assertRegex(self.row(a, "Al 2p")["text"], "Do not use: too low, ")
+        self.assertEqual(self.row(a, "O 1s")["text"], "Will change when Al is known.")
+
+    def test_too_many_components_named_without_a_ladder(self):
+        p = {f"C 1s {k}": (281 + d, 0.9, 900) for k, d in enumerate((0, 0.9, 2.3, 4.4, 5.8, 8.1, 9.3))}
+        a = self.ask({**self.clean(), "C 1s": spectrum(276, 296, p)}, survey(self.COMMON))
+        self.assertEqual(a["species"], {"level": "check", "text": "Too many components in C 1s."})
+        self.assertEqual((a["amounts"]["level"], a["todo"]), ("ok", "Refit C 1s."))
+        self.assertEqual(self.marks(a, "line")[0]["topic"], "components")
+        self.assertEqual(self.marks(a, "total"), [])
+
+    def test_ladder_absorbs_components_doublets_and_residual(self):
+        reg = self.laddered()
+        p = {f"C 1s {k}": (284.8 + 1.7 * k, 1.2, 2000 / (k + 1)) for k in range(7)}
+        reg["C 1s"] = spectrum(279, 302, {**p, "x": (286.0, 1.2, 1500)}, p)
+        reg["P 2p"] = spectrum(127, 142, {"P 2p 3/2 A": (133.4, 1.1, 2000), "P 2p 1/2 A": (134.9, 1.1, 2000), "P 2p 3/2 B": (135.1, 1.1, 900)})
+        a = self.ask(reg, survey(self.COMMON))
+        c, = self.marks(a, "line", "C 1s")
+        self.assertEqual((c["text"], c["topic"]), ("Some peaks may be copies made by charging.", "charging"))
+        for w in ("Laddering due to charging detected", "Too many components (7)", "Residual"):
+            self.assertIn(w, c["details"])
+        self.assertIn("Doublets fitted wrongly", self.marks(a, "line", "P 2p")[0]["details"])
+        self.assertEqual(self.marks(a, "line", "P 2p")[0]["topic"], "charging")
 
 
 @unittest.skipUnless(CLI, "needs LIBREXPS_CLI (the C++ engine)")
