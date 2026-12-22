@@ -320,8 +320,8 @@ void speciesChecks(const QString &name, const TableEntry &t, const Sample &s, QV
             if (have.contains(n.first)) continue;
             const bool trace = t.traces.contains(n.first);
             add(out, trace ? Finding::Note : Finding::Warning, w,
-                QStringLiteral("%1 is named (%2) but there is %3 %4 signal.").arg(QLatin1String(sp.name), where.join(", "), trace ? QStringLiteral("only traces of") : QStringLiteral("no"), n.first),
-                QStringLiteral("Keep the assignment only if %1 is measured; otherwise name it by what the data show.").arg(n.first), QStringLiteral("A species is named that needs an element that is not measured (e.g. LiF without F). The assignment has no support: that component is probably something else."), QStringLiteral("unsupported"));
+                QStringLiteral("%1 is named (%2) but there %3 %4 signal.").arg(QLatin1String(sp.name), where.join(", "), trace ? QStringLiteral("are only traces of") : QStringLiteral("is no fitted"), n.first),
+                QStringLiteral("Keep the assignment only if %1 is measured; otherwise name it by what the data show.").arg(n.first), QStringLiteral("A species is named that needs an element that is not measured (e.g. LiF without F). Without that element nothing here supports the assignment."), QStringLiteral("unsupported"));
         }
         QMap<QString, double> amount;
         bool mixed = false;
@@ -458,8 +458,8 @@ QMap<QString, double> quantify(const QMap<QString, double> &areas) {
 QString reportText(const QVector<Sample> &samples, const QVector<Finding> &across, bool acrossToo) {
     QString o;
     const char *lv[] = {"Stop", "Warning", "Note"};
-    auto one = [&](const QString &title, const QString &verdict, const QVector<Finding> &fs) {
-        o += QStringLiteral("\n%1\n%2\n").arg(title, verdict);
+    auto one = [&](const QString &title, const QVector<Finding> &fs) {
+        o += QStringLiteral("\n%1\nAll findings\n").arg(title);   // the verdicts are the two answers
         for (const auto &f : fs)
             {
                 o += QStringLiteral("  %1 %2: %3\n").arg(QLatin1String(lv[f.level]), -7).arg(f.where, QString(f.what).replace(QLatin1Char('\n'), QStringLiteral("\n          ")));
@@ -467,12 +467,8 @@ QString reportText(const QVector<Sample> &samples, const QVector<Finding> &acros
                 o += QStringLiteral("          What to do: %1\n").arg(f.todo);
             }
     };
-    for (const auto &s : samples) one(s.name, s.verdict(), s.findings);
-    if (samples.size() > 1 || acrossToo) {
-        Sample a;
-        a.findings = across;
-        one(QStringLiteral("Across files"), a.verdict(), across);
-    }
+    for (const auto &s : samples) one(s.name, s.findings);
+    if (samples.size() > 1 || acrossToo) one(QStringLiteral("Across files"), across);
     return o;
 }
 

@@ -17,6 +17,11 @@
 #include <cstdio>
 
 namespace {
+QString whyNot(const QString &path) {
+    return QFileInfo(path).suffix().startsWith(QLatin1String("opj"), Qt::CaseInsensitive)
+        ? QStringLiteral(": an Origin project, not read. Open the facility's Excel file with the same fits (.xlsx)")
+        : QStringLiteral(": not a file LibreXPS reads (the facility's .xlsx or text export)");
+}
 QVector<xps::Sample> run(const QStringList &paths, QVector<xps::TableMatch> *tables) {
     QStringList errors;
     int tableFiles = 0;
@@ -26,9 +31,7 @@ QVector<xps::Sample> run(const QStringList &paths, QVector<xps::TableMatch> *tab
         if (excel) tableFiles += xps::isSummaryTable(p);
         else if (!fi.exists()) errors << fi.fileName() + QStringLiteral(": no such file");
         else if (!xps::isTextExport(p))
-            errors << fi.fileName() + (fi.suffix().startsWith(QLatin1String("opj"), Qt::CaseInsensitive)
-                ? QStringLiteral(": an Origin project, not read. Open the facility's Excel file with the same fits (.xlsx)")
-                : QStringLiteral(": not a file LibreXPS reads (the facility's .xlsx or text export)"));
+            errors << fi.fileName() + whyNot(p);
     }
     QVector<xps::Sample> samples = xps::loadSamples(paths, &errors);
     if (samples.isEmpty() && tableFiles) errors << QStringLiteral("Only a table of results: open the fit files too");
@@ -84,7 +87,7 @@ int main(int argc, char **argv) {
     QVector<xps::TableMatch> t;
     QStringList left;
     QVector<xps::Sample> samples = run(xps::expandPaths(paths, &left), &t);
-    for (const QString &f : left) std::fprintf(stderr, "%s: not a file LibreXPS reads\n", qPrintable(QFileInfo(f).fileName()));
+    for (const QString &f : left) std::fprintf(stderr, "%s%s\n", qPrintable(QFileInfo(f).fileName()), qPrintable(whyNot(f)));
     QString text;
     QJsonArray all;
     for (int k = 0; k < samples.size(); ++k) {

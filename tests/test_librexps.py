@@ -428,7 +428,7 @@ class SummaryTable(Base):
         f1s = {"F 1s": spectrum(680, 692, {"F 1s A": (684.6, 1.8, 2000)})}
         f = self.sample([("C 1s", 284.5, 60.0, "C-C"), (None, 286.3, 23.0, "C-O"), (None, 288.6, 12.0, "COO"),
                          ("F 1s", 684.6, 5.0, "CaF2"), ("Ca 2p 3/2", "not detected", None, None)], extra_regions=f1s)
-        self.has(f, "CaF2 is named", "no Ca signal")
+        self.has(f, "CaF2 is named", "no fitted Ca signal")
 
     def test_stoichiometry_lif(self):
         reg = {"F 1s": spectrum(680, 692, {"F 1s A": (685.0, 1.8, 2000)}), "Li 1s": spectrum(50, 62, {"Li 1s A": (56.0, 1.6, 300)})}
@@ -534,7 +534,7 @@ class ReviewFixes(Base):
         del lines["Mn 2p 3/2"]
         out = []
         x.species_checks("S", {"lines": lines, "absent": set(), "traces": set(), "shift": None}, [], out)
-        self.assertTrue(any("no Mn signal" in f[2] for f in out), out)
+        self.assertTrue(any("no fitted Mn signal" in f[2] for f in out), out)
 
     def test_11_doublet_partner_missing_and_used_once(self):
         f = self.run_xlsx({"P 2p": spectrum(128, 140, {"P 2p 3/2": (133.4, 1.1, 2000)})})["s.xlsx"]

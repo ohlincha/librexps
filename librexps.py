@@ -411,7 +411,7 @@ def check_region(r, out, measured=()):
             if abs(gap - d[0]) > max(0.15, 0.05 * d[0]) or (abs(ratio - d[1]) > 0.15 and not (loose and 0.35 < ratio < 0.8)):
                 orbs.add(orb)
                 why.append(f"doublet {a['name']}/{b['name']} has splitting {gap:.2f} eV (expected {d[0]:.2f}) and "
-                           f"area ratio {ratio:.2f} (expected {d[1]:.2f})")
+                           f"area ratio {ratio:.2f} (second to first, expected {d[1]:.2f})")
         for a in lone:
             if lo + r.step <= a["centre"] + d[0] <= hi - r.step:
                 orbs.add(orb)
@@ -543,8 +543,8 @@ def rigid(files, out):
                             "Reference both samples the same way before assigning a shift to chemistry."))
             else:
                 out.append(("Warning", ", ".join(group), f"{fa} → {fb}: {moves} eV move together (gap {group[0]}–{group[1]} {gap} eV stays) "
-                            f"while " + ", ".join(f"{m} {shifts[m][0]:+.1f}" for m in rest) + " eV do not: one phase shifted as a whole "
-                            "(differential charging or referencing), not new species in it.",
+                            f"while " + ", ".join(f"{m} {shifts[m][0]:+.1f}" for m in rest) + " eV do not: probably part of the sample shifted as a whole "
+                            "(differential charging or referencing), not new species.",
                             "Check with neutraliser settings and a common reference before assigning these shifts to chemistry."))
         for n1, n2 in combinations(shifts, 2):
             s1, s2 = shifts[n1][0], shifts[n2][0]
@@ -784,9 +784,9 @@ def species_checks(sample, s, regions, out):
         for el in need:
             if el in have:
                 continue
-            state = "only traces of" if el in s["traces"] else "no"
-            out.append(("Warning" if state == "no" else "Note", f"{sample} {name}",
-                        f"{name} is named ({where}) but there is {state} {el} signal.",
+            state = "are only traces of" if el in s["traces"] else "is no fitted"
+            out.append(("Warning" if state == "is no fitted" else "Note", f"{sample} {name}",
+                        f"{name} is named ({where}) but there {state} {el} signal.",
                         f"Keep the assignment only if {el} is measured; otherwise name it by what the data show."))
         # stoichiometry from the table's at.% of the components labelled with this species
         amount = {}
@@ -961,10 +961,7 @@ def save_rsf(path, rows):
 def report(path, out):
     order = {"Stop": 0, "Warning": 1, "Note": 2}
     out.sort(key=lambda f: order[f[0]])
-    stops, warns = sum(f[0] == "Stop" for f in out), sum(f[0] == "Warning" for f in out)
-    species_only = stops and all(f[2].startswith("Laddering due to charging") for f in out if f[0] == "Stop")
-    verdict = "Not reportable: species" if species_only else "Not reportable" if stops else "Usable, with care" if warns else "Usable"
-    print(f"\n{path}\n{verdict}")
+    print(f"\n{path}\nAll findings")   # the verdicts are the two answers
     for level, where, what, todo in out:
         what = what.replace("\n", "\n          ")
         print(f"  {level:7} {where}: {what}\n          What to do: {todo}")

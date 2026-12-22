@@ -217,7 +217,7 @@ QVector<Part> parts(const Assessment &a, const xps::Sample &s) {
     q.intro = QStringLiteral("If a peak really were this compound, its elements would come in the ratio of its formula.");
     q.heads = {c("Named"), c("Should be"), c("Found"), c("So")};
     static const QRegularExpression ratio(QStringLiteral("^([A-Z][a-z]?):([A-Z][a-z]?) in the components labelled (.+) is ([\\d.]+) \\(expected ([\\d.]+)(; the label names a mixture)?\\)")),
-        missing(QStringLiteral("^(.+?) is named \\((.*)\\) but there is (no|only traces of) (\\S+) signal")),
+        missing(QStringLiteral("^(.+?) is named \\((.*)\\) but there (is no fitted|are only traces of) (\\S+) signal")),
         oxide(QStringLiteral("^Lattice O .* is ([\\d.]+) at\\.%; .* about ([\\d.]+) at\\.%"));
     for (int k = 0; k < s.findings.size(); ++k) {
         const auto &f = s.findings[k];
@@ -234,7 +234,7 @@ QVector<Part> parts(const Assessment &a, const xps::Sample &s) {
             const QString el = n.captured(4);
             const bool survey = std::any_of(a.marks.cbegin(), a.marks.cend(), [&](const xps::Mark &x) { return x.place == QLatin1String("survey") && x.element == el; });
             q.rows << Row{c(QStringLiteral("%1 (%2)").arg(n.captured(1), n.captured(2))), c(el + QStringLiteral(" measured")),
-                          c(survey ? QStringLiteral("only in the survey") : n.captured(3) == QLatin1String("no") ? QStringLiteral("no %1 signal").arg(el) : QStringLiteral("only traces of %1").arg(el), Level::Check),
+                          c(survey ? QStringLiteral("only in the survey") : n.captured(3).startsWith(QLatin1String("is")) ? QStringLiteral("no fitted %1 signal").arg(el) : QStringLiteral("only traces of %1").arg(el), Level::Check),
                           c(QStringLiteral("Cannot be confirmed without %1").arg(el))};
         } else if (const auto x = oxide.match(f.what); x.hasMatch())
             q.rows << Row{c(QStringLiteral("Oxides")), c(QStringLiteral("lattice O about %1 at.%").arg(x.captured(2))), c(QStringLiteral("%1 at.%").arg(x.captured(1)), Level::Check), c(f.todo)};
@@ -250,7 +250,7 @@ QVector<Part> parts(const Assessment &a, const xps::Sample &s) {
     d.title = QStringLiteral("Doublets that are off"), d.topic = QStringLiteral("doublets"), d.link = QStringLiteral("More");
     d.intro = QStringLiteral("The two peaks of a doublet have a fixed distance and area ratio.");
     d.heads = {c("Line"), c("Peaks"), num("Distance (eV)"), num("Should be"), num("Area ratio"), num("Should be")};
-    static const QRegularExpression pair(QStringLiteral("^doublet (.+) has splitting (\\S+) eV \\(expected (\\S+)\\) and area ratio (\\S+) \\(expected (\\S+)\\)$")),
+    static const QRegularExpression pair(QStringLiteral("^doublet (.+) has splitting (\\S+) eV \\(expected (\\S+)\\) and area ratio (\\S+) \\(second to first, expected (\\S+)\\)$")),
         lone(QStringLiteral("^(.+) has no spin-orbit partner, though (\\S+) eV is in the window$"));
     static const QStringList ofFit{"unfitted", "edge", "notchecked", "alignment", "transmission", "weak", "detection", "cu", "empty", "residual", "components", "doublets"};
     QStringList fine;

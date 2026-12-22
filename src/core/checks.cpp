@@ -158,7 +158,7 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
                 QStringLiteral("Weak signal: the main peak is %1× the counting noise per point; the area is ±%2 %%3")
                     .arg(fixed(snr, 0)).arg(fixed(100 * err, 0))
                     .arg(comps.size() > 2 ? QStringLiteral(" and the fit follows the noise with %1 components.").arg(comps.size()) : QStringLiteral(" and the fit follows the noise.")),
-                QStringLiteral("Count longer (more sweeps) before fitting; otherwise report it as a trace with one doublet and fixed widths."), QStringLiteral("The noise is as large as the features the fit draws. The data support the total amount (within the ± given), not the split into components or their positions."), QStringLiteral("weak"));
+                QStringLiteral("Count longer (more sweeps) before fitting; otherwise report it as a trace with one doublet and fixed widths."), QStringLiteral("The noise is as large as the features the fit draws. The fitted total can be used, within the ± given for the counting noise; the split into components and their positions cannot."), QStringLiteral("weak"));
     }
     const double chi = r.chi2();
     if (chi > 4)
@@ -185,7 +185,7 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
             const double gap = b.centre - a.centre, ratio = a.area ? b.area / a.area : 0;
             const bool loose = it.key() == QLatin1String("V 2p");   // 2p1/2 broadened (Coster-Kronig)
             if (std::abs(gap - d.split) > std::max(0.15, 0.05 * d.split) || (std::abs(ratio - d.ratio) > 0.15 && !(loose && ratio > 0.35 && ratio < 0.8)))
-                orbs << it.key(), why << QStringLiteral("doublet %1/%2 has splitting %3 eV (expected %4) and area ratio %5 (expected %6)")
+                orbs << it.key(), why << QStringLiteral("doublet %1/%2 has splitting %3 eV (expected %4) and area ratio %5 (second to first, expected %6)")
                            .arg(a.name, b.name).arg(fixed(gap, 2)).arg(fixed(d.split, 2)).arg(fixed(ratio, 2)).arg(fixed(d.ratio, 2));
         }
         for (int a : it.value().lone)
@@ -437,9 +437,9 @@ QVector<Finding> checkAcross(const QVector<Sample> &samples) {
                         QStringLiteral("Reference both samples the same way before assigning a shift to chemistry."), QStringLiteral("All peaks moved together, which is what a different charge reference does, not a chemical change. Calling this shift a new species would be wrong."), QStringLiteral("reference"));
                 else
                     add(out, Finding::Warning, group.join(", "),
-                        QStringLiteral("%1: %2 eV move together (gap %3–%4 %5 eV stays) while %6 eV do not: one phase shifted as a whole (differential charging or referencing), not new species in it.")
+                        QStringLiteral("%1: %2 eV move together (gap %3–%4 %5 eV stays) while %6 eV do not: probably part of the sample shifted as a whole (differential charging or referencing), not new species.")
                             .arg(ab, moves.join(", "), group[0], group[1], gap, rest.join(", ")),
-                        QStringLiteral("Check with neutraliser settings and a common reference before assigning these shifts to chemistry."), QStringLiteral("One part of the sample moved as a whole, which charging or referencing does, not chemistry. Reading these shifts as new species would be wrong."), QStringLiteral("charging"));
+                        QStringLiteral("Check with neutraliser settings and a common reference before assigning these shifts to chemistry."), QStringLiteral("Equal shifts in several lines usually come from charging or referencing, seldom from chemistry. They are no evidence of new species."), QStringLiteral("charging"));
             }
             for (int i = 0; i < keys.size(); ++i)
                 for (int j = i + 1; j < keys.size(); ++j) {

@@ -157,7 +157,7 @@ QVector<Assigned> assignSample(const Sample &s) {
                 else if (s.laddered() && !doubletTail(c, a.orbital)) a.text = QStringLiteral("uncertain (laddering)");
                 else if (a.orbital == QLatin1String("Cu 2p") && ((c.centre > 937.5 && c.centre < 946.5) || (c.centre > 957.5 && c.centre < 965.5)))
                     // [B] Biesinger 2017: Cu(II) shake-up satellites ~939-945 eV (2p3/2), ~960-963 eV (2p1/2); Cu(0)/Cu(I) have none
-                    a.text = QStringLiteral("Cu²⁺ shake-up satellite (Cu²⁺ present)"), a.link = false;
+                    a.text = QStringLiteral("probably a Cu²⁺ shake-up satellite"), a.link = false;
                 else if (doubletTail(c, a.orbital)) a.text = QStringLiteral("partner peak, no main peak"), a.link = false;
                 else {
                     a.cands = shown(cands(a.orbital, c.centre), meas);

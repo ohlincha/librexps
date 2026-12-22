@@ -110,15 +110,4 @@ bool Sample::laddered() const {
     return false;
 }
 
-QString Sample::verdict() const {
-    bool warn = false, species = false;
-    for (const Finding &f : findings) {
-        if (f.level == Finding::Stop && f.topic != QLatin1String("charging")) return QStringLiteral("Not reportable");
-        species |= f.level == Finding::Stop;
-        warn |= f.level == Finding::Warning;
-    }
-    if (species) return QStringLiteral("Not reportable: species");
-    return warn ? QStringLiteral("Usable, with care") : QStringLiteral("Usable");
-}
-
 }  // namespace xps
