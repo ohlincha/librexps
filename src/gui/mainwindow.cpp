@@ -544,7 +544,7 @@ void MainWindow::showRegion(int k) {
     table_->horizontalHeader()->setSectionResizeMode(QHeaderView::Fixed);
     table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     table_->horizontalHeader()->setSectionResizeMode(4, QHeaderView::Stretch);
-    for (int j = 1; j < 4; ++j) table_->setColumnWidth(j, 88);
+    for (int j = 1; j < 4; ++j) table_->setColumnWidth(j, j == 2 ? 100 : 82);
     table_->setRowCount(0);
     lineNote_->hide();
     const bool open = s >= 0 && s < samples_.size() && k >= 0 && k < samples_[s].regions.size();
