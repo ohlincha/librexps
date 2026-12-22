@@ -80,7 +80,7 @@ QVector<Plot::Note> notes(const Assessment &a, const xps::Region &r) {
     QColor red;
     for (const auto &m : a.marks) {
         if (m.line != r.name) continue;
-        if (m.place == QLatin1String("band")) {   // "Fe 3p falls here: about 20–90 % of the signal."
+        if (m.place == QLatin1String("band")) {   // "Fe 3p lies under Li 1s: about 20–90 % of the Li 1s signal."
             const QString t = m.text.section(QStringLiteral(": "), 0, 0), rest = plain(m.text.section(QStringLiteral(": "), 1));
             out << N{N::Band, QPointF(m.from, 0), QPointF(m.to, 0), colour(m.level), t, rest, anchor(m.line)};
         } else if (m.place == QLatin1String("component") && !m.partner.isEmpty()) {

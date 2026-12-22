@@ -41,6 +41,7 @@ const Look looks[] = {{"Li 1s", 53, 58, 5, "Fe Mn Co Cu Al"}, {"Al 2p", 72, 77, 
     {"Cu 2p", 932, 936, 30, ""}, {"Zn 2p", 1021, 1024, 27, ""}, {"Na 1s", 1070, 1074, 6, ""},
     {"C 1s", 283, 286, 6, ""}, {"O 1s", 529, 533, 6, ""}};
 
+S wholeName(const S &name, const S &line) { return name.startsWith(line) ? name : line + " " + name; }   // a sentence about a component names its line too
 S shortName(const S &name, const S &line, double centre) {
     static const QRegularExpression j("^\\d/\\d");
     const S n = name.startsWith(line) ? name.mid(line.size()).trimmed() : name;
@@ -291,7 +292,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
             unknownOverlap << "how much of " + line + " is " + other;
         }
         if (level == Level::Ok) { row(line, level, S(), details, "overlap"); continue; }
-        Mark &m = mark("band", level, line, other + " falls here: " + (rng.isEmpty() ? S("its share is unknown.") : rng + " of the signal."), details, "overlap");
+        Mark &m = mark("band", level, line, other + " lies under " + line + ": " + (rng.isEmpty() ? S("its share is unknown.") : rng + " of the " + line + " signal."), details, "overlap");
         m.element = el, m.from = b.b0, m.to = b.b1, m.other = other, m.share = rng, m.basis = basis;
         m.todo = (hasMain || !known ? S("Fit ") : "Measure " + main + ", then fit ") + other + " in " + line + (known ? " with its area fixed from " + main : S()) + ".";
         for (const Component &c : fit[line])
@@ -311,19 +312,20 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
         const bool hasE = est.contains(el);
         const double e = est.value(el);
         const S amount = !hasE ? S() : e < 1 ? S("less than 1 at.%") : "roughly " + (e < 10 ? f0(e) : f0(10 * std::floor(e / 10 + 0.5))) + " at.%";
-        const S words = how == Seen ? el + " is seen in the survey but was not measured." : how == Maybe
-            ? el + " may be in the survey" + (rival.isEmpty() ? S(".") : ", but lines of " + join(rival) + " lie there too.") : el + " is labelled in the survey, but its signal is not clear.";
-        const S details = words + (labelled.contains(el) ? " Label: \"" + labelled[el] + "\"." : S())
+        auto words = [&](const S &size) {   // names its element: two such sentences side by side never seem to speak of the same thing
+            return how == Seen ? el + " is in the survey" + size + ", but was not scanned on its own."
+                 : how == Maybe ? el + " may be in the survey, but was not scanned on its own." + (rival.isEmpty() ? S() : " Lines of " + join(rival) + " lie there too.")
+                 : el + " is labelled in the survey, but no clear " + el + " peak is seen there.";
+        };
+        const S details = words(S()) + (labelled.contains(el) ? " Label: \"" + labelled[el] + "\"." : S())
             + (hasE ? " Estimated amount: " + amount + ", from the peak sizes in the survey (could be wrong by a factor of two or more)." : S(" The amount is unknown."))
             + (!rival.isEmpty() && how == Seen ? " Lines of " + join(rival) + " lie there too, so it may be less." : S())
             + (el == "Li" ? " Li gives a very weak signal, so even a small peak can be a lot of Li." : "") + "\nWhat to do: Measure " + l + ".";
         const bool big = hasE ? e >= 2 : !labelled.value(el).contains("trace");
-        Mark &m = mark("survey", Level::Check, l, words, details, causesMissing.contains(el) ? "overlap" : "survey");
+        Mark &m = mark("survey", Level::Check, l, words(S()), details, causesMissing.contains(el) ? "overlap" : "survey");
         m.element = el;
         for (const Look &k : looks) if (l == QLatin1String(k.line)) m.from = k.lo, m.to = k.hi;   // where to look in the survey
-        const S tail = amount.isEmpty() ? S() : ", " + amount;
-        row(l, Level::Check, how == Seen ? "Not measured: seen in the survey" + tail + "." : how == Maybe ? "Not measured: may be in the survey" + tail + "."
-                : S("Not measured: labelled in the survey, signal not clear."), details, "survey",
+        row(l, Level::Check, words(amount.isEmpty() ? S() : ", " + amount), details, "survey",
             how == Maybe && !labelled.contains(el) ? 0 : !big ? 0 : hasE ? e : 1,
             big ? el + " was not measured but " + (how == Seen ? "is seen" : how == Maybe ? "may be" : "is labelled") + " in the survey" + (hasE ? " (" + amount + ")" : S()) + "." : S(),
             "measure " + l + " too");
@@ -358,17 +360,17 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
                     a = a / (n ? sum / n : 1.0) / factors[orb];
                     e = 100 * a / (whole + a);
                 }
-                row(orb, C, S("Not in the percentages: a clear peak that was not fitted") + (known && e < 1 ? ", less than 1 at.%." : "."), d, t, e, orb + " holds a clear peak that was not fitted.", "fit " + orb);
-                lines[line] << Q{2, C, "A clear peak here was not fitted.", d, t, "a peak was not fitted in {}"};
+                row(orb, C, "Not in the percentages: " + orb + " has a clear peak that was not fitted" + (known && e < 1 ? ", less than 1 at.%." : "."), d, t, e, orb + " holds a clear peak that was not fitted.", "fit " + orb);
+                lines[line] << Q{2, C, "A clear " + line + " peak was not fitted.", d, t, "a peak was not fitted in {}"};
                 refit << qMakePair(0, orb);
                 continue;
             }
             const double p = f.what.section(" %", 0, 0).toDouble();
             const S be = atRx.match(f.what).captured(1);
             const bool big = p >= 25;
-            row(orb, big ? N : C, (big ? "Do not use: " : "Check: ") + f0(p) + " % of the signal is not in the fit; too low if that is " + el0(orb) + ".", d, t, p < 100 ? net * p / (100 - p) : 100,
+            row(orb, big ? N : C, (big ? "Do not use: " : "Check: ") + f0(p) + " % of the " + orb + " signal is not in the fit; if it is " + el0(orb) + ", the amount is too low.", d, t, p < 100 ? net * p / (100 - p) : 100,
                 f0(p) + " % of the " + orb + " signal is not in the fit.", "refit " + orb + " near " + be + " eV");
-            lines[line] << Q{2, C, f0(p) + " % of the signal is not in the fit, near " + be + " eV.", d, t, "signal is missing from the fit of {}"};
+            lines[line] << Q{2, C, f0(p) + " % of the " + line + " signal is not in the fit, near " + be + " eV.", d, t, "signal is missing from the fit of {}"};
             refit << qMakePair(0, orb + " near " + be + " eV");
         } else if (t == "edge") {
             const S nm = edgeRx.match(f.what).captured(1);
@@ -376,40 +378,40 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
             bool got = false;
             for (const Component &c : comps) { whole += c.area; if (!got && c.name == nm) own = c.area, got = true; }
             const double sh = whole > 0 ? own / whole : 0;
-            mark("component", N, line, "Position set by the window, not by the data.", d, t).component = nm;
+            mark("component", N, line, "The position of " + wholeName(nm, line) + " is set by the window, not by the data.", d, t).component = nm;
             if (sh > 0.05)
-                row(orb, sh > 0.25 ? N : C, (sh > 0.25 ? "Do not use: " : "Check: ") + f0(100 * sh) + " % of it is a peak at the edge of the window.", d, t, net * sh,
+                row(orb, sh > 0.25 ? N : C, (sh > 0.25 ? "Do not use: " : "Check: ") + f0(100 * sh) + " % of " + orb + " is a peak at the edge of the window.", d, t, net * sh,
                     f0(100 * sh) + " % of " + orb + " is a peak at the edge of the measured window.", "refit " + orb + " without the peak at the edge");
-            lines[line] << Q{3, C, "One peak sits at the edge of the measured window.", d, t, "a peak sits at the edge of the window in {}"};
+            lines[line] << Q{3, C, "One " + line + " peak sits at the edge of the measured window.", d, t, "a peak sits at the edge of the window in {}"};
             refit << qMakePair(1, orb);
         } else if (t == "notchecked") {
-            row(orb, C, "Not checked: this line could not be read.", d, t, 1, orb + " could not be checked.", "export " + orb + " again");
-            lines[line] << Q{0, C, "Not checked: this line could not be read.", d, t, "no check was possible in {}"};
+            row(orb, C, "Not checked: " + orb + " could not be read.", d, t, 1, orb + " could not be checked.", "export " + orb + " again");
+            lines[line] << Q{0, C, "Not checked: " + line + " could not be read.", d, t, "no check was possible in {}"};
         } else if (t == "alignment" && f.level != Finding::Note) {
-            row(orb, C, "Check: the fit could not be lined up with the data.", d, t, 1, "The " + orb + " fit could not be lined up with the data.", "export " + orb + " again");
-            lines[line] << Q{1, C, "The fit could not be lined up with the data.", d, t, "fit and data could not be lined up in {}"};
+            row(orb, C, "Check: the " + orb + " fit could not be lined up with the data.", d, t, 1, "The " + orb + " fit could not be lined up with the data.", "export " + orb + " again");
+            lines[line] << Q{1, C, "The " + line + " fit could not be lined up with the data.", d, t, "fit and data could not be lined up in {}"};
         } else if (t == "transmission")
-            row(orb, C, "Check: not corrected for the analyser transmission.", d, t, 1, orb + " is not corrected for the analyser transmission.", "export " + orb + " again");
+            row(orb, C, "Check: " + orb + " is not corrected for the analyser transmission.", d, t, 1, orb + " is not corrected for the analyser transmission.", "export " + orb + " again");
         else if (t == "weak") {
             const double err = errRx.match(f.what).captured(1).toDouble();
-            if (err > 10) row(orb, C, "Check: weak signal, ±" + f0(err) + " %.", d, t, net * err / 100, orb + " is weak (±" + f0(err) + " %).", "count longer on " + orb);
-            lines[line] << Q{6, C, "Weak signal: the fit follows the noise.", d, t, "the signal is too weak to split into species in {}"};
+            if (err > 10) row(orb, C, "Check: the " + orb + " signal is weak, ±" + f0(err) + " %.", d, t, net * err / 100, orb + " is weak (±" + f0(err) + " %).", "count longer on " + orb);
+            lines[line] << Q{6, C, "The " + line + " signal is weak: the fit follows the noise.", d, t, "the signal is too weak to split into species in {}"};
         } else if (t == "detection") {
             row(orb, Level::Ok, S(), d, t);
-            if (rows[orb].level == Level::Ok) rows[orb].text = "Not found: no peak above the noise.", rows[orb].topic = t;
+            if (rows[orb].level == Level::Ok) rows[orb].text = "Not found: no " + orb + " peak above the noise.", rows[orb].topic = t;
         } else if (t == "cu") {
             for (const Component &c : comps)
                 if (c.centre > 933.5 && c.centre < 950) mark("component", C, line, "Probably not Cu²⁺: its satellites are missing.", d, t).component = c.name;
             lines[line] << Q{4, C, "Probably not Cu²⁺: its satellites are missing.", d, t, "Cu²⁺ is not supported: no satellites in {}"};
         } else if (t == "components" || t == "doublets") {
-            lines[line] << Q{5, C, f.what.section('\n', 0, 0).section('.', 0, 0) + ".", d, t, t == "components" ? "too many components in {}" : "doublets fitted wrongly in {}"};
+            lines[line] << Q{5, C, line + ": " + f.what.left(1).toLower() + f.what.section('\n', 0, 0).section('.', 0, 0).mid(1) + ".", d, t, t == "components" ? "too many components in {}" : "doublets fitted wrongly in {}"};
             if (!hit.contains(line)) refit << qMakePair(2, orb);
-        } else if (t == "residual") lines[line] << Q{7, C, "The fit does not follow the data.", d, t, "the fit does not follow the data in {}"};
-        else if (t == "empty") lines[line] << Q{9, C, "Some components hold no signal.", d, t, "some components are empty in {}"};
+        } else if (t == "residual") lines[line] << Q{7, C, "The " + line + " fit does not follow the data.", d, t, "the fit does not follow the data in {}"};
+        else if (t == "empty") lines[line] << Q{9, C, "Some " + line + " components hold no signal.", d, t, "some components are empty in {}"};
         else if (t == "table") {
             const auto m = lineRx.match(line);
             const S l = m.hasMatch() ? m.captured(1) : line;
-            if (f.level != Finding::Note) lines[l] << Q{8, C, "The table and the fit disagree.", d, t, "the table and the fit disagree in {}"};
+            if (f.level != Finding::Note) lines[l] << Q{8, C, "The table and the " + l + " fit disagree.", d, t, "the table and the fit disagree in {}"};
             else lines[l] << Q{10, Level::Ok, S(), d, t, S()};
         } else if (t == "unsupported" || t == "stoichiometry" || t == "oxide" || ((t == "charging" || t == "reference") && line.endsWith("charge correction"))) {
             if (f.level == Finding::Note) continue;
@@ -422,7 +424,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
             auto i = quantRx.globalMatch(f.what);
             while (i.hasNext()) {
                 const S l = i.next().captured(1);
-                row(l, C, "Check: your table and the fit areas disagree.", d, t, std::abs(have.value(l) - at.value(l)), "Your table and the fit areas disagree for " + l + ".",
+                row(l, C, "Check: your table and the fit areas disagree for " + l + ".", d, t, std::abs(have.value(l) - at.value(l)), "Your table and the fit areas disagree for " + l + ".",
                     "calculate the table again from the fit areas");
             }
         }
@@ -449,7 +451,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
                 }
                 if (best < 0) continue;
                 const Component &q = fit[line][best];
-                Mark &m = mark("component", N, line, "May be " + shortName(q.name, line, q.centre) + ", shifted " + f1(c.centre - q.centre) + " eV by charging.", ladFull, "charging");
+                Mark &m = mark("component", N, line, wholeName(c.name, line) + " may be " + shortName(q.name, line, q.centre) + ", shifted " + f1(c.centre - q.centre) + " eV by charging.", ladFull, "charging");
                 m.component = c.name, m.partner = q.name, m.distance = f1(c.centre - q.centre).toDouble();
             }
     QStringList marked = lines.keys() + hit;
@@ -464,7 +466,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
         if (hit.contains(line)) {   // the cause; what follows from it is only in the details
             det << ladFull;
             for (const Q &q : v) det << q.details;
-            mark("line", N, line, "Some peaks may be copies made by charging.", det.join("\n\n"), "charging");
+            mark("line", N, line, "Some " + line + " peaks may be copies made by charging.", det.join("\n\n"), "charging");
         } else if (w >= 0) {
             det << v[w].details;
             for (int k = 0; k < v.size(); ++k) if (k != w) det << v[k].details;
@@ -476,10 +478,10 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
     for (const S &l : rows.keys()) {
         TotalRow &r = rows[l];
         if (std::isnan(r.at) && areas.value(l) > 0)
-            row(l, C, "Not in the percentages: no sensitivity factor for this line.", "Give a factor for this line in the table of sensitivity factors.", "quant", 1,
+            row(l, C, "Not in the percentages: no sensitivity factor for " + l + ".", "Give a factor for this line in the table of sensitivity factors.", "quant", 1,
                 l + " has no sensitivity factor and is not in the percentages.", "give the missing sensitivity factor");
         else if (!areas.contains(l) && r.level == Level::Ok && r.topic != "detection")
-            r.text = "In your table only: no fit here to check it.", r.level = C, r.details = S(), r.topic = "table";
+            r.text = "In your table only: no " + r.line + " fit here to check it.", r.level = C, r.details = S(), r.topic = "table";
     }
     // a wrong total changes every other percentage
     auto worse = [](const TotalRow &a, const TotalRow &b) { return a.level != b.level ? a.level > b.level : a.effect != b.effect ? a.effect > b.effect : a.line < b.line; };
@@ -498,7 +500,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
         QStringList others = namesWrong;
         others.removeAll(el0(r.line));
         if (r.level == Level::Ok && !std::isnan(r.at) && !others.isEmpty())
-            r.level = Level::Change, r.text = "Will change when " + join(others) + (others.size() > 1 ? " are" : " is") + " known.", r.topic = strong.isEmpty() ? S("overlap") : strong[0].topic;
+            r.level = Level::Change, r.text = r.line + " will change when " + join(others) + (others.size() > 1 ? " are" : " is") + " known.", r.topic = strong.isEmpty() ? S("overlap") : strong[0].topic;
     }
 
     // answers
@@ -607,7 +609,7 @@ QString answerWords(Level l) { return l == Level::No ? S("Do not report") : l ==
 namespace {
 S loud(const S &t) {   // 'Do not use: ...' -> 'DO NOT USE: ...', so that the mark survives in a pasted table
     const auto k = t.indexOf(':');
-    return k > 0 ? t.left(k).toUpper() + t.mid(k) : t.startsWith("Will change") ? "WILL CHANGE" + t.mid(11) : t;
+    return k > 0 ? t.left(k).toUpper() + t.mid(k) : S(t).replace(" will change when ", " WILL CHANGE when ");
 }
 S num(double v) { return std::isnan(v) ? S("–") : f1(v); }
 S rowsText(const Assessment &a) {

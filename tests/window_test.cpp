@@ -115,18 +115,18 @@ int main(int argc, char **argv) {
     w3.resize(1536, 864);
     w3.show();
     w3.openFiles({dir + "/mixed"});   // (a message box would block here)
-    QLabel *left = nullptr;
-    for (auto *l : w3.findChildren<QLabel *>()) if (l->text().contains("Not opened (")) left = l;
-    CHECK(left && left->isVisible() && left->text().contains("Not opened (9)"));
-    if (left) {
-        CHECK(left->text().contains("a.opju, b.opj<br>") && left->text().contains("Origin projects"));
-        CHECK(left->text().contains("and 4 more") && !left->text().contains("text.docx"));
-        emit left->linkActivated("all:");
-        CHECK(left->text().contains("text.docx") && left->text().contains("note.txt") && left->text().contains("picture4.png"));
+    QLabel *unread = nullptr;
+    for (auto *l : w3.findChildren<QLabel *>()) if (l->text().contains("Not opened (")) unread = l;
+    CHECK(unread && unread->isVisible() && unread->text().contains("Not opened (9)"));
+    if (unread) {
+        CHECK(unread->text().contains("a.opju, b.opj<br>") && unread->text().contains("Origin projects"));
+        CHECK(unread->text().contains("and 4 more") && !unread->text().contains("text.docx"));
+        emit unread->linkActivated("all:");
+        CHECK(unread->text().contains("text.docx") && unread->text().contains("note.txt") && unread->text().contains("picture4.png"));
     }
     CHECK(w3.findChild<QTabBar *>()->count() == 2);
     w3.openFiles({dir + "/clean.xlsx"});   // the next opening: its own list
-    CHECK(left && !left->isVisible());
+    CHECK(unread && !unread->isVisible());
     // the answers table: the narrow columns narrow, the sentence wide
     CHECK(page.contains("width='98%'"));
     std::printf("%s\n", bad ? "FAILED" : "ok");

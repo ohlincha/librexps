@@ -52,6 +52,11 @@ def join(words):
     return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1] if words else ""
 
 
+def named(name, line):
+    """'A' in Li 1s -> 'Li 1s A': a sentence about a component names its line too"""
+    return name if name.startswith(line) else f"{line} {name}"
+
+
 def short(name, line, centre):
     """'Li 1s A' -> 'A'; a component without a name of its own is called by its energy"""
     n = name[len(line):].strip() if name.startswith(line) else name
@@ -263,7 +268,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
         if level == "ok":
             row(line, "ok", "", details, "overlap")
             continue
-        mark("band", level, line, f"{other} falls here: " + (f"{rng} of the signal." if rng else "its share is unknown."), details,
+        mark("band", level, line, f"{other} lies under {line}: " + (f"{rng} of the {line} signal." if rng else "its share is unknown."), details,
              "overlap", element=el, other=other, share=rng, basis=basis,
              todo=("Fit " if areas.get(el + " 2p", 0) > 0 or el not in SIGMA else f"Measure {el} 2p, then fit ") + f"{other} in {line}"
                   + (f" with its area fixed from {el} 2p" if el in SIGMA else "") + ".", **{"from": b0, "to": b1})
@@ -282,9 +287,11 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
         e = est.get(el)
         amount = None if e is None else "less than 1 at.%" if e < 1 else f"roughly {e:.0f} at.%" if e < 10 else f"roughly {10 * math.floor(e / 10 + 0.5)} at.%"
         trace = "trace" in labelled.get(el, "")
-        words = {"seen": f"{el} is seen in the survey but was not measured.", "maybe": f"{el} may be in the survey" + (f", but lines of {join(rival)} lie there too." if rival else "."),
-                 "label": f"{el} is labelled in the survey, but its signal is not clear."}[how]
-        details = (words + (f" Label: \"{labelled[el]}\"." if el in labelled else "")
+        def words(size):   # names its element: two such sentences side by side never seem to speak of the same thing
+            return {"seen": f"{el} is in the survey{size}, but was not scanned on its own.",
+                    "maybe": f"{el} may be in the survey, but was not scanned on its own." + (f" Lines of {join(rival)} lie there too." if rival else ""),
+                    "label": f"{el} is labelled in the survey, but no clear {el} peak is seen there."}[how]
+        details = (words("") + (f" Label: \"{labelled[el]}\"." if el in labelled else "")
                    + (f" Estimated amount: {amount}, from the peak sizes in the survey (could be wrong by a factor of two or more)." if amount else " The amount is unknown.")
                    + (f" Lines of {join(rival)} lie there too, so it may be less." if rival and how == "seen" else "")
                    + (" Li gives a very weak signal, so even a small peak can be a lot of Li." if el == "Li" else "")
@@ -292,10 +299,9 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
         big = e >= 2 if e is not None else not trace
         eff = 0.0 if not big else e if e is not None else 1.0
         lev = "check"
-        mark("survey", lev, l, words, details, "overlap" if el in causes_missing else "survey", element=el,
+        mark("survey", lev, l, words(""), details, "overlap" if el in causes_missing else "survey", element=el,
              **next(({"from": k[1], "to": k[2]} for k in SURVEY if k[0] == l), {}))
-        row(l, lev, {"seen": f"Not measured: seen in the survey{f', {amount}' if amount else ''}.", "maybe": f"Not measured: may be in the survey{f', {amount}' if amount else ''}.",
-                     "label": "Not measured: labelled in the survey, signal not clear."}[how], details, "survey", eff if how != "maybe" or el in labelled else 0.0,
+        row(l, lev, words(f", {amount}" if amount else ""), details, "survey", eff if how != "maybe" or el in labelled else 0.0,
             f"{el} was not measured but {'is seen' if how == 'seen' else 'may be' if how == 'maybe' else 'is labelled'} in the survey"
             + (f" ({amount})" if amount else "") + "." if big else "", f"measure {l} too")
 
@@ -319,50 +325,50 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
             if "Measured but" in what:
                 # the size of the peak as this element, in the amounts of the others
                 r, e = next((q for q in regions if q.name == where), None), None
-                whole = sum(a / rsf[l] for l, a in areas.items() if l in rsf and a > 0)
-                if r and orb in rsf and whole > 0:
+                rest = sum(a / rsf[l] for l, a in areas.items() if l in rsf and a > 0)
+                if r and orb in rsf and rest > 0:
                     tr = [v for v in (r.trans or []) if v]
                     a = sum(q[1] for q in r.lumps()) / (sum(tr) / len(tr) if tr else 1.0) / rsf[orb]
-                    e = 100 * a / (whole + a)
+                    e = 100 * a / (rest + a)
                 small = e is not None and e < 1
-                row(orb, "check", "Not in the percentages: a clear peak that was not fitted" + (", less than 1 at.%." if small else "."), full(f), t, e if e is not None else 2.0, f"{orb} holds a clear peak that was not fitted.", f"fit {orb}")
-                lines.setdefault(line, []).append((2, "check", "A clear peak here was not fitted.", full(f), t, "a peak was not fitted in {}"))
+                row(orb, "check", f"Not in the percentages: {orb} has a clear peak that was not fitted" + (", less than 1 at.%." if small else "."), full(f), t, e if e is not None else 2.0, f"{orb} holds a clear peak that was not fitted.", f"fit {orb}")
+                lines.setdefault(line, []).append((2, "check", f"A clear {line} peak was not fitted.", full(f), t, "a peak was not fitted in {}"))
                 refit.append((0, orb))
                 continue
             p, be = float(what.split(" %")[0]), re.search(r"\(at (-?[\d.]+) eV", what).group(1)
             big = p >= 25
-            row(orb, "no" if big else "check", ("Do not use: " if big else "Check: ") + f"{p:.0f} % of the signal is not in the fit; too low if that is {orb.split()[0]}.", full(f), t,
+            row(orb, "no" if big else "check", ("Do not use: " if big else "Check: ") + f"{p:.0f} % of the {orb} signal is not in the fit; if it is {orb.split()[0]}, the amount is too low.", full(f), t,
                 net * p / (100 - p) if p < 100 else 100.0, f"{p:.0f} % of the {orb} signal is not in the fit.", f"refit {orb} near {be} eV")
-            lines.setdefault(line, []).append((2, "check", f"{p:.0f} % of the signal is not in the fit, near {be} eV.", full(f), t, "signal is missing from the fit of {}"))
+            lines.setdefault(line, []).append((2, "check", f"{p:.0f} % of the {line} signal is not in the fit, near {be} eV.", full(f), t, "signal is missing from the fit of {}"))
             refit.append((0, f"{orb} near {be} eV"))
         elif t == "edge":
             nm = re.match(r"Component (.*) peaks at the edge", what).group(1)
             c = next((q for q in comps if q["name"] == nm), None)
-            whole = sum(q["area"] for q in comps)
-            sh = c["area"] / whole if c and whole > 0 else 0
-            mark("component", "no", line, "Position set by the window, not by the data.", full(f), t, component=nm)
+            area = sum(q["area"] for q in comps)
+            sh = c["area"] / area if c and area > 0 else 0
+            mark("component", "no", line, f"The position of {named(nm, line)} is set by the window, not by the data.", full(f), t, component=nm)
             if sh > 0.05:
-                row(orb, "no" if sh > 0.25 else "check", ("Do not use: " if sh > 0.25 else "Check: ") + f"{100 * sh:.0f} % of it is a peak at the edge of the window.", full(f), t,
+                row(orb, "no" if sh > 0.25 else "check", ("Do not use: " if sh > 0.25 else "Check: ") + f"{100 * sh:.0f} % of {orb} is a peak at the edge of the window.", full(f), t,
                     net * sh, f"{100 * sh:.0f} % of {orb} is a peak at the edge of the measured window.", f"refit {orb} without the peak at the edge")
-            lines.setdefault(line, []).append((3, "check", "One peak sits at the edge of the measured window.", full(f), t, "a peak sits at the edge of the window in {}"))
+            lines.setdefault(line, []).append((3, "check", f"One {line} peak sits at the edge of the measured window.", full(f), t, "a peak sits at the edge of the window in {}"))
             refit.append((1, orb))
         elif t == "notchecked":
-            row(orb, "check", "Not checked: this line could not be read.", full(f), t, 1.0, f"{orb} could not be checked.", f"export {orb} again")
-            lines.setdefault(line, []).append((0, "check", "Not checked: this line could not be read.", full(f), t, "no check was possible in {}"))
+            row(orb, "check", f"Not checked: {orb} could not be read.", full(f), t, 1.0, f"{orb} could not be checked.", f"export {orb} again")
+            lines.setdefault(line, []).append((0, "check", f"Not checked: {line} could not be read.", full(f), t, "no check was possible in {}"))
         elif t == "alignment" and level != "Note":
-            row(orb, "check", "Check: the fit could not be lined up with the data.", full(f), t, 1.0, f"The {orb} fit could not be lined up with the data.", f"export {orb} again")
-            lines.setdefault(line, []).append((1, "check", "The fit could not be lined up with the data.", full(f), t, "fit and data could not be lined up in {}"))
+            row(orb, "check", f"Check: the {orb} fit could not be lined up with the data.", full(f), t, 1.0, f"The {orb} fit could not be lined up with the data.", f"export {orb} again")
+            lines.setdefault(line, []).append((1, "check", f"The {line} fit could not be lined up with the data.", full(f), t, "fit and data could not be lined up in {}"))
         elif t == "transmission":
-            row(orb, "check", "Check: not corrected for the analyser transmission.", full(f), t, 1.0, f"{orb} is not corrected for the analyser transmission.", f"export {orb} again")
+            row(orb, "check", f"Check: {orb} is not corrected for the analyser transmission.", full(f), t, 1.0, f"{orb} is not corrected for the analyser transmission.", f"export {orb} again")
         elif t == "weak":
             err = float(re.search(r"±(\d+) %", what).group(1))
             if err > 10:
-                row(orb, "check", f"Check: weak signal, ±{err:.0f} %.", full(f), t, net * err / 100, f"{orb} is weak (±{err:.0f} %).", f"count longer on {orb}")
-            lines.setdefault(line, []).append((6, "check", "Weak signal: the fit follows the noise.", full(f), t, "the signal is too weak to split into species in {}"))
+                row(orb, "check", f"Check: the {orb} signal is weak, ±{err:.0f} %.", full(f), t, net * err / 100, f"{orb} is weak (±{err:.0f} %).", f"count longer on {orb}")
+            lines.setdefault(line, []).append((6, "check", f"The {line} signal is weak: the fit follows the noise.", full(f), t, "the signal is too weak to split into species in {}"))
         elif t == "detection":
             row(orb, "ok", "", full(f), t)
             if rows[orb]["level"] == "ok":
-                rows[orb].update(text="Not found: no peak above the noise.", topic=t)
+                rows[orb].update(text=f"Not found: no {orb} peak above the noise.", topic=t)
         elif t == "cu":
             for c in comps:
                 if 933.5 < c["centre"] < 950:
@@ -370,18 +376,18 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
             lines.setdefault(line, []).append((4, "check", "Probably not Cu²⁺: its satellites are missing.", full(f), t, "Cu²⁺ is not supported: no satellites in {}"))
         elif t in ("components", "doublets"):
             head = what.split("\n")[0].split(".")[0]
-            lines.setdefault(line, []).append((5, "check", f"{head}.", full(f), t, ("too many components" if t == "components" else "doublets fitted wrongly") + " in {}"))
+            lines.setdefault(line, []).append((5, "check", f"{line}: {head[0].lower() + head[1:]}.", full(f), t, ("too many components" if t == "components" else "doublets fitted wrongly") + " in {}"))
             if line not in hit:
                 refit.append((2, orb))
         elif t == "residual":
-            lines.setdefault(line, []).append((7, "check", "The fit does not follow the data.", full(f), t, "the fit does not follow the data in {}"))
+            lines.setdefault(line, []).append((7, "check", f"The {line} fit does not follow the data.", full(f), t, "the fit does not follow the data in {}"))
         elif t == "empty":
-            lines.setdefault(line, []).append((9, "check", "Some components hold no signal.", full(f), t, "some components are empty in {}"))
+            lines.setdefault(line, []).append((9, "check", f"Some {line} components hold no signal.", full(f), t, "some components are empty in {}"))
         elif t == "table":
             m = re.search(r"([A-Z][a-z]? \d[spdf])(?: \d/\d)?$", where)
             line = m.group(1) if m else where
             if level != "Note":
-                lines.setdefault(line, []).append((8, "check", "The table and the fit disagree.", full(f), t, "the table and the fit disagree in {}"))
+                lines.setdefault(line, []).append((8, "check", f"The table and the {line} fit disagree.", full(f), t, "the table and the fit disagree in {}"))
             else:
                 lines.setdefault(line, []).append((10, "ok", "", full(f), t, ""))
         elif t in ("unsupported", "stoichiometry", "oxide") or (t in ("charging", "reference") and where.endswith("charge correction") and level != "Note"):
@@ -393,7 +399,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
         elif t == "quant":
             for l in re.findall(r"([A-Z][a-z]? \d[spdf])(?: table|: against)", what):
                 d = abs((have.get(l) or 0) - (at.get(l) or 0))
-                row(l, "check", "Check: your table and the fit areas disagree.", full(f), t, d, f"Your table and the fit areas disagree for {l}.",
+                row(l, "check", f"Check: your table and the fit areas disagree for {l}.", full(f), t, d, f"Your table and the fit areas disagree for {l}.",
                     "calculate the table again from the fit areas")
 
     repeat = False
@@ -412,12 +418,12 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
                     continue
                 q = cs[min(near)[1]]
                 d = c["centre"] - q["centre"]
-                mark("component", "no", line, f"May be {short(q['name'], line, q['centre'])}, shifted {f1(d)} eV by charging.",
+                mark("component", "no", line, f"{named(c['name'], line)} may be {short(q['name'], line, q['centre'])}, shifted {f1(d)} eV by charging.",
                      full(lad_f) if lad_f else "", "charging", component=c["name"], partner=q["name"], distance=float(f1(d)))
     for line in sorted(set(lines) | hit):
         v = sorted(lines.get(line, []), key=lambda q: q[0])
         if line in hit:   # the cause; what follows from it is only in the details
-            text, lev, t, details = "Some peaks may be copies made by charging.", "no", "charging", [full(lad_f)] + [q[3] for q in v]
+            text, lev, t, details = f"Some {line} peaks may be copies made by charging.", "no", "charging", [full(lad_f)] + [q[3] for q in v]
         else:
             worst = next((q for q in v if q[1] != "ok"), None)
             if not worst:
@@ -429,10 +435,10 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
     # lines without a factor cannot be in the percentages
     for l in rows:
         if rows[l]["at"] is None and areas.get(l, 0) > 0:
-            row(l, "check", "Not in the percentages: no sensitivity factor for this line.", "Give a factor for this line in the table of sensitivity factors.", "quant", 1.0,
+            row(l, "check", f"Not in the percentages: no sensitivity factor for {l}.", "Give a factor for this line in the table of sensitivity factors.", "quant", 1.0,
                 f"{l} has no sensitivity factor and is not in the percentages.", "give the missing sensitivity factor")
         elif l not in areas and rows[l]["level"] == "ok" and rows[l]["topic"] != "detection":
-            rows[l].update(text="In your table only: no fit here to check it.", level="check", details="", topic="table")
+            rows[l].update(text=f"In your table only: no {l} fit here to check it.", level="check", details="", topic="table")
 
     # a wrong total changes every other percentage
     wrong = sorted((r for r in rows.values() if r["effect"] >= 1 and r["level"] in ("no", "check")), key=lambda r: (-RANK[r["level"]], -r["effect"], r["line"]))
@@ -443,7 +449,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
         for r in rows.values():
             others = [n for n in names_wrong if n != r["line"].split()[0]]
             if r["level"] == "ok" and r["at"] is not None and others:
-                r.update(level="change", text=f"Will change when {join(others)} {'are' if len(others) > 1 else 'is'} known.", topic=strong[0]["topic"] if strong else "overlap")
+                r.update(level="change", text=f"{r['line']} will change when {join(others)} {'are' if len(others) > 1 else 'is'} known.", topic=strong[0]["topic"] if strong else "overlap")
     # answers
     bad = sorted((r for r in rows.values() if r["level"] in ("no", "check") and r["answer"]), key=lambda r: (-RANK[r["level"]], -r["effect"], r["line"]))
     no_survey = "No survey here, so other elements could be missed."
@@ -528,7 +534,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
 def loud(text):
     """'Do not use: ...' -> 'DO NOT USE: ...', so that the mark survives in a pasted table"""
     k = text.find(":")
-    return text[:k].upper() + text[k:] if k > 0 else "WILL CHANGE" + text[11:] if text.startswith("Will change") else text
+    return text[:k].upper() + text[k:] if k > 0 else text.replace(" will change when ", " WILL CHANGE when ")
 
 
 def head_text(a):
