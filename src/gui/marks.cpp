@@ -152,7 +152,8 @@ QString detailsHtml(const Assessment &a, const xps::Sample &s) {
     };
     // the whole sample: what concerns no line, or several at once
     QString whole;
-    for (const auto &m : a.marks) if (m.place == QLatin1String("sample")) whole += QStringLiteral("<p style='margin:0'>%1 %2</p>").arg(col(m.level, word(m.level) + QLatin1Char('.')), esc(m.text)) + para(m.details, m.topic);
+    for (const auto &f : s.findings) if (f.level == xps::Finding::Stop && linesOf(f).size() != 1) whole += para(full(f), f.topic);   // the common cause first
+    for (const auto &m : a.marks) if (m.place == QLatin1String("sample")) whole += m.details.startsWith(m.text) ? para(m.details, m.topic) : QStringLiteral("<p style='margin:0'>%1 %2</p>").arg(col(m.level, word(m.level) + QLatin1Char('.')), esc(m.text)) + para(m.details, m.topic);
     for (const auto &f : s.findings) if (!isPossible(f) && linesOf(f).size() != 1) whole += para(full(f), f.topic);
     for (const QString &n : a.notes) whole += para(n, QStringLiteral("charging"));
     if (!whole.isEmpty()) h += QStringLiteral("<h3>The whole sample</h3>") + whole;

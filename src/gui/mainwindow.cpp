@@ -28,6 +28,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QScrollArea>
+#include <QStyledItemDelegate>
 #include <QTextDocument>
 #include <QTimer>
 #include <QToolButton>
@@ -61,7 +62,20 @@ protected:
         QMetaObject::invokeMethod(this, [this] { updateGeometry(); }, Qt::QueuedConnection);
     }
 };
+class WrapDelegate : public QStyledItemDelegate {   // rows high enough for wrapped text (the stylesheet's padding is not counted by Qt)
+public:
+    WrapDelegate(QTableWidget *t) : QStyledItemDelegate(t), t_(t) {}
+    QSize sizeHint(const QStyleOptionViewItem &o, const QModelIndex &i) const override {
+        const QSize q = QStyledItemDelegate::sizeHint(o, i);
+        const int w = std::max(40, t_->columnWidth(i.column()) - 26);
+        if (t_->horizontalHeader()->sectionResizeMode(i.column()) == QHeaderView::ResizeToContents) return q;
+        return {q.width(), std::max(q.height(), t_->fontMetrics().boundingRect(QRect(0, 0, w, 9999), Qt::TextWordWrap, i.data().toString()).height() + 12)};
+    }
+private:
+    QTableWidget *t_;
+};
 void plainTable(QTableWidget *t) {
+    t->setItemDelegate(new WrapDelegate(t));
     t->verticalHeader()->hide();
     t->verticalHeader()->setMinimumSectionSize(34);
     t->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
@@ -72,6 +86,7 @@ void plainTable(QTableWidget *t) {
     t->setStyleSheet(QStringLiteral("QTableWidget::item { padding: 0 8px; } QHeaderView { background: transparent; } QHeaderView::section { background: transparent; padding: 6px 11px; }"));
     t->setWordWrap(true);
     t->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
+    QObject::connect(t->horizontalHeader(), &QHeaderView::sectionResized, t, [t] { t->resizeRowsToContents(), t->updateGeometry(); }, Qt::QueuedConnection);
 }
 QIcon dotIcon(const QColor &c) {
     QPixmap p(40, 40);
@@ -100,6 +115,7 @@ QString muted(const QString &t) { return QStringLiteral("<span style='color:%1'>
 MainWindow::MainWindow() {
     setWindowTitle(QStringLiteral("LibreXPS · XPS fit checker (analysis only)"));
     setAcceptDrops(true);
+    setMinimumSize(1100, 640);   // the words beside a peak keep a readable width
     auto *root = new QWidget(this);
     auto *rl = new QVBoxLayout(root);
     rl->setContentsMargins(0, 0, 0, 0);
@@ -162,7 +178,7 @@ MainWindow::MainWindow() {
     resid_->setLabels(QStringLiteral("Binding energy (eV)"), QStringLiteral("Residual (σ)"));
     resid_->setYBand(true, -2, 2, QStringLiteral("±2σ of the counting noise"));
     resid_->setMinYSpan(8);
-    resid_->setMinimumHeight(120);
+    resid_->setMinimumHeight(150);
     plot_->setFixedLeftMargin(96);
     resid_->setFixedLeftMargin(96);
     resid_->setMaximumHeight(150);
@@ -178,6 +194,7 @@ MainWindow::MainWindow() {
     lineNote_->setContentsMargins(4, 8, 4, 4);
     table_ = new RowTable(0, 5, centre);
     plainTable(table_);
+    table_->setMaximumHeight(320);   // many components: the list scrolls, the plot keeps its size
     stack_ = new QStackedWidget(centre);
     auto *regionPage = new QWidget(stack_);
     auto *rp = new QVBoxLayout(regionPage);
@@ -345,7 +362,7 @@ void MainWindow::openFiles(const QStringList &paths) {
     for (const QString &p : paths) {
         const QStringList found = xps::expandPaths({p});
         if (found.isEmpty()) refused << p;
-        fresh << found;
+        for (const QString &f : found) fresh << QFileInfo(f).absoluteFilePath();
     }
     QStringList tables;
     // a results table by itself: the samples it lists, from the fit files beside it
@@ -527,7 +544,7 @@ void MainWindow::showRegion(int k) {
     table_->horizontalHeader()->setSectionResizeMode(QHeaderView::Fixed);
     table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     table_->horizontalHeader()->setSectionResizeMode(4, QHeaderView::Stretch);
-    for (int j = 1; j < 4; ++j) table_->setColumnWidth(j, 92);
+    for (int j = 1; j < 4; ++j) table_->setColumnWidth(j, 88);
     table_->setRowCount(0);
     lineNote_->hide();
     const bool open = s >= 0 && s < samples_.size() && k >= 0 && k < samples_[s].regions.size();
@@ -583,7 +600,9 @@ void MainWindow::showRegion(int k) {
         const auto &c = comps[i];
         const xps::Mark *m = marks::component(a, r.name, c.name);
         // no mark: which compounds have a peak here (Species compares their other elements)
-        const QString sp = i < here.size() ? here[i].text : QString();
+        QString sp = i < here.size() ? here[i].text : QString();
+        if (sp.startsWith(QLatin1String("uncertain"))) sp = QStringLiteral("Uncertain: the sample charged unevenly");
+        else if (sp.startsWith(QLatin1String("doublet"))) sp[0] = QLatin1Char('D');
         const QString say = m ? m->text : sp.isEmpty() ? QString() : sp == QLatin1String("?") ? QStringLiteral("No compound in the library at this energy")
                             : here[i].cands.isEmpty() ? sp : QStringLiteral("Energy fits ") + sp;
         const QStringList v{c.name, QString::number(c.centre, 'f', 1), QString::number(c.fwhm, 'f', 1), QString::number(c.area, 'f', 0), say};

@@ -80,7 +80,7 @@ int main(int argc, char **argv) {
     CHECK(tabs->count() == 4 && tabs->tabText(3) == "Survey");   // clean: no dots
     CHECK(!tabs->tabButton(0, QTabBar::RightSide));
     for (int k = 0; k < tabs->count(); ++k) tabs->setCurrentIndex(k), w.grab();
-    w.resize(1000, 600);
+    w.resize(1100, 640);
     w.grab();
     std::printf("%s\n", bad ? "FAILED" : "ok");
     return bad != 0;

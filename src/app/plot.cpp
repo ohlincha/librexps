@@ -714,7 +714,8 @@ void Plot::drawNotes(QPainter &p, const QRectF &r, const QRectF &legend) {
         if (n.kind != Note::Arrow) continue;
         const QPointF a(px(n.from.x()), py(n.from.y()) - 5), b(px(n.to.x()), py(n.to.y()) - 6);
         if (!r.contains(a) && !r.contains(b)) continue;
-        const double top = std::max(r.top() + 4, std::min(a.y(), b.y()) - 46);
+        const bool under = legend.left() < std::max(a.x(), b.x()) && legend.right() > std::min(a.x(), b.x()) && legend.top() < r.center().y();
+        const double top = std::max(under ? legend.bottom() + 2 : r.top() + 4, std::min(a.y(), b.y()) - 46);
         QPainterPath arc(a);
         arc.cubicTo(QPointF(a.x() + (b.x() - a.x()) * 0.15, top), QPointF(b.x() - (b.x() - a.x()) * 0.15, top), b);
         p.setPen(QPen(n.color, 2));
