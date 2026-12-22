@@ -28,6 +28,14 @@ double Region::sigma(int i) const {
     return std::sqrt(std::max(spec[i], 1 / k) / k);
 }
 
+double Region::chi2() const {
+    const QVector<int> fit = fitted();
+    if (fit.isEmpty()) return NAN;
+    double chi = 0;
+    for (int i : fit) chi += (spec[i] - env[i]) * (spec[i] - env[i]) / (sigma(i) * sigma(i));
+    return chi / std::max(1, int(fit.size()) - 3 * int(comps.size()));
+}
+
 Component Region::component(int k) const {
     Component c;
     c.name = comps[k].first;
@@ -100,15 +108,6 @@ bool Sample::laddered() const {
     return false;
 }
 
-QStringList Sample::totalsOff() const {
-    QStringList r;
-    for (const Finding &f : findings)
-        if (f.level != Finding::Note && (f.topic == QLatin1String("unfitted") || f.topic == QLatin1String("notchecked") || f.topic == QLatin1String("edge")
-                                          || f.topic == QLatin1String("transmission") || f.topic == QLatin1String("alignment")) && !r.contains(f.where)) r << f.where;
-    r.sort();
-    return r;
-}
-
 QString Sample::verdict() const {
     bool warn = false, species = false;
     for (const Finding &f : findings) {
@@ -116,8 +115,7 @@ QString Sample::verdict() const {
         species |= f.level == Finding::Stop;
         warn |= f.level == Finding::Warning;
     }
-    if (species) return totalsOff().isEmpty() ? QStringLiteral("Not reportable: species. Element totals can be used")
-                                              : QStringLiteral("Not reportable: species. Element totals need care: ") + totalsOff().join(QStringLiteral(", "));
+    if (species) return QStringLiteral("Not reportable: species");
     return warn ? QStringLiteral("Usable, with care") : QStringLiteral("Usable");
 }
 

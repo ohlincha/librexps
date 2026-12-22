@@ -18,6 +18,7 @@ struct Mark {
     double distance = NAN;           // eV between the two
     double from = NAN, to = NAN;     // energy band of an overlap, or of a line in the survey (eV)
     QString element, text, details, topic;   // topic: Help section
+    QString other, share, basis, todo;       // band: the line that lies there (Fe 3p), its share, where that comes from, what settles it
 };
 struct TotalRow {
     QString line;

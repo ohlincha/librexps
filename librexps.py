@@ -364,15 +364,15 @@ def check_region(r, out):
         states = line in ("Cu 2p", "Fe 2p", "Ni 2p", "Mn 2p", "Co 2p", "V 2p", "Ti 2p", "Nb 3d")
         off = alone or any(w == r.name and level != "Note" and ("is not fitted (at" in what or "at the edge of the fitted window" in what)
                            for level, w, what, _ in out)
-        total = ("The total of this line may be off too, since signal is missing from the fit" if off
-                 else "The total of this line is likely to be correct")
+        total = ("The total of this line may be off too, since signal is missing from the fit; t" if off
+                 else "T")
         # the cause first, in the Help section's words
         head = ("Doublets fitted wrongly." if not many else f"Too many components ({len(comps)})."
                 if not why else f"Too many components ({len(comps)}), and doublets fitted wrongly.")
         split = f"split of {line} into species is not reliable. "
         out.append(("Warning", r.name, head + "\n"
                     + (f"Many different fits match equally well, so the {split}" if many else f"The {split}")
-                    + f"{total}; the species and their shares{', and so the oxidation states,' if states else ''} "
+                    + f"{total}he species and their shares{', and so the oxidation states,' if states else ''} "
                     f"are likely to be incorrect." + (f"\nDoublets: {'; '.join(why)}." if why else ""),
                     "Refit: give every doublet its fixed spacing and area ratio, and use the fewest components the residual needs."
                     if orbs else "Refit with the fewest components the residual needs."))
@@ -434,15 +434,12 @@ def ladders(fit, out):
             todo += " If the spectrum really needs them all, laddering may be the cause (see the finding on it)."
         out[i] = (level, where, what, todo)
     if sure:   # equal steps are common chemistry in C 1s and O 1s (C-C, C-O, C=O)
-        off = totals_off(out)
         out.append(("Stop", ", ".join(sorted(hit)), f"Laddering due to charging detected. The distance between the rungs is about {mean:.1f} eV.\n"
                     "Laddering leads to extra peaks that are likely to be misinterpreted in terms of species. "
                     "Please look up differential charging in XPS (Baer et al., J. Vac. Sci. Technol. A 38 (2020) "
                     "031204)."
-                    "\nElement totals are likely to be correct"
-                    + (f", except where another finding says otherwise ({', '.join(off)})" if off else "")
-                    + "; species assignment is likely to be incorrect.",
-                    "This sample needs to be remeasured with the charge neutraliser (flood gun) on and adjusted, and the sample mounted so that all of it charges equally: fully insulated from the holder, or well grounded if it conducts (ask the operator). If the distance between two peaks then changes, at least one of them was shifted by charging. Until then, report element totals only."))
+                    "\nThe species and their shares are likely to be incorrect.",
+                    "This sample needs to be remeasured with the charge neutraliser (flood gun) on and adjusted, and the sample mounted so that all of it charges equally: fully insulated from the holder, or well grounded if it conducts (ask the operator). If the distance between two peaks then changes, at least one of them was shifted by charging. Until then, do not report species."))
     else:
         out.append(("Warning" if nl >= 2 else "Note", ", ".join(sorted(hit)),
                     f"Possible laddering due to charging: the distance between the rungs is about {mean:.1f} eV, in {nh} regions. "
@@ -450,13 +447,6 @@ def ladders(fit, out):
                     "Before naming a compound from one of these peaks only, look for its other elements at the "
                     "matching energies and amounts. If they are missing, remeasure with the charge neutraliser "
                     "adjusted: real peaks keep their distances."))
-
-
-def totals_off(out):
-    """regions whose element total a finding puts in doubt"""
-    return sorted({w for level, w, what, _ in out if level != "Note" and any(k in what for k in (
-        "is not fitted (at", "Measured but not fitted", "Not checked:", "not checked.", "at the edge of the fitted window",
-        "no transmission value", "could not be lined up"))})
 
 
 def overlaps(regions, labels, out):
@@ -913,8 +903,7 @@ def report(path, out):
     out.sort(key=lambda f: order[f[0]])
     stops, warns = sum(f[0] == "Stop" for f in out), sum(f[0] == "Warning" for f in out)
     species_only = stops and all(f[2].startswith("Laddering due to charging") for f in out if f[0] == "Stop")
-    off = totals_off(out)
-    verdict = ("Not reportable: species. Element totals " + ("need care: " + ", ".join(off) if off else "can be used")) if species_only else "Not reportable" if stops else "Usable, with care" if warns else "Usable"
+    verdict = "Not reportable: species" if species_only else "Not reportable" if stops else "Usable, with care" if warns else "Usable"
     print(f"\n{path}\n{verdict}")
     for level, where, what, todo in out:
         what = what.replace("\n", "\n          ")

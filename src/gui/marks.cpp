@@ -2,6 +2,7 @@
 #include "app/theme.h"
 
 #include <QRegularExpression>
+#include <QSet>
 #include <algorithm>
 
 namespace marks {
@@ -79,7 +80,7 @@ QVector<Plot::Note> notes(const Assessment &a, const xps::Region &r) {
     QColor red;
     for (const auto &m : a.marks) {
         if (m.line != r.name) continue;
-        if (m.place == QLatin1String("band")) {   // "Iron (Fe 3p) falls here: about 20–90 % of the signal."
+        if (m.place == QLatin1String("band")) {   // "Fe 3p falls here: about 20–90 % of the signal."
             const QString t = m.text.section(QStringLiteral(": "), 0, 0), rest = plain(m.text.section(QStringLiteral(": "), 1));
             out << N{N::Band, QPointF(m.from, 0), QPointF(m.to, 0), colour(m.level), t, rest, anchor(m.line)};
         } else if (m.place == QLatin1String("component") && !m.partner.isEmpty()) {
@@ -120,28 +121,26 @@ QString shortChecked(const Assessment &a) {
     return QStringLiteral("Checked: %1.").arg(done.section(QStringLiteral(": "), 1, 1)) + (rest.isEmpty() ? QString() : QStringLiteral(" Not checked: %1.").arg(rest.join(QStringLiteral("; "))));
 }
 
-QString detailsHtml(const Assessment &a, const xps::Sample &s) {
-    const QString grey = Theme::current().muted.name(), link = Theme::current().accent.name();
-    auto esc = [](const QString &t) { return t.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")); };
-    auto col = [&](Level l, const QString &t) { return QStringLiteral("<b style='color:%1'>%2</b>").arg(colour(l).name(), t.toHtmlEscaped()); };
-    auto more = [&](const QString &topic) { return topic.isEmpty() ? QString() : QStringLiteral(" <a href='help:%1' style='color:%2'>More</a>").arg(topic, link); };
-    auto full = [](const xps::Finding &f) { return f.what + QStringLiteral("\nWhat to do: ") + f.todo; };
-    auto isPossible = [](const xps::Finding &f) { return f.what.startsWith(QLatin1String("Possible laddering")); };   // a.notes has its sentence
-    QSet<QString> said;
-    auto para = [&](const QString &t, const QString &topic) {   // each explanation once
-        if (t.isEmpty() || said.contains(t)) return QString();
-        said << t;
-        QString means;
-        for (const auto &f : s.findings) if (full(f) == t && !f.means.isEmpty()) means = QStringLiteral("<br><span style='color:%1'>%2:</span> %3").arg(grey, xps::meansLabel(f), esc(f.means));
-        return QStringLiteral("<p style='margin:4px 0 10px 0'>%1%2%3</p>").arg(esc(t), means, more(topic));
-    };
-    QString h = QStringLiteral("<a name='top'></a><h2>%1</h2>").arg(s.name.toHtmlEscaped());
-    h += QStringLiteral("<p><b>Amounts (at.%):</b> %1. %2<br><b>Species:</b> %3. %4%5<br>%6</p>")
-             .arg(col(a.amounts.level, xps::answerWords(a.amounts.level)), esc(a.amounts.text), col(a.species.level, xps::answerWords(a.species.level)), esc(a.species.text),
-                  a.todo.isEmpty() ? QString() : QStringLiteral("<br><b>What to do:</b> ") + esc(a.todo), esc(a.checked));
-    // the lines in the order of the tabs, then what was only seen in the survey or in the table
-    QStringList lines;
-    for (const auto &r : s.regions) lines << r.name;
+// ---- the Details page: numbered sections, each one line of explanation and one table; shown as HTML and as text ----
+namespace {
+struct Cell { QString text; Level level = Level::Ok; bool right = false, grey = false; QStringList anchors; QString topic; };
+struct Part { QString title, intro, topic, link, foot; QVector<Cell> heads; QVector<QVector<Cell>> rows; };
+using Row = QVector<Cell>;
+Cell c(const QString &t, Level l = Level::Ok) { Cell q; q.text = t, q.level = l; return q; }
+Cell num(const QString &t, Level l = Level::Ok) { Cell q = c(t, l); q.right = true; return q; }
+Cell greyed(Cell q) { q.grey = true; return q; }
+Cell about(const QString &t, const QString &topic, Level l = Level::Ok) { Cell q = c(t, l); q.topic = topic; return q; }
+QString own(const QString &name, const QString &line) {   // "Li 1s A" -> "A"
+    const QString n = name.startsWith(line) ? name.mid(line.size()).trimmed() : name;
+    return n.isEmpty() ? QStringLiteral("–") : n;
+}
+QString andList(const QStringList &w) { return w.size() < 2 ? w.join(QString()) : w.mid(0, w.size() - 1).join(QStringLiteral(", ")) + QStringLiteral(" and ") + w.last(); }
+QString upper(const QString &t) { return t.left(1).toUpper() + t.mid(1); }
+
+QVector<Part> parts(const Assessment &a, const xps::Sample &s) {
+    QVector<Part> out;
+    QStringList lines;   // in the order of the tabs, then what was only seen in the survey or in the table
+    for (const auto &r : s.regions) if (!lines.contains(r.name)) lines << r.name;
     for (const auto &t : a.totals) if (!lines.contains(t.line)) lines << t.line;
     for (const auto &m : a.marks) if (!m.line.isEmpty() && !lines.contains(m.line)) lines << m.line;
     auto linesOf = [&](const xps::Finding &f) {
@@ -150,40 +149,276 @@ QString detailsHtml(const Assessment &a, const xps::Sample &s) {
             for (const QString &l : lines) if ((w == l || w.endsWith(QLatin1Char(' ') + l) || w.startsWith(l + QLatin1Char(' '))) && !v.contains(l)) v << l;
         return v;
     };
-    // the whole sample: what concerns no line, or several at once
-    QString whole;
-    for (const auto &f : s.findings) if (f.level == xps::Finding::Stop && linesOf(f).size() != 1) whole += para(full(f), f.topic);   // the common cause first
-    for (const auto &m : a.marks) if (m.place == QLatin1String("sample")) whole += m.details.startsWith(m.text) ? para(m.details, m.topic) : QStringLiteral("<p style='margin:0'>%1 %2</p>").arg(col(m.level, word(m.level) + QLatin1Char('.')), esc(m.text)) + para(m.details, m.topic);
-    for (const auto &f : s.findings) if (!isPossible(f) && linesOf(f).size() != 1) whole += para(full(f), f.topic);
-    for (const QString &n : a.notes) whole += para(n, QStringLiteral("charging"));
-    if (!whole.isEmpty()) h += QStringLiteral("<h3>The whole sample</h3>") + whole;
+    QSet<QString> placed;   // each anchor once, at the first row that speaks about it
+    auto at = [&](Cell q, const QString &line, const QStringList &comps = {}) {
+        for (const QString &n : QStringList{QString()} + comps) {
+            const QString k = anchor(line, n);
+            if (!placed.contains(k)) placed << k, q.anchors << k;
+        }
+        return q;
+    };
+    auto marksOf = [&](const char *place, const QString &line) {
+        QVector<xps::Mark> v;
+        for (const auto &m : a.marks) if (m.place == QLatin1String(place) && m.line == line) v << m;
+        return v;
+    };
+    QVector<bool> told(s.findings.size(), false);   // what no table holds comes at the end: nothing is left out silently
+
+    // lines of one element under another's
+    Part o;
+    o.heads = {c("Line"), num("at.% as fitted"), c("Overlapping line"), c("Share of the signal"), c("To settle it")};
+    QStringList places;
+    for (const QString &l : lines)
+        for (const auto &m : marksOf("band", l)) {
+            const auto *t = total(a, l);
+            QStringList comps;
+            for (const auto &k : marksOf("component", l)) if (k.topic == QLatin1String("overlap") && k.element == m.element) comps << k.component;
+            o.rows << Row{at(c(l), l, comps), num(t && std::isfinite(t->at) ? f1(t->at) : QStringLiteral("–")), c(QStringLiteral("%1, %2–%3 eV").arg(m.other).arg(m.from).arg(m.to)),
+                          c(m.share.isEmpty() ? QStringLiteral("unknown") : upper(m.share), m.level), c(m.todo)};
+            places << QStringLiteral("%1 lies in the same place as %2. %3").arg(m.other, l, m.basis);
+            o.title = o.rows.size() == 1 ? QStringLiteral("%1 under %2").arg(m.element, l) : QStringLiteral("Overlapping lines");
+            for (int k = 0; k < s.findings.size(); ++k)
+                if (s.findings[k].topic == QLatin1String("overlap") && s.findings[k].where == l && s.findings[k].what.contains(m.other)) told[k] = true;
+        }
+    o.intro = places.join(QLatin1Char(' ')), o.topic = QStringLiteral("overlap"), o.link = QStringLiteral("How?");
+    if (!o.rows.isEmpty()) out << o;
+
+    // copies made by charging
+    Part p;
+    p.title = QStringLiteral("Peaks that may be copies made by charging");
+    p.topic = QStringLiteral("charging"), p.link = QStringLiteral("What is this?");
+    p.heads = {c("Line"), num("Peak (eV)"), c("Named"), num("May be a copy of (eV)"), c("Named"), num("Distance (eV)")};
+    int hit = 0;
+    for (const auto &r : s.regions) {
+        const auto comps = r.components();
+        auto centre = [&](const QString &n) { for (const auto &q : comps) if (q.name == n) return f1(q.centre); return QStringLiteral("–"); };
+        bool head = true;
+        for (const auto &m : marksOf("component", r.name)) {
+            if (m.partner.isEmpty()) continue;
+            p.rows << Row{at(c(head ? r.name : QString()), r.name, {m.component}), num(centre(m.component)), c(own(m.component, r.name)), num(centre(m.partner)), c(own(m.partner, r.name)), num(f1(m.distance))};
+            hit += head, head = false;
+        }
+    }
+    static const QRegularExpression gap(QStringLiteral("rungs is about ([\\d.]+) eV"));
+    for (int k = 0; k < s.findings.size(); ++k) {
+        const auto &f = s.findings[k];
+        if (f.topic != QLatin1String("charging")) continue;
+        if (f.what.startsWith(QLatin1String("Possible laddering"))) told[k] = true;   // a.notes has its sentence
+        if (f.level != xps::Finding::Stop || p.rows.isEmpty()) continue;
+        told[k] = true;
+        p.intro = QStringLiteral("In %1 lines the peaks repeat about %2 eV higher (laddering). Real peaks keep their distance when the neutraliser is changed; copies move.").arg(hit).arg(gap.match(f.what).captured(1));
+    }
+    const int copies = p.rows.isEmpty() ? 0 : int(out.size()) + 1;
+    if (copies) out << p;
+
+    // compounds
+    Part q;
+    q.title = QStringLiteral("Compounds the numbers do not support"), q.topic = QStringLiteral("stoichiometry"), q.link = QStringLiteral("More");
+    q.intro = QStringLiteral("If a peak really were this compound, its elements would come in the ratio of its formula.");
+    q.heads = {c("Named"), c("Should be"), c("Found"), c("So")};
+    static const QRegularExpression ratio(QStringLiteral("^([A-Z][a-z]?):([A-Z][a-z]?) in the components labelled (.+) is ([\\d.]+) \\(expected ([\\d.]+)(; the label names a mixture)?\\)")),
+        missing(QStringLiteral("^(.+?) is named \\((.*)\\) but there is (no|only traces of) (\\S+) signal")),
+        oxide(QStringLiteral("^Lattice O .* is ([\\d.]+) at\\.%; .* about ([\\d.]+) at\\.%"));
+    for (int k = 0; k < s.findings.size(); ++k) {
+        const auto &f = s.findings[k];
+        const bool link = f.topic == QLatin1String("species");
+        if (link && f.level == xps::Finding::Note) { told[k] = true; continue; }   // what agrees is in the Species mode
+        if (!link && f.topic != QLatin1String("stoichiometry") && f.topic != QLatin1String("unsupported") && f.topic != QLatin1String("oxide")) continue;
+        told[k] = true;
+        if (const auto m = ratio.match(f.what); m.hasMatch()) {
+            const double got = m.captured(4).toDouble(), want = m.captured(5).toDouble(), over = got > want ? got / want : got > 0 ? want / got : 99;
+            q.rows << Row{c(m.captured(3)), c(QStringLiteral("%1 : %2 = %3").arg(m.captured(1), m.captured(2), m.captured(5))), c(m.captured(4), Level::Check),
+                          c(QStringLiteral("%1 of this %2 is something else%3").arg(over > 2 ? QStringLiteral("Most") : QStringLiteral("Part"), got > want ? m.captured(1) : m.captured(2),
+                                                                                   m.captured(6).isEmpty() ? QString() : QStringLiteral(" (the label names a mixture)")))};
+        } else if (const auto n = missing.match(f.what); n.hasMatch()) {
+            const QString el = n.captured(4);
+            const bool survey = std::any_of(a.marks.cbegin(), a.marks.cend(), [&](const xps::Mark &x) { return x.place == QLatin1String("survey") && x.element == el; });
+            q.rows << Row{c(QStringLiteral("%1 (%2)").arg(n.captured(1), n.captured(2))), c(el + QStringLiteral(" measured")),
+                          c(survey ? QStringLiteral("only in the survey") : n.captured(3) == QLatin1String("no") ? QStringLiteral("no %1 signal").arg(el) : QStringLiteral("only traces of %1").arg(el), Level::Check),
+                          c(QStringLiteral("Cannot be confirmed without %1").arg(el))};
+        } else if (const auto x = oxide.match(f.what); x.hasMatch())
+            q.rows << Row{c(QStringLiteral("Oxides")), c(QStringLiteral("lattice O about %1 at.%").arg(x.captured(2))), c(QStringLiteral("%1 at.%").arg(x.captured(1)), Level::Check), c(f.todo)};
+        else   // the links between a compound's elements: "LiF in F 1s 685.0 eV, but ...", "AlF₃: ...; F is 8.0× Al (...)"
+            q.rows << Row{c(f.what.section(QRegularExpression(QStringLiteral("(: | in )")), 0, 0)), c(QStringLiteral("its elements at their energies and in proportion")), c(f.what, Level::Check), c(f.todo)};
+    }
+    if (!q.rows.isEmpty()) out << q;
+
+    // the fits, and the doublets that are off
+    Part t, d;
+    t.title = QStringLiteral("The fits");
+    t.heads = {c("Line"), num("Components"), num("Residual"), c("Note")};
+    d.title = QStringLiteral("Doublets that are off"), d.topic = QStringLiteral("doublets"), d.link = QStringLiteral("More");
+    d.intro = QStringLiteral("The two peaks of a doublet have a fixed distance and area ratio.");
+    d.heads = {c("Line"), c("Peaks"), num("Distance (eV)"), num("Should be"), num("Area ratio"), num("Should be")};
+    static const QRegularExpression pair(QStringLiteral("^doublet (.+) has splitting (\\S+) eV \\(expected (\\S+)\\) and area ratio (\\S+) \\(expected (\\S+)\\)$")),
+        lone(QStringLiteral("^(.+) has no spin-orbit partner, though (\\S+) eV is in the window$"));
+    static const QStringList ofFit{"unfitted", "edge", "notchecked", "alignment", "transmission", "weak", "detection", "cu", "empty", "residual", "components", "doublets"};
+    QStringList fine;
+    Cell fineLine;
+    double lo = INFINITY, hi = -INFINITY;
+    bool guess = false;
+    for (const auto &r : s.regions) {
+        QStringList note;
+        QString topic;
+        Level worst = Level::Ok;
+        const double res = std::sqrt(r.chi2());
+        for (int k = 0; k < s.findings.size(); ++k) {
+            const auto &f = s.findings[k];
+            if (!ofFit.contains(f.topic) || linesOf(f) != QStringList{r.name}) continue;
+            told[k] = true;
+            if (topic.isEmpty()) topic = f.topic;
+            if (f.level != xps::Finding::Note) worst = Level::Check;
+            if (f.topic == QLatin1String("residual")) note << QStringLiteral("The fit misses something; the shares of its components are uncertain. ") + f.todo;
+            else if (f.topic == QLatin1String("components") || f.topic == QLatin1String("doublets")) {
+                int off = 0, single = 0;
+                const QString list = plain(f.what.section(QStringLiteral("\nDoublets: "), 1));
+                for (const QString &w : list.split(QStringLiteral("; "), Qt::SkipEmptyParts)) {
+                    const auto m = pair.match(w), n = lone.match(w);
+                    if (m.hasMatch()) ++off, d.rows << Row{c(r.name), c(m.captured(1)), num(m.captured(2)), num(m.captured(3)), num(m.captured(4)), num(m.captured(5))};
+                    else if (n.hasMatch()) ++single, d.rows << Row{c(r.name), c(n.captured(1)), num(QStringLiteral("no partner")), num(QStringLiteral("one at %1 eV").arg(n.captured(2))), num(QStringLiteral("–")), num(QStringLiteral("–"))};
+                    else d.rows << Row{c(r.name), c(w), num(QString()), num(QString()), num(QString()), num(QString())};
+                }
+                const bool copied = copies && std::any_of(p.rows.cbegin(), p.rows.cend(), [&](const Row &w) { return w[0].anchors.contains(anchor(r.name)) || w[0].text == r.name; });
+                if (f.topic == QLatin1String("components"))
+                    note << (copied ? QStringLiteral("The extra components probably follow the copies in section %1").arg(copies) : QStringLiteral("Too many components: other fits match equally well, so the species are not reliable"));
+                if (off) note << QStringLiteral("%1 doublet%2 not at %3 fixed distance or ratio").arg(off).arg(off == 1 ? QString() : QStringLiteral("s"), off == 1 ? QStringLiteral("its") : QStringLiteral("their"));
+                if (single) note << QStringLiteral("%1 peak%2 without a doublet partner: the total of this line may be off too").arg(single).arg(single == 1 ? QString() : QStringLiteral("s"));
+                if (!copied) note << plain(f.todo);
+            } else note << plain(f.what) + QStringLiteral(". ") + plain(f.todo);
+        }
+        QStringList comps;
+        for (const auto &m : marksOf("component", r.name)) comps << m.component;
+        guess |= std::isfinite(res) && !std::isfinite(r.exposure);
+        if (note.isEmpty() && std::isfinite(res)) {
+            const Cell k = at(Cell(), r.name, comps);
+            fine << r.name, fineLine.anchors << k.anchors, lo = std::min(lo, res), hi = std::max(hi, res);
+            continue;
+        }
+        for (QString &w : note) w = plain(w);
+        t.rows << Row{at(c(r.name), r.name, comps), num(r.comps.isEmpty() ? QStringLiteral("–") : QString::number(r.comps.size())),
+                      num(std::isfinite(res) ? f1(res) + QStringLiteral(" ×") : QStringLiteral("–"), res > 2 ? Level::Check : Level::Ok),
+                      about(note.isEmpty() ? QStringLiteral("Not fitted") : note.join(QStringLiteral(".\n")) + QLatin1Char('.'), topic, worst)};
+    }
+    if (!fine.isEmpty()) {
+        fineLine.text = fine.join(QStringLiteral(", ")), fineLine.grey = true;
+        const QString l = f1(lo), h = f1(hi);
+        t.rows << Row{fineLine, num(QString()), greyed(num((l == h ? l : l + QStringLiteral("–") + h) + QStringLiteral(" ×"))), greyed(c(QStringLiteral("Nothing more to note")))};
+    }
+    t.foot = QStringLiteral("Residual: 1 × is pure counting noise.") + (guess ? QStringLiteral(" Estimated, because the file gives no counting time.") : QString());
+    if (!t.rows.isEmpty()) out << t;
+    if (!d.rows.isEmpty()) out << d;
+
+    // in the survey, not measured
+    Part v;
+    v.title = QStringLiteral("In the survey, but not measured"), v.topic = QStringLiteral("survey"), v.link = QStringLiteral("More");
+    v.intro = QStringLiteral("These elements are missing from the percentages.");
+    v.heads = {c("Line"), c("What is known"), c("What to do")};
+    for (const auto &m : a.marks)
+        if (m.place == QLatin1String("survey"))
+            v.rows << Row{at(c(m.line), m.line), c(m.details.section(QStringLiteral("\nWhat to do: "), 0, 0), m.level == Level::No ? m.level : Level::Ok), c(m.details.section(QStringLiteral("\nWhat to do: "), 1))};
+    if (!v.rows.isEmpty()) out << v;
+
+    // from area to at.%
+    Part n;
+    n.title = QStringLiteral("From area to at.%");
+    n.intro = QStringLiteral("at.% = area ÷ sensitivity factor, scaled to 100 %."), n.topic = QStringLiteral("quant"), n.link = QStringLiteral("More");
+    const bool mine = std::any_of(a.totals.cbegin(), a.totals.cend(), [](const xps::TotalRow &r) { return std::isfinite(r.table); });
+    n.heads = {c("Line"), num("at.%"), num("Area ÷ transmission"), num("Factor"), c("Note")};
+    if (mine) n.heads.insert(2, num("at.% in your table"));
     const auto areas = xps::lineAreas(s);
     for (const QString &l : lines) {
-        QString q;
-        for (const char *place : {"line", "band", "component", "total", "survey"})
-            for (const auto &m : a.marks) {
-                if (m.place != QLatin1String(place) || m.line != l) continue;
-                const bool comp = m.place == QLatin1String("component");
-                const QString lead = comp ? m.component : m.place == QLatin1String("total") ? QStringLiteral("Amount") : m.place == QLatin1String("band") ? QStringLiteral("%1–%2 eV").arg(m.from).arg(m.to) : QString();
-                QString t = m.text;   // "Do not use: too low ..." -> the word is written in front already
-                const auto k = t.indexOf(QStringLiteral(": "));
-                if (m.place == QLatin1String("total") && k > 0 && t.left(k) == word(m.level)) t = t.mid(k + 2);
-                q += QStringLiteral("<p style='margin:0'>%1%2 %3%4</p>").arg(comp ? QStringLiteral("<a name='%1'></a>").arg(anchor(l, m.component).toHtmlEscaped()) : QString(),
-                         col(m.level, word(m.level) + QLatin1Char('.')), lead.isEmpty() ? QString() : QStringLiteral("<b>%1:</b> ").arg(lead.toHtmlEscaped()), esc(t));
-                for (const QString &d : m.details.split(QStringLiteral("\n\n"))) q += para(d, m.topic);
+        const auto *r = total(a, l);
+        if (!r) continue;
+        Row w{at(c(l), l), num(std::isfinite(r->at) ? f1(r->at) : QStringLiteral("–")), num(areas.contains(l) ? xps::fixed(areas[l], 0) : QStringLiteral("–")),
+              num(xps::rsf().contains(l) ? xps::fixed(xps::rsf()[l], 3) : areas.contains(l) ? QStringLiteral("none") : QStringLiteral("–")), about(r->text, r->topic, r->level)};
+        if (mine) w.insert(2, num(std::isfinite(r->table) ? f1(r->table) : QStringLiteral("–")));
+        n.rows << w;
+    }
+    if (!n.rows.isEmpty()) out << n;
+
+    // the table against the files, and all that has no place above
+    Part y, z;
+    y.title = QStringLiteral("Your table and the files"), z.title = QStringLiteral("Also seen");
+    y.intro = QStringLiteral("Both should come from the same final fit."), y.topic = QStringLiteral("table"), y.link = QStringLiteral("More");
+    y.heads = z.heads = {c("Where"), c("What"), c("What to do")};
+    for (int k = 0; k < s.findings.size(); ++k) {
+        const auto &f = s.findings[k];
+        if (told[k]) continue;
+        const bool table = f.topic == QLatin1String("table") || f.topic == QLatin1String("quant");
+        (table ? y : z).rows << Row{c(f.where), about(f.what, table ? QString() : f.topic, f.level == xps::Finding::Note ? Level::Ok : Level::Check), c(f.todo)};
+    }
+    for (const QString &w : a.notes) z.rows << Row{c(QStringLiteral("Peaks")), about(w, QStringLiteral("charging")), c(QString())};
+    if (!y.rows.isEmpty()) out << y;
+    if (!z.rows.isEmpty()) out << z;
+    return out;
+}
+// the panel's sentence, with how to mount the sample when it charged
+QString whatToDo(const Assessment &a) {
+    const bool charged = std::any_of(a.marks.cbegin(), a.marks.cend(), [](const xps::Mark &m) { return m.place == QLatin1String("line") && m.topic == QLatin1String("charging"); });
+    return a.todo + (charged ? QStringLiteral(" Insulate all of the sample from the holder, or ground all of it (ask the operator). Until then, do not report species.") : QString());
+}
+}  // namespace
+
+QString detailsHtml(const Assessment &a, const xps::Sample &s) {
+    const QString grey = Theme::current().muted.name(), link = Theme::current().accent.name(), rule = Theme::current().border.name();
+    auto esc = [](const QString &t) { return t.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")); };
+    auto more = [&](const QString &topic, const QString &word) { return topic.isEmpty() ? QString() : QStringLiteral(" <a href='help:%1' style='color:%2'>%3</a>").arg(topic, link, word); };
+    auto cell = [&](const QString &inside, bool right, bool head) {
+        return QStringLiteral("<td valign='top' align='%1' style='padding:5px 14px 5px 0; border-bottom:1px solid %2'>%3</td>")
+            .arg(right ? QStringLiteral("right") : QStringLiteral("left"), rule, head ? QStringLiteral("<span style='color:%1'>%2</span>").arg(grey, inside) : inside);
+    };
+    const QString open = QStringLiteral("<table width='100%' cellspacing='0' cellpadding='0' style='border-collapse:collapse'>");
+    // joined, never arg() over arg(): a name from a file may hold "%1"
+    QString h = QStringLiteral("<a name='top'></a><h2>") + esc(s.name) + QStringLiteral("</h2>") + open;
+    auto answer = [&](const QString &what, const xps::Answer &w) {
+        h += QStringLiteral("<tr>") + cell(what, false, false) + cell(QStringLiteral("<b style='color:") + colour(w.level).name() + QStringLiteral("'>") + xps::answerWords(w.level).replace(QLatin1Char(' '), QStringLiteral("&nbsp;")) + QStringLiteral("</b>"), false, false)
+             + cell(esc(w.text), false, false) + QStringLiteral("</tr>");
+    };
+    answer(QStringLiteral("Amounts"), a.amounts);
+    answer(QStringLiteral("Species"), a.species);
+    if (!a.todo.isEmpty())
+        h += QStringLiteral("<tr>") + cell(QStringLiteral("What&nbsp;to&nbsp;do"), false, false) + cell(esc(whatToDo(a)), false, false).replace(QStringLiteral("<td "), QStringLiteral("<td colspan='2' ")) + QStringLiteral("</tr>");
+    h += QStringLiteral("</table><p style='color:%1'>").arg(grey) + esc(a.checked) + QStringLiteral("</p>");
+    int k = 0;
+    for (const Part &p : parts(a, s)) {
+        h += QStringLiteral("<h3 style='margin-top:22px; margin-bottom:2px'>%1&nbsp; ").arg(++k) + esc(p.title) + QStringLiteral("</h3>");
+        if (!p.intro.isEmpty()) h += QStringLiteral("<p style='color:%1; margin:0 0 6px 0'>").arg(grey) + esc(p.intro) + more(p.topic, p.link) + QStringLiteral("</p>");
+        h += open + QStringLiteral("<tr>");
+        for (const Cell &q : p.heads) h += cell(esc(q.text), q.right, true);
+        h += QStringLiteral("</tr>");
+        for (const auto &r : p.rows) {
+            h += QStringLiteral("<tr>");
+            for (const Cell &q : r) {
+                QString in;
+                for (const QString &n : q.anchors) in += QStringLiteral("<a name='") + n.toHtmlEscaped().replace(QLatin1Char('\''), QStringLiteral("&#39;")) + QStringLiteral("'></a>");
+                const QString col = q.grey ? grey : q.level != Level::Ok ? colour(q.level).name() : QString();
+                in += col.isEmpty() ? esc(q.text) : QStringLiteral("<span style='color:") + col + QStringLiteral("'>") + esc(q.text) + QStringLiteral("</span>");
+                h += cell(in + more(q.topic, QStringLiteral("More")), q.right, false);
             }
-        for (const auto &f : s.findings) if (!isPossible(f) && linesOf(f) == QStringList{l}) q += para(full(f), f.topic);
-        QStringList numbers;
-        if (const auto *t = total(a, l)) {
-            if (std::isfinite(t->at)) numbers << QStringLiteral("%1 at.%").arg(f1(t->at));
-            if (std::isfinite(t->table)) numbers << QStringLiteral("%1 at.% in your table").arg(f1(t->table));
+            h += QStringLiteral("</tr>");
         }
-        if (areas.contains(l)) numbers << QStringLiteral("area ÷ transmission %1").arg(xps::fixed(areas[l], 0)) << (xps::rsf().contains(l) ? QStringLiteral("sensitivity factor %1").arg(xps::fixed(xps::rsf()[l], 3)) : QStringLiteral("no sensitivity factor"));
-        h += QStringLiteral("<h3><a name='%1'></a>%1</h3>").arg(l.toHtmlEscaped())
-             + (numbers.isEmpty() ? QString() : QStringLiteral("<p style='color:%1;margin:0 0 6px 0'>%2</p>").arg(grey, numbers.join(QStringLiteral(" · "))))
-             + (q.isEmpty() ? QStringLiteral("<p>No problem found.</p>") : q);
+        h += QStringLiteral("</table>");
+        if (!p.foot.isEmpty()) h += QStringLiteral("<p style='color:%1; margin-top:4px'>").arg(grey) + esc(p.foot) + QStringLiteral("</p>");
     }
     return h;
+}
+
+QString detailsText(const Assessment &a, const xps::Sample &s) {
+    QString o;
+    if (!a.todo.isEmpty()) o += QStringLiteral("What to do: ") + whatToDo(a) + QLatin1Char('\n');
+    int k = 0;
+    for (const Part &p : parts(a, s)) {
+        o += QStringLiteral("\n%1  ").arg(++k) + p.title + QLatin1Char('\n') + (p.intro.isEmpty() ? QString() : p.intro + QLatin1Char('\n'));
+        auto line = [&](const Row &r) {
+            QStringList w;
+            for (const Cell &q : r) w << QString(q.text).replace(QLatin1Char('\n'), QLatin1Char(' '));
+            o += w.join(QLatin1Char('\t')) + QLatin1Char('\n');
+        };
+        line(p.heads);
+        for (const auto &r : p.rows) line(r);
+        if (!p.foot.isEmpty()) o += p.foot + QLatin1Char('\n');
+    }
+    return o;
 }
 
 QVector<QPair<xps::Sample, xps::TableEntry>> usableForFactors(const QVector<QPair<xps::Sample, xps::TableEntry>> &data, const QVector<Assessment> &a, QStringList *left) {

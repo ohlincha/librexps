@@ -20,10 +20,6 @@ S el0(const S &line) { return line.section(' ', 0, 0); }
 S full(const Finding &f) { return f.what + "\nWhat to do: " + f.todo; }
 S notEmpty(const S &a, const S &b) { return a.isEmpty() ? b : b.isEmpty() ? a : a + "\n\n" + b; }
 
-const QMap<S, S> &names() {
-    static const QMap<S, S> m{{"Fe", "iron"}, {"Mn", "manganese"}, {"Co", "cobalt"}, {"Ni", "nickel"}, {"F", "fluorine"}};
-    return m;
-}
 // photoionisation cross-sections at 1487 eV (C 1s = 1): J. H. Scofield, J. Electron Spectrosc. Relat. Phenom. 8 (1976)
 // 129-137, Table 2, p1/2 + p3/2; and the binding energies (eV) used for the electrons' escape depth
 struct Sigma { double s2, s3, e2, e3; };
@@ -196,10 +192,14 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
             const S w = w0.trimmed(), el = el0(w.simplified());
             if (elements().contains(el) && labelRx.match(w).hasMatch() && !labelled.contains(el)) labelled[el] = l.trimmed();
         }
+    // the rough amounts always from the same factors, so that the window and the report give the same value whatever the
+    // factors in use (P 2p differs between the published and the facility's table: 1.50 became "1" in one, "2" in the other)
+    QMap<S, double> rough = factors;
+    for (auto it = facilityRsf().cbegin(); it != facilityRsf().cend(); ++it) rough[it.key()] = it.value();
     double total = 0;
     if (sv) {
         auto add = [&](const Look &k) {
-            if (areas.contains(k.line) && factors.contains(k.line)) total += std::max(0.0, survey->area(k.lo - 4, k.hi + k.wide).first) / factors[k.line];
+            if (areas.contains(k.line) && rough.contains(k.line)) total += std::max(0.0, survey->area(k.lo - 4, k.hi + k.wide).first) / rough[k.line];
         };
         for (const Look &k : looks) add(k);
         add(Look{"C 1s", 283, 286, 6, ""});
@@ -219,7 +219,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
                 seen[el] = Found{l, Maybe, rival};
             } else if (clear) seen[el] = Found{l, labelled.value(el).contains('?') ? Maybe : Seen, rival};
             else if (labelled.contains(el)) seen[el] = Found{l, Label, rival};
-            if (clear && total > 0 && factors.contains(l)) est[el] = 100 * a.first / factors[l] / (total + a.first / factors[l]);
+            if (clear && total > 0 && rough.contains(l)) est[el] = 100 * a.first / rough[l] / (total + a.first / rough[l]);
         }
     }
     for (const S &el : labelled.keys())
@@ -235,7 +235,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
     for (const S &el : labelled.keys()) present << el;
     for (auto it = seen.cbegin(); it != seen.cend(); ++it) if (it.value().how != Label) present << it.key();
     for (const Band &b : bands) {
-        const S el = b.el, line = b.line, other = b.other, nm = names()[el], main = el + " 2p";
+        const S el = b.el, line = b.line, other = b.other, main = el + " 2p";
         const Region *r = regs.value(line);
         if (!r || r->fitted().isEmpty() || fit[line].isEmpty() || !present.contains(el)) continue;
         double lo = INFINITY, hi = -INFINITY;
@@ -263,35 +263,38 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
                 }
             }
         }
-        S rng, size, details;
+        S rng, size, details, basis;
         Level level;
         const S where = other + " lies at " + f0(b.b0) + "–" + f0(b.b1) + " eV. ";
         if (share) {
             rng = percentRange(s0, s1);
-            details = where + "From " + how + ", " + nm + " can make up " + rng + " of the " + line + " signal. This is an estimate: " + other + " is " + f0(100 * r0) + "–" + f0(100 * r1)
+            details = where + "From " + how + ", " + el + " can make up " + rng + " of the " + line + " signal. This is an estimate: " + other + " is " + f0(100 * r0) + "–" + f0(100 * r1)
                 + " % as strong as " + main + " (Scofield, J. Electron Spectrosc. Relat. Phenom. 8 (1976) 129; the upper value allows for the greater escape depth), and a thin layer on top would raise the share. "
                 + (sf.rival.isEmpty() ? S() : "Lines of " + join(sf.rival) + " lie under " + main + " in the survey, which makes the highest value too high. ")
                 + "\nWhat to do: " + (hasMain ? S("Fit ") : "Measure " + main + ", then fit ") + other + " in " + line + " with its area fixed from " + main + ".";
+            basis = "Estimated from " + how + "." + (sf.rival.isEmpty() ? S() : " Lines of " + join(sf.rival) + " lie under " + main + " there too, which makes the highest value too high.");
             level = s1 > 0.25 ? Level::No : s1 > 0.05 ? Level::Check : Level::Ok;
             if (level == Level::No && sf.how == Maybe) level = Level::Check;
-            size = rng + " of the " + line + " signal may be " + nm;
+            size = rng + " of the " + line + " signal may be " + el;
         } else {
             level = other == "Fe 3p" ? Level::No : Level::Check;
-            size = "an unknown share of the " + line + " signal may be " + nm;
-            details = where + "Its share of the " + line + " signal is unknown" + (known ? ": no usable " + main + " signal" : ": it cannot be calculated from another line of " + nm)
+            size = "an unknown share of the " + line + " signal may be " + el;
+            details = where + "Its share of the " + line + " signal is unknown" + (known ? ": no usable " + main + " signal" : ": it cannot be calculated from another line of " + el)
                 + ".\nWhat to do: " + (known ? "Measure " + main + ", then fit " : S("Fit ")) + other + " in " + line + ".";
+            basis = known ? "Unknown: no usable " + main + " signal." : "Unknown: it cannot be calculated from another line of " + el + ".";
             unknownOverlap << "how much of " + line + " is " + other;
         }
         if (level == Level::Ok) { row(line, level, S(), details, "overlap"); continue; }
-        Mark &m = mark("band", level, line, cap(nm) + " (" + other + ") falls here: " + (rng.isEmpty() ? S("its share is unknown.") : rng + " of the signal."), details, "overlap");
-        m.element = el, m.from = b.b0, m.to = b.b1;
+        Mark &m = mark("band", level, line, other + " falls here: " + (rng.isEmpty() ? S("its share is unknown.") : rng + " of the signal."), details, "overlap");
+        m.element = el, m.from = b.b0, m.to = b.b1, m.other = other, m.share = rng, m.basis = basis;
+        m.todo = (hasMain || !known ? S("Fit ") : "Measure " + main + ", then fit ") + other + " in " + line + (known ? " with its area fixed from " + main : S()) + ".";
         for (const Component &c : fit[line])
             if (b.b0 - 0.5 <= c.centre && c.centre <= b.b1 + 0.5) {
-                Mark &k = mark("component", level, line, (line == "Li 1s" ? S("Lithium") : S("Nickel")) + ", " + nm + " or both.", details, "overlap");
+                Mark &k = mark("component", level, line, el0(line) + ", " + el + " or both.", details, "overlap");
                 k.component = c.name, k.element = el;
             }
         row(line, level, (level == Level::No ? "Do not use: " : "Check: ") + size + ".", details, "overlap", at.value(line) * (share ? std::min(1.0, s1) : 0.5),
-            cap(nm) + " " + (measured.contains(el) ? "is" : sf.how == Maybe || sf.how == Label ? "may be" : "is probably") + " present and overlaps " + line + ": " + size + ".",
+            el + " " + (measured.contains(el) ? "is" : sf.how == Maybe || sf.how == Label ? "may be" : "is probably") + " present and overlaps " + line + ": " + size + ".",
             !hasMain && known ? "measure " + main + " too" : "fit " + other + " in " + line);
         if (!measured.contains(el)) causesMissing << el;
     }
@@ -307,7 +310,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
         const S details = words + (labelled.contains(el) ? " Label: \"" + labelled[el] + "\"." : S())
             + (hasE ? " Estimated amount: " + amount + ", from the peak sizes in the survey (could be wrong by a factor of two or more)." : S(" The amount is unknown."))
             + (!rival.isEmpty() && how == Seen ? " Lines of " + join(rival) + " lie there too, so it may be less." : S())
-            + (el == "Li" ? " Lithium gives a very weak signal, so even a small peak can be a lot of lithium." : "") + "\nWhat to do: Measure " + l + ".";
+            + (el == "Li" ? " Li gives a very weak signal, so even a small peak can be a lot of Li." : "") + "\nWhat to do: Measure " + l + ".";
         const bool big = hasE ? e >= 2 : !labelled.value(el).contains("trace");
         Mark &m = mark("survey", Level::Check, l, words, details, causesMissing.contains(el) ? "overlap" : "survey");
         m.element = el;
@@ -481,7 +484,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
     std::sort(bad.begin(), bad.end(), worse);
     if (bad.isEmpty()) {
         A.amounts = {Level::Ok, sv ? S("No problem found.") : S("No problem found in the lines measured. No survey here, so other elements could be missed.")};
-        if (!sv && areas.contains("Li 1s") && !(areas.value("Fe 2p") > 0)) A.amounts = {C, "Without a survey, iron under Li 1s cannot be ruled out."};
+        if (!sv && areas.contains("Li 1s") && !(areas.value("Fe 2p") > 0)) A.amounts = {C, "Without a survey, Fe under Li 1s cannot be ruled out."};
     } else {
         const TotalRow &w = bad[0];
         A.amounts = {w.level == N && w.effect >= 1 ? N : C, w.answer};
@@ -508,7 +511,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
         ph << extra;
         if (ph.size() > 3) ph = ph.mid(0, 2) << S("more in Details");
         if (ph.isEmpty())
-            for (const Mark &m : marks) if (m.place == "band") { ph << "part of " + m.line + " may be " + names()[m.element]; break; }
+            for (const Mark &m : marks) if (m.place == "band") { ph << "part of " + m.line + " may be " + m.element; break; }
         A.species = ph.isEmpty() ? Answer{Level::Ok, "No problem found."} : Answer{C, cap(ph.join("; ")) + "."};
     }
 
@@ -618,7 +621,8 @@ QJsonObject toJson(const Assessment &a) {
     QJsonArray ms, ts;
     for (const Mark &m : a.marks)
         ms << QJsonObject{{"place", m.place}, {"level", lev(m.level)}, {"line", m.line}, {"component", m.component}, {"partner", m.partner}, {"distance", n(m.distance)},
-                          {"from", n(m.from)}, {"to", n(m.to)}, {"element", m.element}, {"text", m.text}, {"details", m.details}, {"topic", m.topic}};
+                          {"from", n(m.from)}, {"to", n(m.to)}, {"element", m.element}, {"text", m.text}, {"details", m.details}, {"topic", m.topic},
+                          {"other", m.other}, {"share", m.share}, {"basis", m.basis}, {"todo", m.todo}};
     for (const TotalRow &r : a.totals)
         ts << QJsonObject{{"line", r.line}, {"at", n(r.at)}, {"table", n(r.table)}, {"level", lev(r.level)}, {"text", r.text}, {"details", r.details}, {"topic", r.topic}};
     return {{"sample", a.sample}, {"amounts", QJsonObject{{"level", lev(a.amounts.level)}, {"text", a.amounts.text}}},

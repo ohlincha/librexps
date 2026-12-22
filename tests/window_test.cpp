@@ -56,8 +56,20 @@ int main(int argc, char **argv) {
         }
     }
     const QString page = marks::detailsHtml(a, bent);
-    CHECK(page.count("Scofield") == 1);   // each explanation once
-    CHECK(page.contains("sensitivity factor") && page.contains("help:charging"));
+    // Details: the answers, then numbered tables; sections without rows are left out
+    CHECK(page.contains("Fe under Li 1s") && page.contains("May be a copy of (eV)") && page.contains("From area to at.%"));
+    CHECK(page.contains("help:overlap") && page.contains("help:charging"));
+    CHECK(!page.contains("Compounds the numbers do not support") && !page.contains("Doublets that are off"));
+    CHECK(!page.contains("lement totals") && !page.contains("Lithium") && !page.contains(" iron"));
+    for (const char *n : {"Li 1s", "Li 1s|Li 1s B", "C 1s", "Fe 2p"})   // where a click in the window lands
+        CHECK(page.count(QStringLiteral("<a name='%1'></a>").arg(QLatin1String(n))) == 1);
+    CHECK(!marks::detailsHtml(ok, fine).contains("copies made by charging"));
+    const xps::Sample many = load("many.xlsx");
+    const QString doublets = marks::detailsHtml(xps::assess(many), many);
+    CHECK(doublets.contains("Doublets that are off") && doublets.contains("1.50") && doublets.contains("0.84"));
+    CHECK(doublets.contains("&lt;A&gt;") && !doublets.contains("<A>"));   // names from files are text
+    const QString text = marks::detailsText(a, bent);
+    CHECK(text.contains("\nLine\tPeak (eV)\tNamed\t") && !text.contains("<td"));
     xps::TableEntry t;
     for (const char *l : {"Li 1s", "C 1s", "F 1s"}) t.lines[l] << xps::TableRow{NAN, 10, QString()};
     QStringList left;
@@ -82,6 +94,21 @@ int main(int argc, char **argv) {
     for (int k = 0; k < tabs->count(); ++k) tabs->setCurrentIndex(k), w.grab();
     w.resize(1100, 640);
     w.grab();
+    // eleven components: the table ends below a whole row
+    MainWindow w2;
+    w2.resize(1536, 864);
+    w2.show();
+    w2.openFiles({dir + "/many.xlsx"});
+    for (int i = 0; i < 5; ++i) QApplication::processEvents(), w2.grab();
+    int seen = 0;
+    for (auto *t : w2.findChildren<QTableWidget *>()) {
+        if (t->rowCount() != 11 || !t->isVisible()) continue;
+        ++seen;
+        int h = 0;
+        for (int i = 0; i < t->rowCount() && h < t->viewport()->height(); ++i) h += t->rowHeight(i);
+        CHECK(h <= t->viewport()->height());   // more: the last row shown is cut
+    }
+    CHECK(seen == 1);
     std::printf("%s\n", bad ? "FAILED" : "ok");
     return bad != 0;
 }

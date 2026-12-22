@@ -24,7 +24,7 @@ CLI = os.environ.get("LIBREXPS_CLI")
 
 
 def _body(text):
-    return sorted(l.rstrip() for l in text.splitlines() if (l.startswith(" " * 10) or l.startswith(("  Stop ", "  Warning ", "  Note "))) and "What it means:" not in l and "Possible extra peaks:" not in l or l.startswith("Not reportable: species.") or l in ("Usable", "Usable, with care", "Not reportable"))
+    return sorted(l.rstrip() for l in text.splitlines() if (l.startswith(" " * 10) or l.startswith(("  Stop ", "  Warning ", "  Note "))) and "What it means:" not in l and "Possible extra peaks:" not in l or l in ("Usable", "Usable, with care", "Not reportable", "Not reportable: species"))
 
 
 if CLI:
@@ -257,11 +257,14 @@ class Charging(Base):
         self.lacks(f, "Stop")
         self.has(f, "Warning", "Possible laddering")
 
-    def test_ladder_does_not_clear_a_total_with_unfitted_signal(self):
+    def test_laddering_speaks_only_about_species(self):
         reg = {"C 1s": self.ladder_region("C 1s", 284.8, 3), "O 1s": self.ladder_region("O 1s", 531.0, 3),
                "F 1s": self.ladder_region("F 1s", 685.0, 3),
                "Al 2p": spectrum(68, 84, {"Al 2p A": (74.0, 1.4, 2000), "X": (78.5, 1.4, 2000)}, {"Al 2p A": (74.0, 1.4, 2000)})}
-        self.has(self.run_xlsx(reg)["s.xlsx"], "Laddering due to charging detected", "except where another finding says otherwise (Al 2p)")
+        f = self.run_xlsx(reg)["s.xlsx"]
+        self.has(f, "Laddering due to charging detected", "The species and their shares are likely to be incorrect")
+        for w in ("lement totals", "likely to be correct"):   # whether the amounts hold is another question
+            self.lacks(f, w)
 
     def test_rigid_shift_across_files(self):
         a = {"Al 2p": spectrum(70, 82, {"Al 2p A": (76.0, 1.6, 2000)}), "F 1s": spectrum(680, 692, {"F 1s A": (686.5, 1.8, 6000)})}
@@ -779,7 +782,7 @@ class Answers(Base):
         self.assertIn("No survey", a["amounts"]["text"])
         self.assertIn("Not checked: other elements (no survey)", a["checked"])
         b = self.ask({**self.clean(), "Li 1s": spectrum(48, 62, {"Li 1s A": (55.0, 1.5, 300)})}, name="li.xlsx")
-        self.assertEqual(b["amounts"], {"level": "check", "text": "Without a survey, iron under Li 1s cannot be ruled out."})
+        self.assertEqual(b["amounts"], {"level": "check", "text": "Without a survey, Fe under Li 1s cannot be ruled out."})
 
     def test_a_possible_ladder_marks_nothing(self):
         """equal distances in ordinary chemistry: one sentence in the details, no mark, no word in the answers"""
@@ -790,15 +793,20 @@ class Answers(Base):
                                       "uneven charging can do it too."])
         self.assertEqual(self.ask(self.laddered(), survey(self.COMMON, ["C 1s"]))["notes"], [])   # detected: marks, no note
 
-    def test_ladder_with_iron_in_the_survey(self):
+    def test_ladder_with_fe_in_the_survey(self):
         a = self.ask(self.laddered(), survey(self.COMMON + self.FE + [(55.5, 3.0, 400)], ["C 1s", "Fe traces + Cu LMM"], steps=[(709, 300)]))
         self.assertEqual((a["amounts"]["level"], a["species"]["level"]), ("no", "no"))
-        self.assertIn("Iron is probably present and overlaps Li 1s", a["amounts"]["text"])
+        self.assertIn("Fe is probably present and overlaps Li 1s", a["amounts"]["text"])
         self.assertEqual(a["species"]["text"], "The sample probably charged unevenly: some peaks may be copies of others.")
         self.assertEqual(a["todo"], "Measure the sample again, with the charge neutraliser on and with Fe 2p added.")
         band, = self.marks(a, "band")
         self.assertEqual((band["line"], band["from"], band["to"], band["element"]), ("Li 1s", 53, 56, "Fe"))
         self.assertIn("Scofield", band["details"])
+        self.assertTrue(band["text"].startswith("Fe 3p falls here: "))
+        self.assertEqual((band["other"], band["basis"].split(".")[0]), ("Fe 3p", "Estimated from Fe 2p in the survey"))
+        self.assertIn(band["share"], band["text"])
+        self.assertEqual(band["todo"], "Measure Fe 2p, then fit Fe 3p in Li 1s with its area fixed from Fe 2p.")
+        self.assertNotRegex(xa.report_text(a) + str(a), r"(?i)\b(iron|lithium|fluorine|nickel|cobalt|manganese)\b")   # symbols, not names
         b = next(m for m in self.marks(a, "component", "Li 1s") if m["component"] == "Li 1s B")
         self.assertEqual((b["text"], b["partner"], b["distance"]), ("May be A, shifted 1.7 eV by charging.", "Li 1s A", 1.7))
         self.assertIn("The distance between the rungs is about 1.7 eV", b["details"])
@@ -812,16 +820,32 @@ class Answers(Base):
         self.assertIn("DO NOT USE: ", t[2])
         self.assertTrue(all(l.split("\t")[-1] for l in t[2:]))
 
+    def test_survey_estimate_does_not_depend_on_the_factors_in_use(self):
+        """the window (the facility's factors) and the report (the published ones) give the same rough amount"""
+        reg = {**self.clean(), "P 2p": spectrum(127, 142, {"P 2p 3/2 A": (133.4, 1.1, 2000), "P 2p 1/2 A": (134.24, 1.1, 1000)})}
+        sv = survey(self.COMMON + [(133.6, 2.5, 3000), (347.5, 2.5, 2500), (351.0, 2.5, 1250)])
+        a = self.ask(reg, sv)
+        old = dict(x.RSF)
+        try:
+            x.RSF.update({**xa.FACILITY, "P 2p": 0.2})
+            b = self.ask(reg, sv, name="b.xlsx")
+        finally:
+            x.RSF.clear()
+            x.RSF.update(old)
+        self.assertRegex(self.row(a, "Ca 2p")["text"], "roughly")
+        self.assertEqual(self.row(a, "Ca 2p")["text"], self.row(b, "Ca 2p")["text"])
+        self.assertNotEqual(self.row(a, "P 2p")["at"], self.row(b, "P 2p")["at"])
+
     def test_share_from_a_measured_line(self):
-        # Fe 3p is 0.10 to 0.16 of Fe 2p: Li 1s 300 x 1.5 against Fe 2p (900 + 450) x 3 gives 0.92 to 1.4; a tenth of the iron 0.09 to 0.14
+        # Fe 3p is 0.10 to 0.16 of Fe 2p: Li 1s 300 x 1.5 against Fe 2p (900 + 450) x 3 gives 0.92 to 1.4; a tenth of the Fe 0.09 to 0.14
         reg = lambda k: {"Li 1s": spectrum(48, 62, {"Li 1s A": (55.5, 1.5, 300)}),
                          "Fe 2p": spectrum(700, 735, {"Fe 2p 3/2": (711.0, 3, 900 * k), "Fe 2p 1/2": (724.1, 3, 450 * k)})}
-        self.assertIn("most or all of the Li 1s signal may be iron", self.ask(reg(1))["amounts"]["text"])
+        self.assertIn("most or all of the Li 1s signal may be Fe", self.ask(reg(1))["amounts"]["text"])
         a = self.ask(reg(0.1), name="b.xlsx")
         self.assertEqual(a["amounts"]["level"], "check")
         self.assertIn("up to about 20 %", self.row(a, "Li 1s")["text"])
 
-    def test_loss_hump_is_not_iron(self):
+    def test_loss_hump_is_not_fe(self):
         a = self.ask({**self.clean(), "Li 1s": spectrum(48, 62, {"Li 1s A": (55.5, 1.5, 300)})},
                      survey(self.COMMON + [(710, 16, 900), (55.5, 3.0, 400)], ["F 1s"]))
         self.assertEqual((a["amounts"]["level"], self.marks(a, "survey"), self.marks(a, "band")), ("ok", [], []))
@@ -882,7 +906,7 @@ class SpeciesLinks(Base):
         self.assertIn("Al 2p A 77.0 eV: AlF₃", out)
         self.assertRegex(out, r"Note +Al 2p, F 1s: AlF₃: Al 2p 77\.0 eV and F 1s 687\.6 eV; F is 3\.0× Al \(AlF₃ needs 3×\): consistent")
 
-    def test_alf3_short_of_fluorine(self):
+    def test_alf3_short_of_f(self):
         al = 300 * 1.6
         out = self.species({"Al 2p": spectrum(70, 82, {"Al 2p A": (77.0, 1.6, 300)}),
                             "F 1s": spectrum(680, 694, {"F 1s A": (687.6, 1.8, al / 0.171 / 1.8)})})
@@ -914,6 +938,9 @@ class Window(Answers):
         import subprocess
         self.ask(self.clean(), survey(self.COMMON, ["C 1s"]), name="clean.xlsx")
         self.ask(self.laddered(), survey(self.COMMON + self.FE + [(55.5, 3.0, 400)], ["C 1s", "Fe traces + Cu LMM"], steps=[(709, 300)]), name="ladder.xlsx")
+        many = {f"C 1s {k}": (281 + 1.1 * k, 0.9, 900) for k in range(11)}
+        self.ask({"C 1s": spectrum(276, 298, many),
+                  "P 2p": spectrum(127, 142, {"P 2p 3/2 <A>": (133.4, 1.1, 2000), "P 2p 1/2 <A>": (134.9, 1.1, 2000)})}, name="many.xlsx")
         r = subprocess.run([os.environ["LIBREXPS_WINDOWTEST"], self.d], capture_output=True, encoding="utf-8", env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 

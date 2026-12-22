@@ -185,13 +185,13 @@ SpeciesReport speciesReport(const Sample &s) {
     const auto &lib = speciesLibrary();
     {   // the charge reference of these files against the library's
         const ChargeRef cr = chargeRef(s);
-        const QString what = cr.sp2 ? QStringLiteral("sp² carbon") : QStringLiteral("C-C/C-H");
+        const QString what = cr.sp2 ? QStringLiteral("sp² C") : QStringLiteral("C-C/C-H");
         rep.reference = std::isnan(cr.be) ? QStringLiteral("Library on C 1s C-C/C-H at 284.8 eV; no main C 1s component in these files to compare.")
-            : cr.shift != 0 && cr.sp2 ? QStringLiteral("These files put the main C 1s component (%1, sp² carbon) at %2; the library has sp² carbon at 284.5 eV, so its values are shifted by %3 eV to compare.")
+            : cr.shift != 0 && cr.sp2 ? QStringLiteral("These files put the main C 1s component (%1, sp² C) at %2; the library has sp² C at 284.5 eV, so its values are shifted by %3 eV to compare.")
                                   .arg(cr.label, ev(cr.be), QString::asprintf("%+.1f", cr.shift))
             : cr.shift > 0 ? QStringLiteral("The main C 1s component (%1) is at %2; the library has C-C/C-H at 284.8 eV, so its values are shifted by %3 eV to compare.")
                                  .arg(cr.label, ev(cr.be), QString::asprintf("%+.1f", cr.shift))
-            : cr.shift != 0 ? QStringLiteral("The main C 1s component (%1) is at %2: C-C/C-H belongs at 284.8 eV, sp² carbon (carbon black, coatings) at 284.5 eV. "
+            : cr.shift != 0 ? QStringLiteral("The main C 1s component (%1) is at %2: C-C/C-H belongs at 284.8 eV, sp² C (carbon black, coatings) at 284.5 eV. "
                                              "Both scales are tried (the library as it is, and shifted by %3 eV); the nearer match is shown.")
                                   .arg(cr.label, ev(cr.be), QString::asprintf("%+.1f", cr.shift))
             : std::abs(cr.be - cr.libBe) > 0.8 ? QStringLiteral("The main C 1s component (%1) is at %2, far from %3 at %4 eV: no shift applied; check the charge correction.")
@@ -397,7 +397,7 @@ namespace xps {
 const QVector<SpeciesRef> &speciesLibrary() {
     static const QVector<SpeciesRef> lib{
         // carbon and organic groups
-        {"C-C/C-H", {{"C 1s", "", 284.8, 284.5, 285.1, 0}}, "[T] carbon; [B] adventitious carbon"},
+        {"C-C/C-H", {{"C 1s", "", 284.8, 284.5, 285.1, 0}}, "[T] C; [B] adventitious C"},
         {"graphite (sp²)", {{"C 1s", "", 284.5, 284.0, 284.7, 0}}, "[B] graphite 284.5 (NIST average 284.46); [T] sp2 ~284.1-284.5"},
         {"C-O", {{"C 1s", "", 286.3, 285.8, 286.7, 0}, {"O 1s", "", 533.0, 532.5, 533.5, 0}}, "[B] C-O 1.5 eV above C-C; [T] C-O ~286, O 1s organic C-O ~533"},
         {"C=O", {{"C 1s", "", 287.8, 287.4, 288.2, 0}, {"O 1s", "", 531.8, 531.3, 532.2, 0}}, "[B] C=O ~3 eV above C-C; [T] O 1s organic C=O 531.5-532"},
@@ -442,7 +442,7 @@ const QVector<SpeciesRef> &speciesLibrary() {
         // phosphates
         {"phosphate (PO₄)", {{"P 2p", "", 133.3, 132.7, 133.8, 0}}, "[T] metal phosphate ~133"},
         // fluorine
-        {"organic F (C-F)", {{"F 1s", "", 688.5, 688.0, 689.0, 0}}, "[T] organic fluorine 688-689"},
+        {"organic F (C-F)", {{"F 1s", "", 688.5, 688.0, 689.0, 0}}, "[T] organic F 688-689"},
 // SEI/CEI products and binder
         {"LiF", {{"F 1s", "", 685.1, 684.6, 685.6, 1}, {"Li 1s", "", 56.1, 55.7, 56.5, 1}}, "[Bi] F 1s 685.1 (standards), Li 1s 56.2; [T] Li 1s 56.1; [Ge] F 1s 684.9-685.2"},
         {"NaF", {{"F 1s", "", 684.5, 684.0, 685.0, 1}, {"Na 1s", "", 1071.4, 1070.9, 1071.9, 1}}, "NIST: Nefedov et al., J. Electron Spectrosc. 10 (1977) 121: F 1s 684.5, Na 1s 1071.3; [Bi] Na 1s 1071.5"},

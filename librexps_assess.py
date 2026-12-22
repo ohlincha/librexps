@@ -10,7 +10,6 @@ LEVELS = {"ok": "Can be reported", "check": "Check first", "no": "Do not report"
 RANK = {"ok": 0, "change": 1, "check": 2, "no": 3}
 # the facility's own factors for lines the published library lacks (docs/rsf.md)
 FACILITY = {"Li 1s": 0.022, "Na 1s": 1.685, "Al 2p": 0.171, "Si 2p": 0.328, "P 2p": 0.454}
-NAMES = {"Fe": "iron", "Mn": "manganese", "Co": "cobalt", "Ni": "nickel", "F": "fluorine"}
 # photoionisation cross-sections at 1487 eV (C 1s = 1): J. H. Scofield, J. Electron Spectrosc. Relat. Phenom. 8 (1976)
 # 129-137, Table 2, p1/2 + p3/2; and the binding energies (eV) used for the electrons' escape depth
 SIGMA = {"Mn": (4.74 + 9.17, 0.485 + 0.938, 641.0, 49.0), "Fe": (5.60 + 10.82, 0.569 + 1.10, 711.0, 55.0),
@@ -139,7 +138,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
 
     def mark(place, level, line, text, details, topic, **k):
         marks.append({"place": place, "level": level, "line": line, "component": "", "partner": "", "distance": None, "from": None,
-                      "to": None, "element": "", "text": text, "details": details, "topic": topic, **k})
+                      "to": None, "element": "", "other": "", "share": "", "basis": "", "todo": "", "text": text, "details": details, "topic": topic, **k})
 
     names = [r.name for r in regions]
     measured = {x.orbital(c["name"], r.name).split()[0] for r in regions for c in fit.get(r.name, [])} | {n.split()[0] for n in names}
@@ -176,11 +175,14 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
             el = w.split()[0] if w.split() else ""
             if el in x.ELEMENTS and re.match(r"[A-Z][a-z]?( traces\b| \d[spdf]\b| [KLM]{3}\b|$)", w.strip()):
                 labelled.setdefault(el, l.strip())
+    # the rough amounts always from the same factors, so that the window and the report give the same value whatever the
+    # factors in use (P 2p differs between the published and the facility's table: 1.50 became "1" in one, "2" in the other)
+    rough = {**rsf, **x.PUBLISHED_RSF, **FACILITY}
     total = 0.0
     if sv:
         for l, lo, hi, wide, _ in SURVEY + [("C 1s", 283.0, 286.0, 6.0, ""), ("O 1s", 529.0, 533.0, 6.0, "")]:
-            if l in areas and l in rsf:
-                total += max(0.0, sv.area(lo - 4, hi + wide)[0]) / rsf[l]
+            if l in areas and l in rough:
+                total += max(0.0, sv.area(lo - 4, hi + wide)[0]) / rough[l]
         for l, lo, hi, wide, rivals in SURVEY:
             el = l.split()[0]
             e = sv.edge(lo, hi)
@@ -198,8 +200,8 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
                 seen[el] = (l, "maybe" if "?" in labelled.get(el, "") else "seen", rival)
             elif el in labelled:
                 seen[el] = (l, "label", rival)
-            if clear and total > 0 and l in rsf:
-                est[el] = 100 * a / rsf[l] / (total + a / rsf[l])
+            if clear and total > 0 and l in rough:
+                est[el] = 100 * a / rough[l] / (total + a / rough[l])
     for el in sorted(labelled):
         if el not in measured and el not in seen:
             seen[el] = (next((l for l, *_ in SURVEY if l.split()[0] == el), el), "label", [])
@@ -215,7 +217,6 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
         lo, hi = min(r.be[i] for i in r.fitted), max(r.be[i] for i in r.fitted)
         if el not in present or b1 < lo or b0 > hi or el == line.split()[0]:
             continue
-        nm = NAMES[el]
         if any(x.orbital(c["name"], line) == other for c in fit[line]):
             continue   # the fit has a component for it
         share, how = None, ""
@@ -236,34 +237,38 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
                     how = f"{main} in the survey"
         if share:
             rng = percent_range(*share)
-            details = (f"{other} lies at {b0:.0f}–{b1:.0f} eV. From {how}, {nm} can make up {rng} of the {line} signal. This is an estimate: "
+            details = (f"{other} lies at {b0:.0f}–{b1:.0f} eV. From {how}, {el} can make up {rng} of the {line} signal. This is an estimate: "
                        f"{other} is {100 * r0:.0f}–{100 * r1:.0f} % as strong as {main} (Scofield, J. Electron Spectrosc. Relat. Phenom. 8 (1976) 129; "
                        "the upper value allows for the greater escape depth), and a thin layer on top would raise the share. "
                        + (f"Lines of {join(v)} lie under {main} in the survey, which makes the highest value too high. " if (v := (seen.get(el) or ("", "", []))[2]) else "")
                        + f"\nWhat to do: {'' if areas.get(main, 0) > 0 else f'Measure {main}, then '}{'F' if areas.get(main, 0) > 0 else 'f'}it {other} in {line} with its area fixed from {main}.")
+            basis = f"Estimated from {how}." + (f" Lines of {join(v)} lie under {main} there too, which makes the highest value too high." if v else "")
             level = "no" if share[1] > 0.25 else "check" if share[1] > 0.05 else "ok"
             if level == "no" and seen.get(el, ("", ""))[1] == "maybe":
                 level = "check"
-            size = f"{rng} of the {line} signal may be {nm}"
+            size = f"{rng} of the {line} signal may be {el}"
         else:
             level = "check" if other != "Fe 3p" else "no"
             rng = ""
-            size = f"an unknown share of the {line} signal may be {nm}"
+            size = f"an unknown share of the {line} signal may be {el}"
             details = (f"{other} lies at {b0:.0f}–{b1:.0f} eV. Its share of the {line} signal is unknown"
-                       + (": it cannot be calculated from another line of " + nm if el not in SIGMA else f": no usable {el} 2p signal") + ".\n"
+                       + (": it cannot be calculated from another line of " + el if el not in SIGMA else f": no usable {el} 2p signal") + ".\n"
                        + f"What to do: {f'Measure {el} 2p, then f' if el in SIGMA else 'F'}it {other} in {line}.")
+            basis = f"Unknown: no usable {el} 2p signal." if el in SIGMA else f"Unknown: it cannot be calculated from another line of {el}."
             unknown_overlap.append(f"how much of {line} is {other}")
         if level == "ok":
             row(line, "ok", "", details, "overlap")
             continue
-        mark("band", level, line, f"{nm.capitalize()} ({other}) falls here: " + (f"{rng} of the signal." if rng else "its share is unknown."), details,
-             "overlap", element=el, **{"from": b0, "to": b1})
+        mark("band", level, line, f"{other} falls here: " + (f"{rng} of the signal." if rng else "its share is unknown."), details,
+             "overlap", element=el, other=other, share=rng, basis=basis,
+             todo=("Fit " if areas.get(el + " 2p", 0) > 0 or el not in SIGMA else f"Measure {el} 2p, then fit ") + f"{other} in {line}"
+                  + (f" with its area fixed from {el} 2p" if el in SIGMA else "") + ".", **{"from": b0, "to": b1})
         for c in fit[line]:
             if b0 - 0.5 <= c["centre"] <= b1 + 0.5:
-                mark("component", level, line, f"{ {'Li': 'Lithium', 'Ni': 'Nickel'}[line.split()[0]]}, {nm} or both.", details, "overlap", component=c["name"], element=el)
+                mark("component", level, line, f"{line.split()[0]}, {el} or both.", details, "overlap", component=c["name"], element=el)
         row(line, level, ("Do not use: " if level == "no" else "Check: ") + size + ".", details, "overlap",
             (at.get(line) or 0) * (min(1.0, share[1]) if share else 0.5),
-            f"{nm.capitalize()} {'is' if el in measured else 'may be' if seen.get(el, ('', ''))[1] in ('maybe', 'label') else 'is probably'} present and overlaps {line}: {size}.",
+            f"{el} {'is' if el in measured else 'may be' if seen.get(el, ('', ''))[1] in ('maybe', 'label') else 'is probably'} present and overlaps {line}: {size}.",
             f"measure {el} 2p too" if areas.get(el + " 2p", 0) <= 0 and el in SIGMA else f"fit {other} in {line}")
         if el not in measured:
             causes_missing.add(el)
@@ -278,7 +283,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
         details = (words + (f" Label: \"{labelled[el]}\"." if el in labelled else "")
                    + (f" Estimated amount: {amount}, from the peak sizes in the survey (could be wrong by a factor of two or more)." if amount else " The amount is unknown.")
                    + (f" Lines of {join(rival)} lie there too, so it may be less." if rival and how == "seen" else "")
-                   + (" Lithium gives a very weak signal, so even a small peak can be a lot of lithium." if el == "Li" else "")
+                   + (" Li gives a very weak signal, so even a small peak can be a lot of Li." if el == "Li" else "")
                    + f"\nWhat to do: Measure {l}.")
         big = e >= 2 if e is not None else not trace
         eff = 0.0 if not big else e if e is not None else 1.0
@@ -425,7 +430,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
     if not bad:
         amounts = ("ok", "No problem found." if sv else f"No problem found in the lines measured. {no_survey}")
         if not sv and "Li 1s" in areas and not areas.get("Fe 2p"):
-            amounts = ("check", "Without a survey, iron under Li 1s cannot be ruled out.")
+            amounts = ("check", "Without a survey, Fe under Li 1s cannot be ruled out.")
     else:
         w = bad[0]
         level = "no" if w["level"] == "no" and w["effect"] >= 1 else "check"
@@ -447,7 +452,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
             ph = ph[:2] + ["more in Details"]
         band = [m for m in marks if m["place"] == "band"]
         if not ph and band:
-            ph = [f"part of {band[0]['line']} may be {NAMES[band[0]['element']]}"]
+            ph = [f"part of {band[0]['line']} may be {band[0]['element']}"]
         s = "; ".join(ph)
         species = ("check", s[0].upper() + s[1:] + ".") if s else ("ok", "No problem found.")
     # one thing to do

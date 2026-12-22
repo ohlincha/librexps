@@ -373,7 +373,7 @@ void speciesChecks(const QString &name, const TableEntry &t, const Sample &s, QV
     if (!unassigned && oLat > 0 && needO > 0 && !(oLat / needO > 0.67 && oLat / needO < 1.5))
         add(out, Finding::Note, name + QStringLiteral(" oxide O"),
             QStringLiteral("Lattice O (529-531 eV) is %1 at.%; the oxides named need about %2 at.% (O/metal %3 of the formula).").arg(fixed(oLat, 1)).arg(fixed(needO, 1)).arg(fixed(oLat / needO, 2)),
-            QStringLiteral("Check the oxide assignment, a missing metal, or O from another phase in that window."), QStringLiteral("The oxygen the named oxides need does not match the lattice oxygen measured: the oxide named, or the amount of it, is probably wrong."), QStringLiteral("oxide"));
+            QStringLiteral("Check the oxide assignment, a missing metal, or O from another phase in that window."), QStringLiteral("The O the named oxides need does not match the lattice O measured: the oxide named, or the amount of it, is probably wrong."), QStringLiteral("oxide"));
 }
 
 // Kratos AXIS library scale, F 1s = 1.000, whole doublets for 2p/3d/4f. Sources: C, N, O, F, B, S, P, Cl 2p: Phys. Chem.

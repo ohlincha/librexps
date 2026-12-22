@@ -52,9 +52,18 @@ class RowTable : public QTableWidget {
 public:
     using QTableWidget::QTableWidget;
     QSize sizeHint() const override {
-        return {400, horizontalHeader()->sizeHint().height() + (rowCount() ? verticalHeader()->length() : 0) + 6 + (horizontalScrollBar()->maximum() > 0 ? 12 : 0)};
+        const int all = horizontalHeader()->sizeHint().height() + (rowCount() ? verticalHeader()->length() : 0) + 6 + (horizontalScrollBar()->maximum() > 0 ? 12 : 0);
+        return {400, cap && all > cap ? wholeRows(cap) : all};
     }
-    QSize minimumSizeHint() const override { return {200, std::min(sizeHint().height(), 110)}; }
+    QSize minimumSizeHint() const override { return {200, std::min(sizeHint().height(), cap ? wholeRows(110) : 110)}; }
+    int cap = 0;   // greatest height; a table with more rows ends below a whole row and scrolls by whole rows
+
+private:
+    int wholeRows(int most) const {   // the height of as many whole rows as fit, one at least
+        int h = horizontalHeader()->sizeHint().height() + 2 * frameWidth();
+        for (int i = 0; i < rowCount() && (i == 0 || h + rowHeight(i) <= most); ++i) h += rowHeight(i);
+        return h;
+    }
 
 protected:
     void resizeEvent(QResizeEvent *e) override {   // narrower columns wrap onto more lines
@@ -192,9 +201,11 @@ MainWindow::MainWindow() {
     lineNote_->setWordWrap(true);
     lineNote_->setTextInteractionFlags(Qt::LinksAccessibleByMouse);
     lineNote_->setContentsMargins(4, 8, 4, 4);
-    table_ = new RowTable(0, 5, centre);
+    auto *rows = new RowTable(0, 5, centre);
+    rows->cap = 320;   // many components: the list scrolls, the plot keeps its size
+    table_ = rows;
+    table_->setVerticalScrollMode(QAbstractItemView::ScrollPerItem);
     plainTable(table_);
-    table_->setMaximumHeight(320);   // many components: the list scrolls, the plot keeps its size
     stack_ = new QStackedWidget(centre);
     auto *regionPage = new QWidget(stack_);
     auto *rp = new QVBoxLayout(regionPage);
@@ -311,7 +322,7 @@ MainWindow::MainWindow() {
     file->addAction(QStringLiteral("Quit"), QKeySequence::Quit, this, &QWidget::close);
     Theme::addAppearanceMenu(menuBar(), this);
     auto *help = menuBar()->addMenu(QStringLiteral("&Help"));
-    help->addAction(QStringLiteral("What the findings mean"), this, [this] { showHelp(QString()); });
+    help->addAction(QStringLiteral("What the marks mean"), this, [this] { showHelp(QString()); });
     help->addAction(QStringLiteral("How species are assigned"), this, [this] { showHelp(QStringLiteral("species")); });
     help->addAction(QStringLiteral("About LibreXPS"), this, &MainWindow::about);
 
@@ -888,7 +899,7 @@ void MainWindow::setRsfSource(int k) {
 void MainWindow::showHelp(const QString &topic) {
     if (!help_) {
         help_ = new QDialog(this);
-        help_->setWindowTitle(QStringLiteral("What the findings mean"));
+        help_->setWindowTitle(QStringLiteral("What the marks mean"));
         help_->resize(720, 640);
         auto *l = new QVBoxLayout(help_);
         helpText_ = new QTextBrowser(help_);
@@ -915,9 +926,7 @@ void MainWindow::saveReport() {
     ts << QStringLiteral("LibreXPS %1 · sensitivity factors: %2\n").arg(QStringLiteral(LIBREXPS_VERSION), rsfLabel())
        << QStringLiteral("\n");
     for (int k = 0; k < samples_.size(); ++k) {
-        QTextDocument d;   // the same page as Details, without the "More" links
-        d.setHtml(marks::detailsHtml(assessed_[k], samples_[k]).remove(QRegularExpression(QStringLiteral(" <a href='help:[^>]*>More</a>"))));
-        ts << xps::answersText(assessed_[k]) << QStringLiteral("\nDETAILS\n") << d.toPlainText() << QStringLiteral("\n\n") << xps::speciesText(samples_[k], species_.value(k)) << QStringLiteral("\n");
+        ts << xps::answersText(assessed_[k]) << QStringLiteral("\nDETAILS\n") << marks::detailsText(assessed_[k], samples_[k]) << QStringLiteral("\n") << xps::speciesText(samples_[k], species_.value(k)) << QStringLiteral("\n");
     }
     if (!across_.isEmpty()) {
         QTextDocument d;

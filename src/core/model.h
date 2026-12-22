@@ -31,6 +31,7 @@ struct Region {
     QVector<int> fitted() const;   // points with spectrum, background and envelope
     bool hasFit() const;
     double sigma(int i) const;     // counting noise of point i (cps)
+    double chi2() const;           // reduced χ² of the fit; its root is the residual in units of the noise (NaN: no fit)
     Component component(int k) const;
     QVector<Component> components() const;
     struct Lump { double be, area, z; };
@@ -58,7 +59,6 @@ struct Sample {
     QStringList skipped;   // region sheets that could not be checked, with the reason
     QVector<Finding> findings;
     bool laddered() const;                 // laddering found: species cannot be assigned from this fit
-    QStringList totalsOff() const;         // regions whose element total a finding puts in doubt
     QString verdict() const;   // Not reportable (or only its species) / Usable, with care / Usable
 };
 

@@ -33,7 +33,7 @@ not be confirmed is left out (e.g. Cu(OH)₂ from Biesinger's tables, NVPF P 2p)
 
 | Species | Line | BE (eV) | Range (eV) | n | Source |
 |---|---|---|---|---|---|
-| C-C/C-H | C 1s | 284.8 | 284.5-285.1 | - | [T] carbon; [B] adventitious carbon |
+| C-C/C-H | C 1s | 284.8 | 284.5-285.1 | - | [T] C; [B] adventitious C |
 | graphite (sp²) | C 1s | 284.5 | 284.0-284.7 | - | [B] graphite 284.5 (NIST average 284.46); [T] sp2 ~284.1-284.5 |
 | C-O | C 1s | 286.3 | 285.8-286.7 | - | [B] C-O 1.5 eV above C-C; [T] C-O ~286, O 1s organic C-O ~533 |
 |  | O 1s | 533.0 | 532.5-533.5 | - |  |
