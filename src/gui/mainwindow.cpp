@@ -280,13 +280,12 @@ MainWindow::MainWindow() {
         answerText_[k]->setStyleSheet(QStringLiteral("font-size: 14px"));
         bv->addWidget(answerWord_[k]);
         bv->addWidget(answerText_[k]);
+        answerTodo_[k] = new QLabel(box);   // what repairs this answer
+        answerTodo_[k]->setWordWrap(true);
+        bv->addWidget(answerTodo_[k]);
         answerBox_[k] = box;
         av->addWidget(box);
     }
-    todo_ = new QLabel(answers_);
-    todo_->setWordWrap(true);
-    todo_->setStyleSheet(QStringLiteral("font-size: 14px"));
-    av->addWidget(todo_);
     checked_ = new QLabel(answers_);
     checked_->setWordWrap(true);
     checked_->setStyleSheet(QStringLiteral("font-size: 13px"));
@@ -669,6 +668,7 @@ void MainWindow::updateAnswers() {
     answers_->setVisible(s >= 0 && s < assessed_.size());
     if (s < 0 || s >= assessed_.size()) return;
     const auto &a = assessed_[s];
+    const QString link = Theme::current().accent.name();
     for (int k = 0; k < 2; ++k) {
         const xps::Answer &w = k ? a.species : a.amounts;
         const QString c = marks::colour(w.level).name();
@@ -676,10 +676,10 @@ void MainWindow::updateAnswers() {
         answerWord_[k]->setText(xps::answerWords(w.level));
         answerWord_[k]->setStyleSheet(QStringLiteral("color: %1; font-size: 19px; font-weight: 700").arg(c));
         answerText_[k]->setText(w.text);
+        answerTodo_[k]->setText(w.todo);
+        answerTodo_[k]->setStyleSheet(QStringLiteral("color: %1; font-size: 14px").arg(link));
+        answerTodo_[k]->setVisible(!w.todo.isEmpty());
     }
-    const QString link = Theme::current().accent.name();
-    todo_->setText(QStringLiteral("<b style='color:%1'>What to do</b><br>%2").arg(link, a.todo.toHtmlEscaped()));
-    todo_->setVisible(!a.todo.isEmpty());
     checked_->setText(muted(marks::shortChecked(a).toHtmlEscaped()) + QStringLiteral(" <a href='details:' style='color:%1'>Details</a>").arg(link));
 }
 

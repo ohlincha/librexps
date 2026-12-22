@@ -132,6 +132,12 @@ S percentRange(double lo, double hi) {
     if (a < 10) return b >= 100 ? S("up to all") : S("up to about %1 %").arg(b);
     return b >= 100 ? S("about %1 % or more").arg(a) : S("about %1–%2 %").arg(a).arg(b);
 }
+S scans(const QStringList &l) {   // "add an Fe 2p scan", "add Fe 2p and N 1s scans"
+    if (l.size() > 1) return "add " + join(l) + " scans";
+    return "add " + S(QString("AEFHILMNORSX").contains(l[0][0]) ? "an " : "a ") + l[0] + " scan";   // the symbol is read letter by letter
+}
+S sentence(const QStringList &steps) { return steps.isEmpty() ? S() : cap(steps.mid(0, 2).join(", then ")) + "."; }
+S withTodo(const Answer &w) { return w.text + (w.todo.isEmpty() ? S() : " " + w.todo); }
 S strip(const S &t) { S r = t.mid(8); if (r.endsWith(" too")) r.chop(4); return r; }   // "measure Fe 2p too" -> "Fe 2p"
 }  // namespace
 
@@ -571,43 +577,56 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
         A.species = ph.isEmpty() ? Answer{Level::Ok, "No problem found."} : Answer{C, cap(ph.join("; ")) + "."};
     }
 
-    // one thing to do
-    QStringList miss;
+    // what to do, under the answer it repairs: an overlap spoils the amounts, charging the species
+    QStringList miss, refitLines, refitAt;
     for (const TotalRow &r : bad) if (r.todo.startsWith("measure ") && !miss.contains(strip(r.todo))) miss << strip(r.todo);
-    if (sure) A.todo = "Measure the sample again, with the charge neutraliser on" + (miss.isEmpty() ? S() : " and with " + join(miss) + " added") + ".";
-    else {
-        QStringList steps, fix, seenLines;
-        if (!miss.isEmpty()) steps << "measure " + join(miss) + " too";
-        std::sort(refit.begin(), refit.end());
-        for (const auto &r : refit) {
-            const S l = r.second.section(" near ", 0, 0);
-            if (!seenLines.contains(l)) seenLines << l, fix << r.second;
-        }
+    std::sort(refit.begin(), refit.end());
+    for (const auto &r : refit) {
+        const S l = r.second.section(" near ", 0, 0);
+        if (!refitLines.contains(l)) refitLines << l, refitAt << r.second;   // one place per line
+    }
+    if (A.amounts.level != Level::Ok) {
+        QStringList steps, fix;
+        if (!miss.isEmpty()) steps << scans(miss);
+        for (int k = 0; k < refitLines.size(); ++k)
+            for (const TotalRow &r : bad)
+                if (r.line == refitLines[k] && (r.todo.startsWith("refit ") || r.todo.startsWith("fit ")) && r.topic != "overlap") { fix << refitAt[k]; break; }
         if (!fix.isEmpty()) steps << "refit " + join(fix);
         for (const TotalRow &r : bad) {
             if (steps.size() >= 2 || r.todo.isEmpty() || steps.contains(r.todo)) continue;
             const bool plain = !r.todo.startsWith("measure ") && !r.todo.startsWith("refit ") && !r.todo.startsWith("fit ");
             if (plain || (r.topic == "overlap" && r.todo.startsWith("fit "))) steps << r.todo;
         }
-        if (steps.isEmpty()) {
-            auto with = [&](const S &t) {
-                QStringList l;
-                for (auto it = lines.cbegin(); it != lines.cend(); ++it)
-                    if (std::any_of(it.value().cbegin(), it.value().cend(), [&](const Q &q) { return q.topic == t && q.level != Level::Ok; })) l << it.key();
-                return l;
-            };
-            QStringList comp;
-            for (const Mark &m : marks) if (m.place == "component") comp << m.line;
-            std::sort(comp.begin(), comp.end());
-            comp.removeDuplicates();
-            if (!with("residual").isEmpty()) steps << "check the background and the components of " + join(with("residual"));
-            else if (!with("table").isEmpty()) steps << "compare your table with the fit of " + join(with("table"));
-            else if (!with("weak").isEmpty()) steps << "count longer on " + join(with("weak"));
-            else if (!comp.isEmpty()) steps << "check the peaks marked in " + join(comp);
-            else if (!extra.isEmpty()) steps << "check the marked assignments";
-            else if (A.amounts.level == C) steps << "measure a survey too";
+        if (steps.isEmpty()) steps << "measure a survey too";
+        A.amounts.todo = sentence(steps);
+    }
+    if (sure) A.species.todo = "Measure with the charge neutraliser on.";
+    else if (A.species.level != Level::Ok) {
+        auto of = [&](const QStringList &t) {
+            QStringList l;
+            for (auto it = lines.cbegin(); it != lines.cend(); ++it)
+                if (std::any_of(it.value().cbegin(), it.value().cend(), [&](const Q &q) { return t.contains(q.topic) && q.level != Level::Ok; })) l << it.key();
+            return l;
+        };
+        QStringList steps, peaks;
+        const Mark *band = nullptr;
+        for (const Mark &m : marks) {
+            if (m.place == "component" && m.topic != "overlap" && !peaks.contains(m.line)) peaks << m.line;
+            if (m.place == "band" && !band) band = &m;
         }
-        if (!steps.isEmpty()) A.todo = cap(steps.mid(0, 2).join(", then ")) + ".";
+        std::sort(peaks.begin(), peaks.end());
+        if (!refitAt.isEmpty()) steps << "refit " + join(refitAt);
+        if (const auto l = of({"notchecked", "alignment"}); !l.isEmpty()) steps << "export " + join(l) + " again";
+        if (steps.isEmpty()) {
+            if (const auto l = of({"residual"}); !l.isEmpty()) steps << "check the background and the components of " + join(l);
+            else if (const auto l = of({"table"}); !l.isEmpty()) steps << "compare your table with the fit of " + join(l);
+            else if (const auto l = of({"weak"}); !l.isEmpty()) steps << "count longer on " + join(l);
+            else if (!peaks.isEmpty()) steps << "check the peaks marked in " + join(peaks);
+            else if (const auto l = of({"empty"}); !l.isEmpty()) steps << "check the components of " + join(l);
+            else if (!extra.isEmpty()) steps << "check the marked assignments";
+            else if (band) steps << (measured.contains(band->element) || !sigmas().contains(band->element) ? "fit " + band->other + " in " + band->line : scans({band->element + " 2p"}));
+        }
+        A.species.todo = sentence(steps);
     }
     QStringList done, skipped;
     bool guess = false;
@@ -651,11 +670,11 @@ S rowsText(const Assessment &a) {
 }
 }  // namespace
 
-QString amountsTable(const Assessment &a) { return a.sample + ": " + answerWords(a.amounts.level) + ". " + a.amounts.text + "\n" + rowsText(a); }
+QString amountsTable(const Assessment &a) { return a.sample + ": " + answerWords(a.amounts.level) + ". " + withTodo(a.amounts) + "\n" + rowsText(a); }
 
 QString answersText(const Assessment &a) {
-    S o = a.sample + "\nAMOUNTS: " + answerWords(a.amounts.level) + ". " + a.amounts.text + "\nSPECIES: " + answerWords(a.species.level) + ". " + a.species.text + "\n"
-        + (a.todo.isEmpty() ? S() : "What to do: " + a.todo + "\n") + a.checked + "\n\n" + rowsText(a);
+    S o = a.sample + "\nAMOUNTS: " + answerWords(a.amounts.level) + ". " + withTodo(a.amounts) + "\nSPECIES: " + answerWords(a.species.level) + ". " + withTodo(a.species) + "\n"
+        + a.checked + "\n\n" + rowsText(a);
     static const QVector<QPair<S, S>> parts{{"sample", "Sample"}, {"line", "Lines"}, {"component", "Peaks"}, {"band", "Overlaps"}, {"survey", "Survey"}};
     for (const auto &p : parts) {
         bool head = false;
@@ -685,8 +704,8 @@ QJsonObject toJson(const Assessment &a) {
     for (const auto &q : a.correctedFor) over << QJsonObject{{"line", q.line}, {"shares", QJsonArray{q.low, q.high}}, {"times", QJsonArray{q.timesLow, q.timesHigh}}};
     QJsonObject ends;
     for (auto it = a.corrected.cbegin(); it != a.corrected.cend(); ++it) ends[it.key()] = QJsonArray{it.value().first, it.value().second};
-    return {{"sample", a.sample}, {"corrected_for", over}, {"corrected", ends}, {"amounts", QJsonObject{{"level", lev(a.amounts.level)}, {"text", a.amounts.text}}},
-            {"species", QJsonObject{{"level", lev(a.species.level)}, {"text", a.species.text}}}, {"todo", a.todo}, {"checked", a.checked}, {"notes", QJsonArray::fromStringList(a.notes)}, {"marks", ms}, {"totals", ts}};
+    return {{"sample", a.sample}, {"corrected_for", over}, {"corrected", ends}, {"amounts", QJsonObject{{"level", lev(a.amounts.level)}, {"text", a.amounts.text}, {"todo", a.amounts.todo}}},
+            {"species", QJsonObject{{"level", lev(a.species.level)}, {"text", a.species.text}, {"todo", a.species.todo}}}, {"checked", a.checked}, {"notes", QJsonArray::fromStringList(a.notes)}, {"marks", ms}, {"totals", ts}};
 }
 
 }  // namespace xps

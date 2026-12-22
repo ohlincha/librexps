@@ -24,7 +24,6 @@ SURVEY = [("Li 1s", 53.0, 58.0, 5.0, "Fe Mn Co Cu Al"), ("Al 2p", 72.0, 77.0, 5.
           ("Co 2p", 778.0, 782.0, 22.0, "Fe Ni"), ("Ni 2p", 852.0, 857.0, 25.0, "F Mn"), ("Cu 2p", 932.0, 936.0, 30.0, ""),
           ("Zn 2p", 1021.0, 1024.0, 27.0, ""), ("Na 1s", 1070.0, 1074.0, 6.0, ""),
           ("C 1s", 283.0, 286.0, 6.0, ""), ("O 1s", 529.0, 533.0, 6.0, "")]
-LADDER_TODO = "Measure the sample again, with the charge neutraliser on"
 
 
 def topic(what):
@@ -505,35 +504,39 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
             ph = [f"part of {band[0]['line']} may be {band[0]['element']}"]
         s = "; ".join(ph)
         species = ("check", s[0].upper() + s[1:] + ".") if s else ("ok", "No problem found.")
-    # one thing to do
-    miss = [r["todo"] for r in bad if r["todo"].startswith("measure ")]
-    miss = [m for k, m in enumerate(miss) if m not in miss[:k]]
-    if sure:
-        lines_to = [m[len("measure "):-len(" too")] for m in miss]
-        todo = LADDER_TODO + (f" and with {join(lines_to)} added" if lines_to else "") + "."
-    else:
-        steps = []
-        if miss:
-            steps.append(f"measure {join([m[len('measure '):-len(' too')] for m in miss])} too")
-        fix = [r for k, r in sorted(refit)]
-        fix = [r for k, r in enumerate(fix) if r.split(" near ")[0] not in [q.split(" near ")[0] for q in fix[:k]]]
+    # what to do, under the answer it repairs: an overlap spoils the amounts, charging the species
+    miss = []
+    for r in bad:
+        l = r["todo"][len("measure "):-len(" too")]
+        if r["todo"].startswith("measure ") and l not in miss:
+            miss.append(l)
+    first = {}
+    for _, q in sorted(refit):
+        first.setdefault(q.split(" near ")[0], q)   # one place per line
+    amounts_todo, species_todo = "", ""
+    if amounts[0] != "ok":
+        steps = [scans(miss)] if miss else []
+        fix = [q for l, q in first.items() if any(r["line"] == l and r["todo"].startswith(("refit ", "fit ")) and r["topic"] != "overlap" for r in bad)]
         if fix:
             steps.append(f"refit {join(fix)}")
         for r in bad:
-            if not r["todo"].startswith(("measure ", "refit ", "fit ")) and r["todo"] and r["todo"] not in steps and len(steps) < 2:
+            if len(steps) < 2 and r["todo"] and r["todo"] not in steps and (not r["todo"].startswith(("measure ", "refit ", "fit ")) or r["topic"] == "overlap" and r["todo"].startswith("fit ")):
                 steps.append(r["todo"])
-            elif r["topic"] == "overlap" and r["todo"].startswith("fit ") and len(steps) < 2:
-                steps.append(r["todo"])
+        amounts_todo = sentence(steps or ["measure a survey too"])
+    if sure:
+        species_todo = "Measure with the charge neutraliser on."
+    elif species[0] != "ok":
+        of = lambda *t: sorted({l for l, v in lines.items() if any(q[4] in t and q[1] != "ok" for q in v)})
+        peaks = sorted({m["line"] for m in marks if m["place"] == "component" and m["topic"] != "overlap"})
+        steps = [f"refit {join(list(first.values()))}"] if first else []
+        if of("notchecked", "alignment"):
+            steps.append(f"export {join(of('notchecked', 'alignment'))} again")
         if not steps:
-            poor = sorted({l for l, v in lines.items() if any(q[4] == "residual" for q in v)})
-            tab = sorted({l for l, v in lines.items() if any(q[4] == "table" and q[1] != "ok" for q in v)})
-            weak = sorted({l for l, v in lines.items() if any(q[4] == "weak" for q in v)})
-            steps = ([f"check the background and the components of {join(poor)}"] if poor else [f"compare your table with the fit of {join(tab)}"] if tab
-                     else [f"count longer on {join(weak)}"] if weak
-                     else [f"check the peaks marked in {join(sorted({m['line'] for m in marks if m['place'] == 'component'}))}"] if any(m["place"] == "component" for m in marks)
-                     else ["check the marked assignments"] if extra else ["measure a survey too"] if amounts[0] == "check" else [])
-        s = ", then ".join(steps[:2])
-        todo = s[0].upper() + s[1:] + "." if s else ""
+            steps = ([f"check the background and the components of {join(of('residual'))}"] if of("residual") else [f"compare your table with the fit of {join(of('table'))}"] if of("table")
+                     else [f"count longer on {join(of('weak'))}"] if of("weak") else [f"check the peaks marked in {join(peaks)}"] if peaks
+                     else [f"check the components of {join(of('empty'))}"] if of("empty") else ["check the marked assignments"] if extra
+                     else [f"fit {band[0]['other']} in {band[0]['line']}" if band[0]["element"] in measured or band[0]["element"] not in SIGMA else scans([band[0]["element"] + " 2p"])] if band else [])
+        species_todo = sentence(steps)
     done = [r.name for r in regions if r.fitted and fit.get(r.name)]
     checked = f"Checked: {len(done)} line{'' if len(done) == 1 else 's'}{' and the survey' if sv else ''}{': ' + ', '.join(done) if done else ''}."
     skipped = ([] if sv else ["other elements (no survey)"]) + [f"{f[1]} (could not be read)" for f, t in found if t == "notchecked"] + unknown_overlap
@@ -549,9 +552,21 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
     marks = [m for m in marks if not (m["place"] == "component" and m["topic"] == "overlap" and m["component"] in twice)]
     place = ["sample", "line", "component", "band", "total", "survey"]
     marks.sort(key=lambda m: (place.index(m["place"]), m["line"]))
-    return {"sample": sample, "amounts": {"level": amounts[0], "text": amounts[1]}, "species": {"level": species[0], "text": species[1]}, "todo": todo,
+    return {"sample": sample, "amounts": {"level": amounts[0], "text": amounts[1], "todo": amounts_todo}, "species": {"level": species[0], "text": species[1], "todo": species_todo},
             "checked": checked, "notes": notes, "marks": marks, "corrected_for": [{"line": q[1], "shares": q[3], "times": q[4]} for q in counts] if ends else [],
             "corrected": ends, "totals": [{k: r[k] for k in ("line", "at", "table", "level", "text", "details", "topic")} for r in total_rows]}
+
+
+def scans(lines):
+    """'add an Fe 2p scan', 'add Fe 2p and N 1s scans'"""
+    if len(lines) > 1:
+        return f"add {join(lines)} scans"
+    return f"add {'an' if lines[0][0] in 'AEFHILMNORSX' else 'a'} {lines[0]} scan"   # the symbol is read letter by letter
+
+
+def sentence(steps):
+    s = ", then ".join(steps[:2])
+    return s[0].upper() + s[1:] + "." if s else ""
 
 
 def loud(text):
@@ -561,15 +576,15 @@ def loud(text):
 
 
 def head_text(a):
-    o = [f"AMOUNTS: {LEVELS[a['amounts']['level']]}. {a['amounts']['text']}", f"SPECIES: {LEVELS[a['species']['level']]}. {a['species']['text']}"]
-    return o + ([f"What to do: {a['todo']}"] if a["todo"] else []) + [a["checked"]]
+    o = [f"AMOUNTS: {LEVELS[a['amounts']['level']]}. {a['amounts']['text']} {a['amounts']['todo']}".rstrip(), f"SPECIES: {LEVELS[a['species']['level']]}. {a['species']['text']} {a['species']['todo']}".rstrip()]
+    return o + [a["checked"]]
 
 
 def table_text(a):
     """the copied table: the sample's answer, then every row with its mark in words (tabs between the columns)"""
     tab = any(r["table"] is not None for r in a["totals"])
     v = lambda q: "–" if q is None else f1(q)
-    o = [f"{a['sample']}: {LEVELS[a['amounts']['level']]}. {a['amounts']['text']}", "Line\tat.%\t" + ("at.% in your table\t" if tab else "") + "Note"]
+    o = [f"{a['sample']}: {LEVELS[a['amounts']['level']]}. {a['amounts']['text']} {a['amounts']['todo']}".rstrip(), "Line\tat.%\t" + ("at.% in your table\t" if tab else "") + "Note"]
     return "\n".join(o + [f"{r['line']}\t{v(r['at'])}\t" + (f"{v(r['table'])}\t" if tab else "") + loud(r["text"]) for r in a["totals"]]) + "\n"
 
 

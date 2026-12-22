@@ -79,7 +79,7 @@ private:
     void showNotOpened();
     QWidget *answers_ = nullptr, *factors_ = nullptr;
     QFrame *answerBox_[2] = {};
-    QLabel *answerWord_[2] = {}, *answerText_[2] = {}, *todo_ = nullptr, *checked_ = nullptr, *lineNote_ = nullptr;
+    QLabel *answerWord_[2] = {}, *answerText_[2] = {}, *answerTodo_[2] = {}, *checked_ = nullptr, *lineNote_ = nullptr;
     QPushButton *copyTable_ = nullptr;
     QDialog *details_ = nullptr;
     QTextBrowser *detailsText_ = nullptr;

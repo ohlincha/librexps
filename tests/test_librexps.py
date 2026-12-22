@@ -791,7 +791,11 @@ class Answers(Base):
         write_xlsx(self.path(name), regions)
         if sv:
             add_survey(self.path(name), *sv)
-        return x.run([self.path(name)])[0][1].assessment
+        a = x.run([self.path(name)])[0][1].assessment
+        for w in ("amounts", "species"):   # every answer that is not clean says what to do for it, a clean one nothing
+            self.assertEqual(bool(a[w]["todo"]), a[w]["level"] != "ok", a[w])
+        self.assertNotIn("neutraliser", a["amounts"]["todo"])
+        return a
 
     def path(self, name):
         return os.path.join(self.d, name)
@@ -815,7 +819,7 @@ class Answers(Base):
 
     def test_clean_with_survey(self):
         a = self.ask(self.clean(), survey(self.COMMON, ["C 1s", "O 1s", "F 1s"]))
-        self.assertEqual((a["amounts"]["level"], a["species"]["level"], a["todo"], a["marks"]), ("ok", "ok", "", []))
+        self.assertEqual((a["amounts"]["level"], a["species"]["level"], a["amounts"]["todo"], a["species"]["todo"], a["marks"]), ("ok", "ok", "", "", []))
         self.assertIn("3 lines and the survey", a["checked"])
         self.assertTrue(all(r["text"] == "No problem found." for r in a["totals"]))
 
@@ -825,13 +829,13 @@ class Answers(Base):
         self.assertIn("No survey", a["amounts"]["text"])
         self.assertIn("Not checked: other elements (no survey)", a["checked"])
         b = self.ask({**self.clean(), "Li 1s": spectrum(48, 62, {"Li 1s A": (55.0, 1.5, 300)})}, name="li.xlsx")
-        self.assertEqual(b["amounts"], {"level": "check", "text": "Without a survey, Fe under Li 1s cannot be ruled out."})
+        self.assertEqual(b["amounts"], {"level": "check", "text": "Without a survey, Fe under Li 1s cannot be ruled out.", "todo": "Measure a survey too."})
 
     def test_a_possible_ladder_marks_nothing(self):
         """equal distances in ordinary chemistry: one sentence in the details, no mark, no word in the answers"""
         reg = {k: self.ladder(k, c, rungs=2, h=h) for k, c, h in (("C 1s", 284.8, 3000), ("O 1s", 531.0, 5000), ("F 1s", 685.0, 6000))}
         a = self.ask(reg, survey(self.COMMON, ["C 1s", "O 1s", "F 1s"]))
-        self.assertEqual((a["species"], a["todo"], a["marks"]), ({"level": "ok", "text": "No problem found."}, "", []))
+        self.assertEqual((a["species"], a["marks"]), ({"level": "ok", "text": "No problem found.", "todo": ""}, []))
         self.assertEqual(a["notes"], ["Some peaks in C 1s, F 1s and O 1s lie about 1.7 eV apart. Ordinary chemistry often gives equal distances; "
                                       "uneven charging can do it too."])
         self.assertEqual(self.ask(self.laddered(), survey(self.COMMON, ["C 1s"]))["notes"], [])   # detected: marks, no note
@@ -841,7 +845,7 @@ class Answers(Base):
         self.assertEqual((a["amounts"]["level"], a["species"]["level"]), ("no", "no"))
         self.assertIn("Fe is probably present and overlaps Li 1s", a["amounts"]["text"])
         self.assertEqual(a["species"]["text"], "The sample probably charged unevenly: some peaks may be copies of others.")
-        self.assertEqual(a["todo"], "Measure the sample again, with the charge neutraliser on and with Fe 2p added.")
+        self.assertEqual((a["amounts"]["todo"], a["species"]["todo"]), ("Add an Fe 2p scan.", "Measure with the charge neutraliser on."))
         band, = self.marks(a, "band")
         self.assertEqual((band["line"], band["from"], band["to"], band["element"]), ("Li 1s", 53, 56, "Fe"))
         self.assertIn("Scofield", band["details"])
@@ -896,7 +900,7 @@ class Answers(Base):
     def test_unmeasured_element(self):
         a = self.ask(self.clean(), survey(self.COMMON + [(347.5, 2.5, 2500), (351.0, 2.5, 1250)]))
         self.assertIn("Ca was not measured but is seen in the survey", a["amounts"]["text"])
-        self.assertEqual(a["todo"], "Measure Ca 2p too.")
+        self.assertEqual((a["amounts"]["todo"], a["species"]["todo"]), ("Add a Ca 2p scan.", ""))
         self.assertEqual(self.row(a, "C 1s")["text"], "Will change when Ca is known.")
 
     def test_corrected_composition(self):
@@ -947,7 +951,8 @@ class Answers(Base):
         self.assertRegex(m["text"], r"^5\d % of the signal is not in the fit, near 78\.\d eV\.$")
         self.assertIn("Residual", m["details"])
         self.assertEqual((a["amounts"]["level"], a["species"]["level"]), ("no", "check"))
-        self.assertRegex(a["todo"], r"^Refit Al 2p near 78\.\d eV\.$")
+        for w in ("amounts", "species"):   # signal missing from a fit spoils both
+            self.assertRegex(a[w]["todo"], r"^Refit Al 2p near 78\.\d eV\.$")
         self.assertRegex(self.row(a, "Al 2p")["text"], "Do not use: .* too low if that is Al")
         self.assertEqual(self.row(a, "O 1s")["text"], "Will change when Al is known.")
 
@@ -981,8 +986,8 @@ class Answers(Base):
     def test_too_many_components_named_without_a_ladder(self):
         p = {f"C 1s {k}": (281 + d, 0.9, 900) for k, d in enumerate((0, 0.9, 2.3, 4.4, 5.8, 8.1, 9.3))}
         a = self.ask({**self.clean(), "C 1s": spectrum(276, 296, p)}, survey(self.COMMON))
-        self.assertEqual(a["species"], {"level": "check", "text": "Too many components in C 1s."})
-        self.assertEqual((a["amounts"]["level"], a["todo"]), ("ok", "Refit C 1s."))
+        self.assertEqual(a["species"], {"level": "check", "text": "Too many components in C 1s.", "todo": "Refit C 1s."})
+        self.assertEqual((a["amounts"]["level"], a["amounts"]["todo"], a["species"]["todo"]), ("ok", "", "Refit C 1s."))
         self.assertEqual(self.marks(a, "line")[0]["topic"], "components")
         self.assertEqual(self.marks(a, "total"), [])
 

@@ -353,9 +353,9 @@ QVector<Part> parts(const Assessment &a, const xps::Sample &s) {
     return out;
 }
 // the panel's sentence, with how to mount the sample when it charged
-QString whatToDo(const Assessment &a) {
+QString speciesTodo(const Assessment &a) {
     const bool charged = std::any_of(a.marks.cbegin(), a.marks.cend(), [](const xps::Mark &m) { return m.place == QLatin1String("line") && m.topic == QLatin1String("charging"); });
-    return a.todo + (charged ? QStringLiteral(" Insulate all of the sample from the holder, or ground all of it (ask the operator). Until then, do not report species.") : QString());
+    return a.species.todo + (charged ? QStringLiteral(" Insulate all of the sample from the holder, or ground all of it (ask the operator). Until then, do not report species.") : QString());
 }
 }  // namespace
 
@@ -370,14 +370,12 @@ QString detailsHtml(const Assessment &a, const xps::Sample &s) {
     const QString open = QStringLiteral("<table width='100%' cellspacing='0' cellpadding='0' style='border-collapse:collapse'>");
     // joined, never arg() over arg(): a name from a file may hold "%1"
     QString h = QStringLiteral("<a name='top'></a><h2>") + esc(s.name) + QStringLiteral("</h2>") + open;
-    auto answer = [&](const QString &what, const xps::Answer &w) {
+    auto answer = [&](const QString &what, const xps::Answer &w, const QString &todo) {
         h += QStringLiteral("<tr>") + cell(what, false, false, "width='90'") + cell(QStringLiteral("<b style='color:") + colour(w.level).name() + QStringLiteral("'>") + xps::answerWords(w.level).replace(QLatin1Char(' '), QStringLiteral("&nbsp;")) + QStringLiteral("</b>"), false, false, "width='130'")
-             + cell(esc(w.text), false, false) + QStringLiteral("</tr>");
+             + cell(esc(w.text) + (todo.isEmpty() ? QString() : QStringLiteral("<br><span style='color:") + link + QStringLiteral("'>") + esc(todo) + QStringLiteral("</span>")), false, false) + QStringLiteral("</tr>");
     };
-    answer(QStringLiteral("Amounts"), a.amounts);
-    answer(QStringLiteral("Species"), a.species);
-    if (!a.todo.isEmpty())
-        h += QStringLiteral("<tr>") + cell(QStringLiteral("What&nbsp;to&nbsp;do"), false, false, "width='90'") + cell(esc(whatToDo(a)), false, false).replace(QStringLiteral("<td "), QStringLiteral("<td colspan='2' ")) + QStringLiteral("</tr>");
+    answer(QStringLiteral("Amounts"), a.amounts, a.amounts.todo);
+    answer(QStringLiteral("Species"), a.species, speciesTodo(a));
     h += QStringLiteral("</table><p style='color:%1'>").arg(grey) + esc(a.checked) + QStringLiteral("</p>");
     int k = 0;
     for (const Part &p : parts(a, s)) {
@@ -405,7 +403,8 @@ QString detailsHtml(const Assessment &a, const xps::Sample &s) {
 
 QString detailsText(const Assessment &a, const xps::Sample &s) {
     QString o;
-    if (!a.todo.isEmpty()) o += QStringLiteral("What to do: ") + whatToDo(a) + QLatin1Char('\n');
+    if (!a.amounts.todo.isEmpty()) o += QStringLiteral("Amounts: ") + a.amounts.todo + QLatin1Char('\n');
+    if (!a.species.todo.isEmpty()) o += QStringLiteral("Species: ") + speciesTodo(a) + QLatin1Char('\n');
     int k = 0;
     for (const Part &p : parts(a, s)) {
         o += QStringLiteral("\n%1  ").arg(++k) + p.title + QLatin1Char('\n') + (p.intro.isEmpty() ? QString() : p.intro + QLatin1Char('\n'));

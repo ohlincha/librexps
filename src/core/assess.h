@@ -28,11 +28,11 @@ struct TotalRow {
     double effect = 0;               // at.% by which the other elements are affected
     QString answer, todo;            // internal
 };
-struct Answer { Level level = Level::Ok; QString text; };
+struct Answer { Level level = Level::Ok; QString text, todo = {}; };   // todo: what repairs this answer; empty when it can be reported
 struct Assessment {
     QString sample;
     Answer amounts, species;
-    QString todo, checked;           // todo: empty when all is well
+    QString checked;
     // the composition with overlapping 3p lines taken out of Li 1s, at the low and the high end of their share; each adds to 100
     struct Overlap { QString line; double low, high, timesLow, timesHigh; };   // share of the Li 1s area, and signal per atom relative to Li 1s, at each end
     QVector<Overlap> correctedFor;
