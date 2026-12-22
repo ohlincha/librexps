@@ -32,6 +32,7 @@ struct Assessment {
     QString sample;
     Answer amounts, species;
     QString todo, checked;           // todo: empty when all is well
+    QStringList notes;               // seen, but no reason to mark anything: only in the details
     QVector<Mark> marks;
     QVector<TotalRow> totals;        // worst first
 };

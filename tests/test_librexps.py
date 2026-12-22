@@ -781,6 +781,15 @@ class Answers(Base):
         b = self.ask({**self.clean(), "Li 1s": spectrum(48, 62, {"Li 1s A": (55.0, 1.5, 300)})}, name="li.xlsx")
         self.assertEqual(b["amounts"], {"level": "check", "text": "Without a survey, iron under Li 1s cannot be ruled out."})
 
+    def test_a_possible_ladder_marks_nothing(self):
+        """equal distances in ordinary chemistry: one sentence in the details, no mark, no word in the answers"""
+        reg = {k: self.ladder(k, c, rungs=2, h=h) for k, c, h in (("C 1s", 284.8, 3000), ("O 1s", 531.0, 5000), ("F 1s", 685.0, 6000))}
+        a = self.ask(reg, survey(self.COMMON, ["C 1s", "O 1s", "F 1s"]))
+        self.assertEqual((a["species"], a["todo"], a["marks"]), ({"level": "ok", "text": "No problem found."}, "", []))
+        self.assertEqual(a["notes"], ["Some peaks in C 1s, F 1s and O 1s lie about 1.7 eV apart. Ordinary chemistry often gives equal distances; "
+                                      "uneven charging can do it too."])
+        self.assertEqual(self.ask(self.laddered(), survey(self.COMMON, ["C 1s"]))["notes"], [])   # detected: marks, no note
+
     def test_ladder_with_iron_in_the_survey(self):
         a = self.ask(self.laddered(), survey(self.COMMON + self.FE + [(55.5, 3.0, 400)], ["C 1s", "Fe traces + Cu LMM"], steps=[(709, 300)]))
         self.assertEqual((a["amounts"]["level"], a["species"]["level"]), ("no", "no"))

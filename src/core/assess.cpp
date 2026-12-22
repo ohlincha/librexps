@@ -403,9 +403,14 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
         }
     }
 
-    // charging: which peaks may be copies of which
-    QSet<S> copies;
-    if (lad.found)
+    // charging: which peaks may be copies of which. Only when laddering is detected: equal distances alone are common
+    // chemistry, so a merely possible ladder marks nothing and is one sentence in the details.
+    if (lad.found && !sure) {
+        QStringList l = lad.hit;
+        l.sort();
+        A.notes << "Some peaks in " + join(l) + " lie about " + f1(lad.mean) + " eV apart. Ordinary chemistry often gives equal distances; uneven charging can do it too.";
+    }
+    if (sure)
         for (const S &line : lad.hit)
             for (int i : lad.main[line]) {
                 const Component &c = fit[line][i];
@@ -417,9 +422,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
                 }
                 if (best < 0) continue;
                 const Component &q = fit[line][best];
-                copies << c.name;
-                Mark &m = mark("component", sure ? N : C, line, "May be " + shortName(q.name, line, q.centre) + ", shifted " + f1(c.centre - q.centre) + " eV by charging"
-                                   + (sure ? "." : ", or another species."), ladFull, "charging");
+                Mark &m = mark("component", N, line, "May be " + shortName(q.name, line, q.centre) + ", shifted " + f1(c.centre - q.centre) + " eV by charging.", ladFull, "charging");
                 m.component = c.name, m.partner = q.name, m.distance = f1(c.centre - q.centre).toDouble();
             }
     QStringList marked = lines.keys() + hit;
@@ -501,8 +504,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
         }
         for (const S &p : order) ph << S(p).replace("{}", join(groups[p]));
         ph << extra;
-        if (!copies.isEmpty()) ph = ph.mid(0, 2) << S("some peaks may be copies made by charging");
-        else if (ph.size() > 3) ph = ph.mid(0, 2) << S("other marks on the lines");
+        if (ph.size() > 3) ph = ph.mid(0, 2) << S("other marks on the lines");
         if (ph.isEmpty())
             for (const Mark &m : marks) if (m.place == "band") { ph << "part of " + m.line + " may be " + names()[m.element]; break; }
         A.species = ph.isEmpty() ? Answer{Level::Ok, "No problem found."} : Answer{C, cap(ph.join("; ")) + "."};
@@ -540,7 +542,6 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
             if (!with("residual").isEmpty()) steps << "check the background and the components of " + join(with("residual"));
             else if (!with("table").isEmpty()) steps << "compare your table with the fit of " + join(with("table"));
             else if (!with("weak").isEmpty()) steps << "count longer on " + join(with("weak"));
-            else if (!copies.isEmpty()) steps << "look for the other elements of a compound before you name it";
             else if (!comp.isEmpty()) steps << "check the peaks marked in " + join(comp);
             else if (!extra.isEmpty()) steps << "check the marked assignments";
             else if (A.amounts.level == C) steps << "measure a survey too";
@@ -605,6 +606,7 @@ QString answersText(const Assessment &a) {
             o += (m.level == Level::No ? "Do not use" : m.level == Level::Check ? "Check" : "Will change") + S(". ") + m.text + "\n";
         }
     }
+    if (!a.notes.isEmpty()) o += "\nAlso seen\n  " + a.notes.join("\n  ") + "\n";
     return o;
 }
 
@@ -618,7 +620,7 @@ QJsonObject toJson(const Assessment &a) {
     for (const TotalRow &r : a.totals)
         ts << QJsonObject{{"line", r.line}, {"at", n(r.at)}, {"table", n(r.table)}, {"level", lev(r.level)}, {"text", r.text}, {"details", r.details}, {"topic", r.topic}};
     return {{"sample", a.sample}, {"amounts", QJsonObject{{"level", lev(a.amounts.level)}, {"text", a.amounts.text}}},
-            {"species", QJsonObject{{"level", lev(a.species.level)}, {"text", a.species.text}}}, {"todo", a.todo}, {"checked", a.checked}, {"marks", ms}, {"totals", ts}};
+            {"species", QJsonObject{{"level", lev(a.species.level)}, {"text", a.species.text}}}, {"todo", a.todo}, {"checked", a.checked}, {"notes", QJsonArray::fromStringList(a.notes)}, {"marks", ms}, {"totals", ts}};
 }
 
 }  // namespace xps

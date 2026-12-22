@@ -372,9 +372,12 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
                 row(l, "check", "Check: your table and the fit areas disagree.", full(f), t, d, f"Your table and the fit areas disagree for {l}.",
                     "calculate the table again from the fit areas")
 
-    # charging: which peaks may be copies of which
-    copies = []
-    if lad:
+    # charging: which peaks may be copies of which. Only when laddering is detected: equal distances alone are common
+    # chemistry, so a merely possible ladder marks nothing and is one sentence in the details.
+    notes = []
+    if lad and not sure:
+        notes.append(f"Some peaks in {join(sorted(lad['hit']))} lie about {f1(lad['mean'])} eV apart. Ordinary chemistry often gives equal distances; uneven charging can do it too.")
+    if sure:
         for line in lad["hit"]:
             cs = [c for c in fit[line] if id(c) in lad["ids"]]
             for c in cs:
@@ -383,9 +386,8 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
                     continue
                 q = cs[min(near)[1]]
                 d = c["centre"] - q["centre"]
-                copies.append(line)
-                mark("component", "no" if sure else "check", line, f"May be {short(q['name'], line, q['centre'])}, shifted {f1(d)} eV by charging"
-                     + ("." if sure else ", or another species."), full(lad_f) if lad_f else "", "charging", component=c["name"], partner=q["name"], distance=float(f1(d)))
+                mark("component", "no", line, f"May be {short(q['name'], line, q['centre'])}, shifted {f1(d)} eV by charging.",
+                     full(lad_f) if lad_f else "", "charging", component=c["name"], partner=q["name"], distance=float(f1(d)))
     for line in sorted(set(lines) | hit):
         v = sorted(lines.get(line, []), key=lambda q: q[0])
         if line in hit:   # the cause; what follows from it is only in the details
@@ -440,9 +442,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
                                  for q in [min((w for w in v if w[1] != "ok"), key=lambda w: w[0], default=None)] if q):
             groups.setdefault(p, []).append(line)   # one phrase per kind, with its lines
         ph = [p.replace("{}", join(v)) for p, v in groups.items()] + extra
-        if copies:
-            ph = ph[:2] + ["some peaks may be copies made by charging"]
-        elif len(ph) > 3:
+        if len(ph) > 3:
             ph = ph[:2] + ["other marks on the lines"]
         band = [m for m in marks if m["place"] == "band"]
         if not ph and band:
@@ -473,7 +473,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
             tab = sorted({l for l, v in lines.items() if any(q[4] == "table" and q[1] != "ok" for q in v)})
             weak = sorted({l for l, v in lines.items() if any(q[4] == "weak" for q in v)})
             steps = ([f"check the background and the components of {join(poor)}"] if poor else [f"compare your table with the fit of {join(tab)}"] if tab
-                     else [f"count longer on {join(weak)}"] if weak else ["look for the other elements of a compound before you name it"] if copies
+                     else [f"count longer on {join(weak)}"] if weak
                      else [f"check the peaks marked in {join(sorted({m['line'] for m in marks if m['place'] == 'component'}))}"] if any(m["place"] == "component" for m in marks)
                      else ["check the marked assignments"] if extra else ["measure a survey too"] if amounts[0] == "check" else [])
         s = ", then ".join(steps[:2])
@@ -494,7 +494,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
     place = ["sample", "line", "component", "band", "total", "survey"]
     marks.sort(key=lambda m: (place.index(m["place"]), m["line"]))
     return {"sample": sample, "amounts": {"level": amounts[0], "text": amounts[1]}, "species": {"level": species[0], "text": species[1]}, "todo": todo,
-            "checked": checked, "marks": marks, "totals": [{k: r[k] for k in ("line", "at", "table", "level", "text", "details", "topic")} for r in total_rows]}
+            "checked": checked, "notes": notes, "marks": marks, "totals": [{k: r[k] for k in ("line", "at", "table", "level", "text", "details", "topic")} for r in total_rows]}
 
 
 def loud(text):
@@ -525,4 +525,6 @@ def report_text(a):
         if ms:
             o += ["", where[p]] + ["  " + (f"{m['component'] if p == 'component' else m['line']}" + (f" {m['from']:.0f}–{m['to']:.0f} eV" if p == "band" else "") + ": " if m["line"] else "")
                                    + f"{words[m['level']]}. {m['text']}" for m in ms]
+    if a["notes"]:
+        o += ["", "Also seen"] + ["  " + n for n in a["notes"]]
     return "\n".join(o) + "\n"
