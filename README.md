@@ -60,7 +60,7 @@ C++17 and Qt 6:
 
 Latest release: [v0.1.4](https://github.com/ohlincha/librexps/releases/tag/v0.1.4): installers for Windows, macOS and Linux (.deb; also in the APT repository).
 
-Next: 0.1.5 (not released yet): two answers per sample (amounts, species), one thing to do, and every warning at the peak or number it concerns.
+Next: 0.1.5 (not released yet): two answers per sample (amounts, species), each with what to do, and every warning at the peak or number it concerns.
 
 Status: tested on synthetic spectra and fit files.
 

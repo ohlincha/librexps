@@ -1156,7 +1156,7 @@ def main(argv):
         run(a.rsf_from, keep)
         est = estimate_rsf([k for k in keep if k[3]], a.ref, not a.no_transmission)
         rows = rsf_table(est)
-        print(f"Sensitivity factors from {len({k[0] for k in keep if k[3]})} samples (reference {a.ref} = {RSF.get(a.ref)})")
+        print(f"Sensitivity factors from {len({k[0] for k in keep if k[3]})} samples (reference {a.ref} = {PUBLISHED_RSF.get(a.ref)})")
         print(f"  {'line':7} {'estimate':>9} {'± sd':>7} {'n':>3} {'published':>9}")
         for l, m, sd, n, pub in rows:
             print(f"  {l:7} {m:9.3f} {sd:7.3f} {n:3d} {'' if pub is None else f'{pub:9.3f}':>9}")

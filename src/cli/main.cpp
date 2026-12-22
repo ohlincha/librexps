@@ -70,7 +70,7 @@ int main(int argc, char **argv) {
         QVector<QPair<xps::Sample, xps::TableEntry>> data;
         for (int k = 0; k < samples.size(); ++k) if (t[k].found) data << qMakePair(samples[k], t[k].entry);
         const auto rows = xps::estimateRsf(data, ref);
-        std::printf("Sensitivity factors from %d samples (reference %s = %g)\n", int(data.size()), qPrintable(ref), xps::rsf().value(ref, NAN));
+        std::printf("Sensitivity factors from %d samples (reference %s = %g)\n", int(data.size()), qPrintable(ref), xps::publishedRsf().value(ref, NAN));
         std::printf("  %-7s %9s %8s %3s %9s\n", "line", "estimate", "± sd", "n", "published");
         for (const auto &r : rows)
             std::printf("  %-7s %9.3f %7.3f %3d %9s\n", r.line.toUtf8().constData(), r.mean, r.sd, r.n,

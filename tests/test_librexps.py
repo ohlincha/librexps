@@ -944,6 +944,17 @@ class Answers(Base):
         a, b = self.ask(clean, survey(self.COMMON)), self.ask({**clean, "C 1s Scan 2": bad}, survey(self.COMMON))
         self.assertEqual(self.row(a, "C 1s")["text"], self.row(b, "C 1s")["text"])
 
+        flat = spectrum(278, 296, {}, {"C 1s A": (284.8, 1.4, 0)})   # nothing found in the repeat: the first scan has its peak
+        c = self.ask({**clean, "C 1s Scan 2": flat}, survey(self.COMMON))
+        self.assertEqual(self.row(a, "C 1s")["text"], self.row(c, "C 1s")["text"])
+        self.ask({"C 1s (2)": flat}, survey(self.COMMON))   # and no first scan at all
+
+    def test_refit_names_the_scan(self):   # signal missing at two places: each remedy keeps its own scan
+        o = lambda extra, k: spectrum(520, 542, {"O 1s A": (532.0, 1.4, 4000), "X": (extra, 1.4, k)}, {"O 1s A": (532.0, 1.4, 4000)})
+        a = self.ask({**self.clean(), "O 1s": o(537.0, 2000), "O 1s Scan 2": o(527.0, 1500)}, survey(self.COMMON))
+        self.assertRegex(a["amounts"]["todo"], r"O 1s near 537\.\d eV\.$")
+        self.assertRegex(a["species"]["todo"], r"^Refit O 1s Scan 2 near 52\d\.\d eV and O 1s near 537\.\d eV\.$")
+
     def test_missing_signal_absorbs_the_residual(self):
         true = {"Al 2p A": (74.0, 1.4, 2000), "X": (78.5, 1.4, 2000)}
         a = self.ask({**self.clean(), "Al 2p": spectrum(68, 84, true, {"Al 2p A": true["Al 2p A"]})}, survey(self.COMMON + [(74.0, 2, 2000)]))

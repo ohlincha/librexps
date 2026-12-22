@@ -122,7 +122,7 @@ class Survey:
 
 def tens(lo, hi):
     """a share as it is said: outward to whole tens of a percent"""
-    return math.floor(10 * lo + 1e-9) * 10, math.ceil(10 * min(hi, 1.0) - 1e-9) * 10
+    return math.floor(10 * min(lo, 1.0) + 1e-9) * 10, math.ceil(10 * min(hi, 1.0) - 1e-9) * 10
 
 
 def amount_range(lo, hi):
@@ -354,14 +354,14 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
                 small = e is not None and e < 1
                 row(orb, "check", "Not in the percentages: a clear peak that was not fitted" + (", less than 1 at.%." if small else "."), full(f), t, e if e is not None else 2.0, f"{orb} holds a clear peak that was not fitted.", f"fit {orb}")
                 lines.setdefault(line, []).append((2, "check", "A clear peak here was not fitted.", full(f), t, "a peak was not fitted in {}"))
-                refit.append((0, orb))
+                refit.append((0, where))
                 continue
             p, be = float(what.split(" %")[0]), re.search(r"\(at (-?[\d.]+) eV", what).group(1)
             big = p >= 25
             row(orb, "no" if big else "check", ("Do not use: " if big else "Check: ") + f"{p:.0f} % of the signal is not in the fit; too low if that is {orb.split()[0]}.", full(f), t,
                 net * p / (100 - p) if p < 100 else 100.0, f"{p:.0f} % of the {orb} signal is not in the fit.", f"refit {orb} near {be} eV")
             lines.setdefault(line, []).append((2, "check", f"{p:.0f} % of the signal is not in the fit, near {be} eV.", full(f), t, "signal is missing from the fit of {}"))
-            refit.append((0, f"{orb} near {be} eV"))
+            refit.append((0, f"{where} near {be} eV"))   # a repeat keeps its name
         elif t == "edge":
             nm = re.match(r"Component (.*) peaks at the edge", what).group(1)
             c = next((q for q in comps if q["name"] == nm), None)
@@ -372,7 +372,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
                 row(orb, "no" if sh > 0.25 else "check", ("Do not use: " if sh > 0.25 else "Check: ") + f"{100 * sh:.0f} % of it is a peak at the edge of the window.", full(f), t,
                     net * sh, f"{100 * sh:.0f} % of {orb} is a peak at the edge of the measured window.", f"refit {orb} without the peak at the edge")
             lines.setdefault(line, []).append((3, "check", "One peak sits at the edge of the measured window.", full(f), t, "a peak sits at the edge of the window in {}"))
-            refit.append((1, orb))
+            refit.append((1, where))
         elif t == "notchecked":
             row(orb, "check", "Not checked: this line could not be read.", full(f), t, 1.0, f"{orb} could not be checked.", f"export {orb} again")
             lines.setdefault(line, []).append((0, "check", "Not checked: this line could not be read.", full(f), t, "no check was possible in {}"))
@@ -386,7 +386,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
             if err > 10:
                 row(orb, "check", f"Check: weak signal, ±{err:.0f} %.", full(f), t, net * err / 100, f"{orb} is weak (±{err:.0f} %).", f"count longer on {orb}")
             lines.setdefault(line, []).append((6, "check", "Weak signal: the fit follows the noise.", full(f), t, "the signal is too weak to split into species in {}"))
-        elif t == "detection":
+        elif t == "detection" and not repeat:
             row(orb, "ok", "", full(f), t)
             if rows[orb]["level"] == "ok":
                 rows[orb].update(text="Not found: no peak above the noise.", topic=t)
@@ -399,7 +399,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
             head = what.split("\n")[0].split(".")[0]
             lines.setdefault(line, []).append((5, "check", f"{head}.", full(f), t, ("too many components" if t == "components" else "doublets fitted wrongly") + " in {}"))
             if line not in hit:
-                refit.append((2, orb))
+                refit.append((2, where))
         elif t == "residual":
             lines.setdefault(line, []).append((7, "check", "The fit does not follow the data.", full(f), t, "the fit does not follow the data in {}"))
         elif t == "empty":
@@ -509,6 +509,10 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
     for r in bad:
         l = r["todo"][len("measure "):-len(" too")]
         if r["todo"].startswith("measure ") and l not in miss:
+            miss.append(l)
+    for m in marks:   # a line shows its worst mark only: every overlap that is not measured needs its scan
+        l = m["element"] + " 2p"
+        if m["place"] == "band" and m["element"] in SIGMA and areas.get(l, 0) <= 0 and l not in miss:
             miss.append(l)
     first = {}
     for _, q in sorted(refit):

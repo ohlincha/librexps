@@ -120,7 +120,7 @@ struct Survey {
 };
 
 QPair<int, int> tens(double lo, double hi) {   // a share as it is said: outward to whole tens of a percent
-    return {int(std::floor(10 * lo + 1e-9)) * 10, int(std::ceil(10 * std::min(hi, 1.0) - 1e-9)) * 10};
+    return {int(std::floor(10 * std::min(lo, 1.0) + 1e-9)) * 10, int(std::ceil(10 * std::min(hi, 1.0) - 1e-9)) * 10};
 }
 S amountRange(double lo, double hi) {
     auto f = [hi](double v) { return hi >= 9.95 ? f0(v) : f1(v); };
@@ -399,7 +399,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
                 }
                 row(orb, C, S("Not in the percentages: a clear peak that was not fitted") + (known && e < 1 ? ", less than 1 at.%." : "."), d, t, e, orb + " holds a clear peak that was not fitted.", "fit " + orb);
                 lines[line] << Q{2, C, "A clear peak here was not fitted.", d, t, "a peak was not fitted in {}"};
-                refit << qMakePair(0, orb);
+                refit << qMakePair(0, f.where);
                 continue;
             }
             const double p = f.what.section(" %", 0, 0).toDouble();
@@ -408,7 +408,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
             row(orb, big ? N : C, (big ? "Do not use: " : "Check: ") + f0(p) + " % of the signal is not in the fit; too low if that is " + el0(orb) + ".", d, t, p < 100 ? net * p / (100 - p) : 100,
                 f0(p) + " % of the " + orb + " signal is not in the fit.", "refit " + orb + " near " + be + " eV");
             lines[line] << Q{2, C, f0(p) + " % of the signal is not in the fit, near " + be + " eV.", d, t, "signal is missing from the fit of {}"};
-            refit << qMakePair(0, orb + " near " + be + " eV");
+            refit << qMakePair(0, f.where + " near " + be + " eV");
         } else if (t == "edge") {
             const S nm = edgeRx.match(f.what).captured(1);
             double whole = 0, own = 0;
@@ -420,7 +420,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
                 row(orb, sh > 0.25 ? N : C, (sh > 0.25 ? "Do not use: " : "Check: ") + f0(100 * sh) + " % of it is a peak at the edge of the window.", d, t, net * sh,
                     f0(100 * sh) + " % of " + orb + " is a peak at the edge of the measured window.", "refit " + orb + " without the peak at the edge");
             lines[line] << Q{3, C, "One peak sits at the edge of the measured window.", d, t, "a peak sits at the edge of the window in {}"};
-            refit << qMakePair(1, orb);
+            refit << qMakePair(1, f.where);
         } else if (t == "notchecked") {
             row(orb, C, "Not checked: this line could not be read.", d, t, 1, orb + " could not be checked.", "export " + orb + " again");
             lines[line] << Q{0, C, "Not checked: this line could not be read.", d, t, "no check was possible in {}"};
@@ -433,7 +433,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
             const double err = errRx.match(f.what).captured(1).toDouble();
             if (err > 10) row(orb, C, "Check: weak signal, ±" + f0(err) + " %.", d, t, net * err / 100, orb + " is weak (±" + f0(err) + " %).", "count longer on " + orb);
             lines[line] << Q{6, C, "Weak signal: the fit follows the noise.", d, t, "the signal is too weak to split into species in {}"};
-        } else if (t == "detection") {
+        } else if (t == "detection" && !repeat) {
             row(orb, Level::Ok, S(), d, t);
             if (rows[orb].level == Level::Ok) rows[orb].text = "Not found: no peak above the noise.", rows[orb].topic = t;
         } else if (t == "cu") {
@@ -442,7 +442,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
             lines[line] << Q{4, C, "Probably not Cu²⁺: its satellites are missing.", d, t, "Cu²⁺ is not supported: no satellites in {}"};
         } else if (t == "components" || t == "doublets") {
             lines[line] << Q{5, C, f.what.section('\n', 0, 0).section('.', 0, 0) + ".", d, t, t == "components" ? "too many components in {}" : "doublets fitted wrongly in {}"};
-            if (!hit.contains(line)) refit << qMakePair(2, orb);
+            if (!hit.contains(line)) refit << qMakePair(2, f.where);
         } else if (t == "residual") lines[line] << Q{7, C, "The fit does not follow the data.", d, t, "the fit does not follow the data in {}"};
         else if (t == "empty") lines[line] << Q{9, C, "Some components hold no signal.", d, t, "some components are empty in {}"};
         else if (t == "table") {
@@ -580,6 +580,8 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
     // what to do, under the answer it repairs: an overlap spoils the amounts, charging the species
     QStringList miss, refitLines, refitAt;
     for (const TotalRow &r : bad) if (r.todo.startsWith("measure ") && !miss.contains(strip(r.todo))) miss << strip(r.todo);
+    for (const Mark &m : marks)   // a line shows its worst mark only: every overlap that is not measured needs its scan
+        if (const S l = m.element + " 2p"; m.place == "band" && sigmas().contains(m.element) && !(areas.value(l) > 0) && !miss.contains(l)) miss << l;
     std::sort(refit.begin(), refit.end());
     for (const auto &r : refit) {
         const S l = r.second.section(" near ", 0, 0);
