@@ -30,7 +30,7 @@ protected:
 private:
     QDialog *help_ = nullptr;
     QTextBrowser *helpText_ = nullptr;
-    void check();             // all checks on what is open
+    QStringList check();   // what could not be read             // all checks on what is open
     void showSample(int k);   // its regions as tabs
     void showRegion(int k);
     void clearAll();

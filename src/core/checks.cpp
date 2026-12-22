@@ -148,8 +148,7 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
                 QStringLiteral("Component %1 peaks at the edge of the fitted window (%2 eV): its position and area are set by the window, not by the data.").arg(c.name, f1(c.centre)),
                 QStringLiteral("Remove it or widen the measured window."), QStringLiteral("The data do not show this peak; the fit placed it where the measured window ends. Its position and area are invented by the fit, so any species or amount taken from it is not real."), QStringLiteral("edge"));
     QStringList why;   // all that makes the split into species unreliable: one finding
-    if (comps.size() > 6) why << QStringLiteral("%1 components, so many different fits match equally well").arg(comps.size());
-    const bool many = !why.isEmpty();
+    const bool many = comps.size() > 6;
     bool lone = false;
     QStringList orbs;   // the lines whose doublets are wrong (K 2p in a C 1s window)
     const auto ds = doubletPairs(comps, base(r.name));
@@ -167,7 +166,7 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
             if (lo + r.step <= comps[a].centre + d.split && comps[a].centre + d.split <= hi - r.step)
                 lone = true, orbs << it.key(), why << QStringLiteral("%1 has no spin-orbit partner, though %2 eV is in the window").arg(comps[a].name, f1(comps[a].centre + d.split));
     }
-    if (!why.isEmpty()) {
+    if (many || !why.isEmpty()) {
         static const QSet<QString> states{QStringLiteral("Cu 2p"), QStringLiteral("Fe 2p"), QStringLiteral("Ni 2p"), QStringLiteral("Mn 2p"),
                                           QStringLiteral("Co 2p"), QStringLiteral("V 2p"), QStringLiteral("Ti 2p"), QStringLiteral("Nb 3d")};
         orbs.removeDuplicates();
@@ -175,12 +174,18 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
         const bool off = lone || std::any_of(out.cbegin(), out.cend(), [&](const Finding &f) {
             return f.where == r.name && f.level != Finding::Note && (f.topic == QLatin1String("unfitted") || f.topic == QLatin1String("edge")); });
         add(out, Finding::Warning, r.name,
-            QStringLiteral("The split of %1 into species is not reliable.\n%2; the species and their shares%3 are likely to be incorrect.\nReason: %4.")
-                .arg(line, off ? QStringLiteral("The total of this line may be off too, since signal is missing from the fit") : QStringLiteral("The total of this line is likely to be correct"),
-                     states.contains(line) ? QStringLiteral(", and so the oxidation states,") : QString(), why.join(QStringLiteral("; "))),
+            // the cause first, in the Help section's words
+            QStringLiteral("%1\n%2%3; the species and their shares%4 are likely to be incorrect.%5")
+                .arg(!many ? QStringLiteral("Doublets fitted wrongly.") : why.isEmpty() ? QStringLiteral("Too many components (%1).").arg(comps.size())
+                                                                                        : QStringLiteral("Too many components (%1), and doublets fitted wrongly.").arg(comps.size()),
+                     many ? QStringLiteral("Many different fits match equally well, so the split of %1 into species is not reliable. ").arg(line)
+                          : QStringLiteral("The split of %1 into species is not reliable. ").arg(line),
+                     off ? QStringLiteral("The total of this line may be off too, since signal is missing from the fit") : QStringLiteral("The total of this line is likely to be correct"),
+                     states.contains(line) ? QStringLiteral(", and so the oxidation states,") : QString(),
+                     why.isEmpty() ? QString() : QStringLiteral("\nDoublets: %1.").arg(why.join(QStringLiteral("; ")))),
             orbs.isEmpty() ? QStringLiteral("Refit with the fewest components the residual needs.")
                            : QStringLiteral("Refit: give every doublet its fixed spacing and area ratio, and use the fewest components the residual needs."), QString(),
-            many && why.size() == 1 ? QStringLiteral("components") : QStringLiteral("doublets"));
+            many ? QStringLiteral("components") : QStringLiteral("doublets"));
     }
     if (base(r.name) == QLatin1String("Cu 2p") && lo <= 940 && hi >= 946) {
         double sat = 0, var = 0;
@@ -260,7 +265,18 @@ void ladders(const QMap<QString, QVector<Component>> &fit, const QStringList &to
         }
         if (!pairs.isEmpty()) copies << h + QStringLiteral(": ") + pairs.join(QStringLiteral("; "));
     }
-    if (bestL >= 3 && beyondCO)
+    // too many components or doublets off in a laddered line: the extra peaks are in the spectrum, a refit does not help
+    const bool sure = bestL >= 3 && beyondCO;
+    for (Finding &f : out) {
+        if (!bestHit.contains(f.where) || (f.topic != QLatin1String("components") && f.topic != QLatin1String("doublets"))) continue;
+        if (sure) {
+            if (f.topic == QLatin1String("components"))
+                f.what.insert(f.what.indexOf(QLatin1Char('\n')), QStringLiteral(" Laddering is the likely cause: the fit needs extra components to follow the extra peaks."));
+            f.todo = QStringLiteral("Remeasure with the charge neutraliser first (see the laddering finding). Refitting this spectrum will not make the species reliable.");
+        } else
+            f.todo += QStringLiteral(" If the spectrum really needs them all, laddering may be the cause (see the finding on it).");
+    }
+    if (sure)
         add(out, Finding::Stop, bestHit.join(QStringLiteral(", ")),
             QStringLiteral("Laddering due to charging detected. The distance between the rungs is about %1 eV.\nLaddering leads to extra peaks that are likely to be misinterpreted in terms of species. Please look up differential charging in XPS (Baer et al., J. Vac. Sci. Technol. A 38 (2020) 031204).\nElement totals are likely to be correct%2; species assignment is likely to be incorrect.")
                 .arg(f1(bestMean), totalsOff.isEmpty() ? QString() : QStringLiteral(", except where another finding says otherwise (%1)").arg(totalsOff.join(QStringLiteral(", ")))),

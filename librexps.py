@@ -335,7 +335,7 @@ def check_region(r, out):
             out.append(("Stop", r.name, f"Component {c['name']} peaks at the edge of the fitted window ({c['centre']:.1f} eV): "
                         "its position and area are set by the window, not by the data.",
                         "Remove it or widen the measured window."))
-    why = [f"{len(comps)} components, so many different fits match equally well"] if len(comps) > 6 else []
+    why, many = [], len(comps) > 6
     orbs, alone = set(), False   # the lines whose doublets are wrong (K 2p in a C 1s window)
     for orb, (pairs, lone) in doublets(comps, base(r.name)).items():
         d = DOUBLETS[orb]
@@ -351,16 +351,21 @@ def check_region(r, out):
                 orbs.add(orb)
                 alone = True
                 why.append(f"{a['name']} has no spin-orbit partner, though {a['centre'] + d[0]:.1f} eV is in the window")
-    if why:
+    if many or why:
         line = next(iter(orbs)) if len(comps) <= 6 and len(orbs) == 1 else base(r.name)
         states = line in ("Cu 2p", "Fe 2p", "Ni 2p", "Mn 2p", "Co 2p", "V 2p", "Ti 2p", "Nb 3d")
         off = alone or any(w == r.name and level != "Note" and ("is not fitted (at" in what or "at the edge of the fitted window" in what)
                            for level, w, what, _ in out)
         total = ("The total of this line may be off too, since signal is missing from the fit" if off
                  else "The total of this line is likely to be correct")
-        out.append(("Warning", r.name, f"The split of {line} into species is not reliable.\n"
-                    f"{total}; the species and their shares{', and so the oxidation states,' if states else ''} "
-                    f"are likely to be incorrect.\nReason: {'; '.join(why)}.",
+        # the cause first, in the Help section's words
+        head = ("Doublets fitted wrongly." if not many else f"Too many components ({len(comps)})."
+                if not why else f"Too many components ({len(comps)}), and doublets fitted wrongly.")
+        split = f"split of {line} into species is not reliable. "
+        out.append(("Warning", r.name, head + "\n"
+                    + (f"Many different fits match equally well, so the {split}" if many else f"The {split}")
+                    + f"{total}; the species and their shares{', and so the oxidation states,' if states else ''} "
+                    f"are likely to be incorrect." + (f"\nDoublets: {'; '.join(why)}." if why else ""),
                     "Refit: give every doublet its fixed spacing and area ratio, and use the fewest components the residual needs."
                     if orbs else "Refit with the fewest components the residual needs."))
     if base(r.name) in SATELLITE_REGIONS:
@@ -398,7 +403,21 @@ def ladders(fit, out):
     if not cands:
         return
     nl, nh, beyond, hit, mean = max(cands, key=lambda c: c[:2])
-    if nl >= 3 and beyond:   # equal steps are common chemistry in C 1s and O 1s (C-C, C-O, C=O)
+    # too many components or doublets off in a laddered line: the extra peaks are in the spectrum, a refit does not help
+    sure = nl >= 3 and beyond
+    for i, (level, where, what, todo) in enumerate(out):
+        many = what.startswith("Too many components")
+        if where not in hit or not (many or what.startswith("Doublets fitted wrongly")):
+            continue
+        if sure:
+            if many:
+                what = what.replace("\n", " Laddering is the likely cause: the fit needs extra components to follow the extra peaks.\n", 1)
+            todo = ("Remeasure with the charge neutraliser first (see the laddering finding). "
+                    "Refitting this spectrum will not make the species reliable.")
+        else:
+            todo += " If the spectrum really needs them all, laddering may be the cause (see the finding on it)."
+        out[i] = (level, where, what, todo)
+    if sure:   # equal steps are common chemistry in C 1s and O 1s (C-C, C-O, C=O)
         off = totals_off(out)
         out.append(("Stop", ", ".join(sorted(hit)), f"Laddering due to charging detected. The distance between the rungs is about {mean:.1f} eV.\n"
                     "Laddering leads to extra peaks that are likely to be misinterpreted in terms of species. "

@@ -269,12 +269,66 @@ void MainWindow::openFiles(const QStringList &paths) {
         const QFileInfo fi(p);
         QSettings().setValue("dir", fi.isDir() ? fi.filePath() : fi.path());
     }
-    paths_ << xps::expandPaths(paths);
-    paths_.removeDuplicates();
-    check();
+    QStringList refused, fresh, notes;   // everything that was not opened is named, never dropped silently
+    for (const QString &p : paths) {
+        const QStringList found = xps::expandPaths({p});
+        if (found.isEmpty()) refused << p;
+        fresh << found;
+    }
+    QStringList tables;
+    // a results table by itself: the samples it lists, from the fit files beside it
+    const QStringList opened = fresh;
+    for (const QString &p : opened) {
+        const auto table = p.endsWith(QLatin1String(".xlsx"), Qt::CaseInsensitive) ? xps::loadSummary(p) : QMap<QString, xps::TableEntry>();
+        if (table.isEmpty()) continue;
+        tables << p;
+        QStringList have, missing;
+        for (const QString &name : table.keys()) {
+            QString fit;
+            for (const QFileInfo &x : QFileInfo(p).dir().entryInfoList({QStringLiteral("*.xlsx")}, QDir::Files))
+                if (!x.fileName().startsWith(QLatin1String("~$")) && x.absoluteFilePath() != QFileInfo(p).absoluteFilePath() && xps::tableMatches(name, x.completeBaseName()))
+                    fit = x.absoluteFilePath();
+            if (fit.isEmpty() && std::any_of(samples_.cbegin(), samples_.cend(), [&](const xps::Sample &q) { return xps::tableMatches(name, q.name); })) continue;
+            fit.isEmpty() ? missing << name : have << name;
+            if (!fit.isEmpty()) fresh << fit;
+        }
+        if (!missing.isEmpty())
+            notes << QStringLiteral("%1 is a table of results. %2\nNo fit file beside it for: %3. Open those files too, and they are compared with the table.")
+                         .arg(QFileInfo(p).fileName(), have.isEmpty() ? QString() : QStringLiteral("Opened with its fit file: %1.").arg(have.join(QStringLiteral(", "))), missing.join(QStringLiteral(", ")));
+    }
+    if (!fresh.isEmpty()) {   // (nothing new: what is shown stays)
+        paths_ << fresh;
+        paths_.removeDuplicates();
+        const QStringList errors = check();
+        for (const QString &e : errors)   // only for the files opened now; the status line has them all
+            if (std::any_of(fresh.cbegin(), fresh.cend(), [&](const QString &f) { return e.startsWith(QFileInfo(f).fileName()); })) notes << QStringLiteral("Not read: %1").arg(e);
+        for (const QString &f : opened) {   // opened, but nothing of it is shown and no reason was given
+            const bool shown = tables.contains(f) || std::any_of(samples_.cbegin(), samples_.cend(), [&](const xps::Sample &q) {
+                return std::any_of(q.regions.cbegin(), q.regions.cend(), [&](const xps::Region &r) { return r.path == f; }) || q.file == QFileInfo(f).fileName(); });
+            if (shown || std::any_of(errors.cbegin(), errors.cend(), [&](const QString &e) { return e.startsWith(QFileInfo(f).fileName()); })) continue;
+            refused << f;
+            paths_.removeAll(f);
+        }
+        // show what was just opened, not the sample that was open before
+        for (int k = 0; k < samples_.size(); ++k)
+            if (std::any_of(samples_[k].regions.cbegin(), samples_[k].regions.cend(), [&](const xps::Region &r) { return fresh.contains(r.path); })) {
+                sample_->setCurrentIndex(k);
+                break;
+            }
+    }
+    if (!refused.isEmpty()) {
+        QStringList names;
+        bool origin = false;
+        for (const QString &f : refused) names << QFileInfo(f).fileName(), origin |= QFileInfo(f).suffix().startsWith(QLatin1String("opj"), Qt::CaseInsensitive);
+        notes << QStringLiteral("LibreXPS cannot read:\n%1\n\n%2")
+                     .arg(names.mid(0, 8).join(QLatin1Char('\n')) + (names.size() > 8 ? QStringLiteral("\n… and %1 more").arg(names.size() - 8) : QString()),
+                          origin ? QStringLiteral("These are Origin projects. Open the facility's Excel file with the same fits (.xlsx), or save the sheets from Origin as Excel or text.")
+                                 : QStringLiteral("It reads the facility's Excel files with the fits (.xlsx) and text exports with Binding energy, Spectrum and Background."));
+    }
+    if (!notes.isEmpty()) QMessageBox::information(this, QStringLiteral("Not everything was opened"), notes.join(QStringLiteral("\n\n")));
 }
 
-void MainWindow::check() {
+QStringList MainWindow::check() {
     QStringList errors;
     samples_ = xps::loadSamples(paths_, &errors);
     // the at.% table is usually a workbook of its own next to the fit files: look for it there too
@@ -318,6 +372,7 @@ void MainWindow::check() {
                                                    errors.isEmpty() ? QString() : QStringLiteral(" · not read: ") + errors.join(QStringLiteral("; "))));
     showSample(samples_.isEmpty() ? -1 : 0);
     showMode();
+    return errors;
 }
 
 void MainWindow::showSample(int k) {
