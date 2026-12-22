@@ -58,9 +58,9 @@ C++17 and Qt 6:
 
 `librexps.py` is the original Python engine. It is kept as the reference for the tests.
 
-Latest release: [v0.1.4](https://github.com/ohlincha/librexps/releases/tag/v0.1.4): installers for Windows, macOS and Linux (.deb; also in the APT repository).
+Latest release: [v0.1.5](https://github.com/ohlincha/librexps/releases/tag/v0.1.5) (RELEASE-DATE): installers for Windows, macOS and Linux (.deb; also in the APT repository).
 
-Next: 0.1.5 (not released yet): two answers per sample (amounts, species), each with what to do, and every warning at the peak or number it concerns.
+New in 0.1.5: two answers per sample (amounts, species), each with what to do; every warning at the peak or number it concerns; a Details page; surveys in text exports are used; files that cannot be opened are named.
 
 Status: tested on synthetic spectra and fit files.
 
