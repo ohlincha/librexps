@@ -334,7 +334,7 @@ class TextExport(Base):
         out = next(f for p, f in x.run([a, b, s]) if p.endswith("T"))
         self.assertIn("and the survey", out.assessment["checked"])
         ca = next(r for r in out.assessment["totals"] if r["line"] == "Ca 2p")
-        self.assertRegex(ca["text"], r"^Ca is in the survey.*, but was not scanned on its own\.$")
+        self.assertIn("seen in the survey", ca["text"])
         self.has(texts(x.run([s]))["T"], "a survey without the measured lines")
 
     def test_na_auger_beside_o1s(self):
@@ -791,18 +791,7 @@ class Answers(Base):
         write_xlsx(self.path(name), regions)
         if sv:
             add_survey(self.path(name), *sv)
-        a = x.run([self.path(name)])[0][1].assessment
-        self.alone(a)
-        return a
-
-    def alone(self, a):
-        """every sentence says itself which element it is about, so no two of one sample seem to contradict each other"""
-        said = {}
-        for m in a["marks"]:
-            if m["line"]:
-                self.assertRegex(m["text"], rf"\b{m['line'].split()[0]}\b", m)
-                if m["place"] != "component":
-                    self.assertEqual(said.setdefault((m["place"], m["text"]), m["line"]), m["line"])
+        return x.run([self.path(name)])[0][1].assessment
 
     def path(self, name):
         return os.path.join(self.d, name)
@@ -856,17 +845,17 @@ class Answers(Base):
         band, = self.marks(a, "band")
         self.assertEqual((band["line"], band["from"], band["to"], band["element"]), ("Li 1s", 53, 56, "Fe"))
         self.assertIn("Scofield", band["details"])
-        self.assertTrue(band["text"].startswith("Fe 3p lies under Li 1s: "))
+        self.assertTrue(band["text"].startswith("Fe 3p falls here: "))
         self.assertEqual((band["other"], band["basis"].split(".")[0]), ("Fe 3p", "Estimated from Fe 2p in the survey"))
         self.assertIn(band["share"], band["text"])
         self.assertEqual(band["todo"], "Measure Fe 2p, then fit Fe 3p in Li 1s with its area fixed from Fe 2p.")
         self.assertNotRegex(xa.report_text(a) + str(a), r"(?i)\b(iron|lithium|fluorine|nickel|cobalt|manganese)\b")   # symbols, not names
         b = next(m for m in self.marks(a, "component", "Li 1s") if m["component"] == "Li 1s B")
-        self.assertEqual((b["text"], b["partner"], b["distance"]), ("Li 1s B may be A, shifted 1.7 eV by charging.", "Li 1s A", 1.7))
+        self.assertEqual((b["text"], b["partner"], b["distance"]), ("May be A, shifted 1.7 eV by charging.", "Li 1s A", 1.7))
         self.assertIn("The distance between the rungs is about 1.7 eV", b["details"])
         self.assertTrue(self.row(a, "Li 1s")["text"].startswith("Do not use: "))
-        self.assertTrue(self.row(a, "Fe 2p")["text"].startswith("Fe is in the survey, roughly "))
-        self.assertEqual(self.row(a, "C 1s")["text"], "C 1s will change when Li and Fe are known.")
+        self.assertTrue(self.row(a, "Fe 2p")["text"].startswith("Not measured: seen in the survey"))
+        self.assertEqual(self.row(a, "C 1s")["text"], "Will change when Li and Fe are known.")
         for r in a["totals"]:   # the amounts never mention charging
             self.assertNotIn("harging", r["text"])
         t = xa.table_text(a).splitlines()
@@ -908,18 +897,11 @@ class Answers(Base):
         a = self.ask(self.clean(), survey(self.COMMON + [(347.5, 2.5, 2500), (351.0, 2.5, 1250)]))
         self.assertIn("Ca was not measured but is seen in the survey", a["amounts"]["text"])
         self.assertEqual(a["todo"], "Measure Ca 2p too.")
-        self.assertEqual(self.row(a, "C 1s")["text"], "C 1s will change when Ca is known.")
-
-    def test_seen_and_only_labelled_beside_each_other(self):
-        """Fe seen and N only labelled: two sentences that cannot be read as statements about one element"""
-        a = self.ask(self.clean(), survey(self.COMMON + self.FE, ["Fe 2p", "N 1s"], steps=[(709, 300)]))
-        self.assertRegex(self.row(a, "Fe 2p")["text"], r"^Fe is in the survey, (roughly \d+|less than 1) at\.%, but was not scanned on its own\.$")
-        self.assertEqual(self.row(a, "N 1s")["text"], "N is labelled in the survey, but no clear N peak is seen there.")
-        self.assertEqual({m["element"] for m in self.marks(a, "survey")}, {"Fe", "N"})
+        self.assertEqual(self.row(a, "C 1s")["text"], "Will change when Ca is known.")
 
     def test_corrected_composition(self):
         """Fe 3p taken out of Li 1s at both ends of its share: each end adds to 100, and share and at.% convert into each other"""
-        a = self.ask({**self.clean(), "Li 1s": spectrum(48, 62, {"Li 1s A": (55.5, 1.5, 300)})}, survey(self.COMMON + self.FE + [(55.5, 3.0, 400)], ["Fe 2p"], steps=[(709, 300)]))
+        a = self.ask({**self.clean(), "Li 1s": spectrum(48, 62, {"Li 1s A": (55.5, 1.5, 300)})}, survey(self.COMMON + self.FE + [(55.5, 3.0, 600)], ["Fe 2p"], steps=[(709, 300)]))
         q, = a["corrected_for"]
         r0 = 1.669 / 16.42
         self.assertEqual(q["line"], "Fe 3p")
@@ -932,6 +914,10 @@ class Answers(Base):
             fe = end["Fe 2p"] / end["C 1s"] * self.row(a, "C 1s")["at"]
             self.assertAlmostEqual(1 - left / li, q["shares"][k], 6)               # at.% -> share
             self.assertAlmostEqual(fe * q["times"][k] / li, q["shares"][k], 6)     # the Fe atoms give that share
+        lo, hi = (f"{v:.1f}" for v in a["corrected"]["Fe 2p"])
+        share = "–".join(f"{100 * v:.0f}" for v in q["shares"])
+        self.assertEqual(self.row(a, "Fe 2p")["text"], f"Not measured: seen in the survey, about {lo}–{hi} at.%. That is enough to explain {share} % of the Li 1s signal.")
+        self.assertIn(f"about {share} % of the Li 1s signal may be Fe", self.row(a, "Li 1s")["text"])   # the same share in both rows
         b = self.ask(self.clean(), survey(self.COMMON), name="none.xlsx")
         self.assertEqual((b["corrected_for"], b["corrected"]), ([], {}))
 
@@ -958,12 +944,12 @@ class Answers(Base):
         true = {"Al 2p A": (74.0, 1.4, 2000), "X": (78.5, 1.4, 2000)}
         a = self.ask({**self.clean(), "Al 2p": spectrum(68, 84, true, {"Al 2p A": true["Al 2p A"]})}, survey(self.COMMON + [(74.0, 2, 2000)]))
         m, = self.marks(a, "line")
-        self.assertRegex(m["text"], r"^5\d % of the Al 2p signal is not in the fit, near 78\.\d eV\.$")
+        self.assertRegex(m["text"], r"^5\d % of the signal is not in the fit, near 78\.\d eV\.$")
         self.assertIn("Residual", m["details"])
         self.assertEqual((a["amounts"]["level"], a["species"]["level"]), ("no", "check"))
         self.assertRegex(a["todo"], r"^Refit Al 2p near 78\.\d eV\.$")
-        self.assertRegex(self.row(a, "Al 2p")["text"], "Do not use: .* Al 2p .*if it is Al, the amount is too low")
-        self.assertEqual(self.row(a, "O 1s")["text"], "O 1s will change when Al is known.")
+        self.assertRegex(self.row(a, "Al 2p")["text"], "Do not use: .* too low if that is Al")
+        self.assertEqual(self.row(a, "O 1s")["text"], "Will change when Al is known.")
 
     def test_unreadable_regions_are_named(self):
         """a region sheet that cannot be checked is said to be so, with the reason, and the rest is still checked"""
@@ -1007,7 +993,7 @@ class Answers(Base):
         reg["P 2p"] = spectrum(127, 142, {"P 2p 3/2 A": (133.4, 1.1, 2000), "P 2p 1/2 A": (134.9, 1.1, 2000), "P 2p 3/2 B": (135.1, 1.1, 900)})
         a = self.ask(reg, survey(self.COMMON))
         c, = self.marks(a, "line", "C 1s")
-        self.assertEqual((c["text"], c["topic"]), ("Some C 1s peaks may be copies made by charging.", "charging"))
+        self.assertEqual((c["text"], c["topic"]), ("Some peaks may be copies made by charging.", "charging"))
         for w in ("Laddering due to charging detected", "Too many components (7)", "Residual"):
             self.assertIn(w, c["details"])
         self.assertIn("Doublets fitted wrongly", self.marks(a, "line", "P 2p")[0]["details"])

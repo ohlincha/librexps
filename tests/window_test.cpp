@@ -124,7 +124,7 @@ int main(int argc, char **argv) {
         emit unread->linkActivated("all:");
         CHECK(unread->text().contains("text.docx") && unread->text().contains("note.txt") && unread->text().contains("picture4.png"));
     }
-    CHECK(w3.findChild<QTabBar *>()->count() == 2);
+    CHECK(w3.findChild<QTabBar *>()->count() == 3);
     w3.openFiles({dir + "/clean.xlsx"});   // the next opening: its own list
     CHECK(unread && !unread->isVisible());
     // the answers table: the narrow columns narrow, the sentence wide
