@@ -121,11 +121,11 @@ struct Survey {
 };
 
 // the signal the fit leaves out: all of it relative to the fitted area, and what of it lies where another line falls
-struct Gap { double whole = 1, all = 0, here = 0, away = 0, beHere = NAN, beAway = NAN; };   // away: the largest piece elsewhere
+struct Gap { double own = 0, whole = 1, all = 0, here = 0, away = 0, beHere = NAN, beAway = NAN; };   // own: the fitted area (transmission taken out); away: the largest piece elsewhere
 Gap gapOf(const Region &r, const QVector<Component> &comps, const Band &b) {
     Gap g;
     double own = 0, top = 0;
-    for (const Component &c : comps) own += c.area;
+    for (const Component &c : comps) own += c.area, g.own += c.areaT;
     if (!(own > 0)) return g;
     for (const auto &l : r.lumps()) {
         const double a = l.area / own;
@@ -160,6 +160,13 @@ S sentence(const QStringList &steps) { return steps.isEmpty() ? S() : cap(steps.
 S withTodo(const Answer &w) { return w.text + (w.todo.isEmpty() ? S() : " " + w.todo); }
 S strip(const S &t) { S r = t.mid(8); if (r.endsWith(" too")) r.chop(4); return r; }   // "measure Fe 2p too" -> "Fe 2p"
 }  // namespace
+
+bool fitAbove(const Region &r) {   // where the fit lies above the data: farther than the noise explains (as reduced chi2, over 4)?
+    double sum = 0;
+    int n = 0;
+    for (int i : r.fitted()) if (r.env[i] > r.spec[i]) sum += (r.env[i] - r.spec[i]) * (r.env[i] - r.spec[i]) / (r.sigma(i) * r.sigma(i)), ++n;
+    return n >= 5 && sum / n > 4;
+}
 
 Assessment assess(const Sample &smp, const TableMatch &table) {
     Assessment A;
@@ -276,7 +283,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
     present.subtract(none);
     struct Taken { S el, other, main, line; double s[2], t[2], whole; bool counts; };
     QVector<Taken> taken;   // the shares of the line's signal at the two ends, the 3p signal per atom relative to the line's at each, and the line's whole signal relative to the fitted
-    QMap<S, QPair<const Band *, double>> under;   // line -> the 3p line in it and its largest share: signal missing there is explained by it
+    QMap<S, QPair<const Band *, double>> under;   // line -> the 3p line in it and its largest area: signal missing there is explained by it
     for (const S &el : labelled.keys()) present << el;
     for (auto it = seen.cbegin(); it != seen.cend(); ++it) if (it.value().how != Label) present << it.key();
     for (const Band &b : bands) {
@@ -294,12 +301,17 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
         const bool al = line == "Al 2p";   // here the other line lies beside the peak, where a fit leaves it out
         const Gap gap = al ? gapOf(*r, fit[line], b) : Gap();
         bool share = false;
-        double s0 = 0, s1 = 0, r0 = 0, r1 = 0;
+        double s0 = 0, s1 = 0, r0 = 0, r1 = 0, full = areas.value(main);
+        if (el == "Cu") {   // a scan or fit of one peak of the doublet only: the other from the cross-sections (about 932-935 and 952-955 eV)
+            bool main3 = false, main1 = false;
+            for (const Region &q : first) for (const Component &c : fit[q.name]) if (orbitalOf(c.name, q.name) == main && c.area > 0) (c.centre < 947 ? main3 : main1) = true;
+            if (main3 != main1) full *= (8.66 + 16.73) / (main3 ? 16.73 : 8.66);
+        }
         S how;
         if (known && areas.value(line) > 0) {
             const Sigma g = sigmas()[el];
             r0 = g.s3 / g.s2, r1 = r0 * std::pow((1486.6 - g.e3) / (1486.6 - g.e2), 0.75);
-            if (hasMain) share = true, s0 = r0 * areas[main] / (areas[line] * gap.whole), s1 = r1 * areas[main] / (areas[line] * gap.whole), how = "the measured " + main;
+            if (hasMain) share = true, s0 = r0 * full / (areas[line] * gap.whole), s1 = r1 * full / (areas[line] * gap.whole), how = "the measured " + main;
             else if (sv && (sf.how == Seen || sf.how == Maybe)) {
                 const Look *k = std::find_if(std::begin(looks), std::end(looks), [&](const Look &q) { return main == QLatin1String(q.line); });
                 const double a = survey->area(k->lo - 4, k->hi + k->wide).first;
@@ -326,7 +338,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
             basis = "Estimated from " + how + "." + (sf.rival.isEmpty() ? S() : " Lines of " + join(sf.rival) + " lie under " + main + " there too, which makes the highest value too high.");
             level = s1 > 0.25 ? Level::No : s1 > 0.05 ? Level::Check : Level::Ok;
             if (level == Level::No && sf.how == Maybe) level = Level::Check;
-            if (al && level != Level::Ok) under[line] = {&b, s1};
+            if (al && level != Level::Ok) under[line] = {&b, s1 * areas[line] * gap.whole};
             size = rng + " of the " + line + " signal may be " + el;
         } else {
             level = other == "Fe 3p" ? Level::No : Level::Check;
@@ -446,10 +458,10 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
             S be = atRx.match(f.what).captured(1), d = full(f);
             const Region *r = nullptr;
             for (const Region &q : smp.regions) if (!r && q.name == line) r = &q;
-            if (r && under.contains(orb)) {   // said by the overlap already; only what that line cannot explain is still missing
+            if (r && under.contains(orb) && std::none_of(comps.cbegin(), comps.cend(), [&](const Component &c) { return orbitalOf(c.name, line) == QLatin1String(under[orb].first->other); })) {   // said by the overlap already; only what that line cannot explain is still missing
                 const auto [band, most] = under[orb];
                 const Gap g = gapOf(*r, comps, *band);
-                const double left = g.here - std::min(g.here, most * g.whole);
+                const double left = g.here - std::min(g.here, g.own > 0 ? most / g.own : 0);
                 if (g.here > 0) {
                     const double rest = p * (g.all - g.here + left) / g.all;
                     if (rest <= 8) {
@@ -457,6 +469,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
                         continue;
                     }
                     p = rest, be = f1(left > g.away ? g.beHere : g.beAway);
+                    A.explained[line] = S(band->other) + " falls here too, but can explain only part of the signal that is not in the fit: " + f0(p) + " % is still missing, near " + be + " eV.";
                     d = "Without the part that " + S(band->other) + " can explain, " + f0(p) + " % of the signal is not in the fit.\n" + d;
                 }
             }
@@ -523,7 +536,8 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
         }
     }
     repeat = false;
-    for (const S &line : A.explained.keys()) {   // the misfit is the same signal
+    for (const S &line : A.explained.keys()) {   // the misfit is the same signal, unless the fit also lies above the data
+        if (std::any_of(smp.regions.cbegin(), smp.regions.cend(), [&](const Region &r) { return r.name == line && fitAbove(r); })) continue;
         lines[line].removeIf([](const Q &q) { return q.topic == "residual"; });
         if (lines[line].isEmpty()) lines.remove(line);
     }

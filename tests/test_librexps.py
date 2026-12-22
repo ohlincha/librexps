@@ -972,6 +972,24 @@ class Answers(Base):
         self.assertEqual(self.row(b, "Al 2p")["level"], "no")
         self.assertRegex(self.marks(b, "line", "Al 2p")[0]["text"], r"^\d+ % of the signal is not in the fit, near 7[67]\.\d eV\.$")
 
+    def test_cu3p_repeat_scan_and_half_a_doublet(self):
+        reg = self.al_cu(6000, tail=1000)
+        big = {"Al 2p A": (74.4, 1.6, 2000), "X": (76.8, 3.0, 9000)}   # a repeat with far more there than the measured Cu 2p can give
+        a = self.ask({**reg, "Al 2p (2)": spectrum(66, 86, big, {"Al 2p A": big["Al 2p A"]})}, survey(self.COMMON))
+        self.assertEqual(self.marks(a, "line", "Al 2p"), [])
+        self.assertRegex(self.marks(a, "line", "Al 2p (2)")[0]["text"], "is not in the fit, near 7[67]")
+        self.assertIn("can explain only part", a["explained"]["Al 2p (2)"])
+        half = spectrum(925, 945, {"Cu 2p 3/2 A": (932.7, 2.0, 6000)})   # 2p3/2 alone: two thirds of the line
+        b = self.ask({**reg, "Cu 2p": half}, survey(self.COMMON), name="b.xlsx")
+        self.assertEqual(self.marks(a, "band")[0]["share"], self.marks(b, "band")[0]["share"])
+
+    def test_cu3p_keeps_a_misfit_of_its_own(self):
+        reg = self.al_cu(6000, tail=1000)
+        be, spec, bg, comps = reg["Al 2p"]
+        reg["Al 2p"] = be, [v - peak(e, 73.0, 1.0, 900) for e, v in zip(be, spec)], bg, comps   # the fit lies above the data on the other side
+        a = self.ask(reg, survey(self.COMMON))
+        self.assertEqual(self.marks(a, "line", "Al 2p")[0]["text"], "The fit does not follow the data.")
+
     def test_cu3p_in_the_fit(self):
         a = self.ask(self.al_cu(6000, tail=1000, comp=1000), survey(self.COMMON))
         self.assertEqual((self.marks(a, "band"), a["corrected"]), ([], {}))

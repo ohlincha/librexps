@@ -53,13 +53,18 @@ class Region:
         k = self.exposure if self.exposure and self.exposure == self.exposure else 1.0
         return (max(self.spec[i], 1 / k) / k) ** 0.5
 
+    def fit_above(self):
+        """where the fit lies above the data: farther than the noise explains (as reduced chi2, over 4)? No missing signal explains that"""
+        v = [((self.env[i] - self.spec[i]) / self.sigma(i)) ** 2 for i in self.fitted if self.env[i] > self.spec[i]]
+        return len(v) >= 5 and sum(v) / len(v) > 4
+
     def lumps(self):
         """stretches where the data stay above the fit (or the background where there is no fit) beyond the
         counting noise, after smoothing over about 0.5 eV: (BE of the top, area, significance in sigma)"""
         idx = self.fitted
         res = [self.spec[i] - self.env[i] for i in idx]
         sig = [self.sigma(i) for i in idx]
-        m = max(1, round(0.25 / self.step)) if self.step else 1
+        m = max(1, int(0.25 / self.step + 0.5)) if self.step else 1
         sm = [sum(res[max(0, j - m):j + m + 1]) / len(res[max(0, j - m):j + m + 1]) for j in range(len(res))]
         out, j = [], 0
         while j < len(res):

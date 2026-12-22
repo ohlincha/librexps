@@ -121,13 +121,14 @@ class Survey:
         return best
 
 
-NO_GAP = {"whole": 1.0, "all": 0.0, "here": 0.0, "away": 0.0, "be_here": None, "be_away": None}
+NO_GAP = {"own": 0.0, "whole": 1.0, "all": 0.0, "here": 0.0, "away": 0.0, "be_here": None, "be_away": None}
 
 
 def gap_of(r, comps, b0, b1):
     """the signal the fit leaves out: all of it relative to the fitted area, what of it lies where another line falls
     (b0-b1), and the largest piece elsewhere"""
     g, own, top = dict(NO_GAP), sum(c["area"] for c in comps), 0.0
+    g["own"] = sum(c["area_t"] for c in comps)   # the fitted area, transmission taken out
     if not own > 0:
         return g
     for be, area, _ in r.lumps():
@@ -249,7 +250,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
     regs = {r.name: r for r in first}
     causes_missing, taken = set(), []   # taken: (element, its 3p line, main line, shares at the two ends, signal per atom relative to the line's at each,
     # does it count, the line, the line's whole signal relative to the fitted)
-    under, explained = {}, {}   # line -> (the 3p line in it, from, to, its largest share): signal missing there is explained by it
+    under, explained = {}, {}   # line -> (the 3p line in it, from, to, its largest area): signal missing there is explained by it
     for (el, line), (other, b0, b1) in BANDS.items():
         r = regs.get(line)
         if not r or not r.fitted or not fit.get(line):
@@ -268,7 +269,12 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
             r1 = r0 * ((1486.6 - e3) / (1486.6 - e2)) ** 0.75
             main = el + " 2p"
             if areas.get(main, 0) > 0:
-                share, how = (r0 * areas[main] / (areas[line] * gap["whole"]), r1 * areas[main] / (areas[line] * gap["whole"])), f"the measured {main}"
+                whole_main = areas[main]
+                if el == "Cu":   # a scan or fit of one peak of the doublet only: the other from the cross-sections (about 932-935 and 952-955 eV)
+                    side = {c["centre"] < 947 for q in first for c in fit.get(q.name, []) if x.orbital(c["name"], q.name) == main and c["area"] > 0}
+                    if len(side) == 1:
+                        whole_main *= (8.66 + 16.73) / (16.73 if True in side else 8.66)
+                share, how = (r0 * whole_main / (areas[line] * gap["whole"]), r1 * whole_main / (areas[line] * gap["whole"])), f"the measured {main}"
             elif sv and seen.get(el, ("", ""))[1] in ("seen", "maybe"):
                 _, m0, m1, wide, _ = next(q for q in SURVEY if q[0] == main)
                 a, _ = sv.area(m0 - 4, m1 + wide)
@@ -291,7 +297,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
             if level == "no" and seen.get(el, ("", ""))[1] == "maybe":
                 level = "check"
             if al and level != "ok":
-                under[line] = (other, b0, b1, share[1])
+                under[line] = (other, b0, b1, share[1] * areas[line] * gap["whole"])
             size = f"{rng} of the {line} signal may be {el}"
         else:
             level = "check" if other != "Fe 3p" else "no"
@@ -405,16 +411,17 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
                 continue
             p, be = float(what.split(" %")[0]), re.search(r"\(at (-?[\d.]+) eV", what).group(1)
             det, r = full(f), next((q for q in regions if q.name == where), None)
-            if r and orb in under:   # said by the overlap already; only what that line cannot explain is still missing
+            if r and orb in under and not any(x.orbital(c["name"], where) == under[orb][0] for c in comps):   # said by the overlap already; only what that line cannot explain is still missing
                 other, b0, b1, most = under[orb]
                 g = gap_of(r, comps, b0, b1)
-                left = g["here"] - min(g["here"], most * g["whole"])
+                left = g["here"] - min(g["here"], most / g["own"] if g["own"] > 0 else 0.0)
                 if g["here"] > 0:
                     rest = p * (g["all"] - g["here"] + left) / g["all"]
                     if rest <= 8:
                         explained[line] = f"{other} falls here, near {f1(g['be_here'])} eV: that can explain the signal that is not in the fit."
                         continue
                     p, be = rest, f1(g["be_here"] if left > g["away"] else g["be_away"])
+                    explained[line] = f"{other} falls here too, but can explain only part of the signal that is not in the fit: {p:.0f} % is still missing, near {be} eV."
                     det = f"Without the part that {other} can explain, {p:.0f} % of the signal is not in the fit.\n{det}"
             big = p >= 25
             row(orb, "no" if big else "check", ("Do not use: " if big else "Check: ") + f"{p:.0f} % of the signal is not in the fit; too low if that is {orb.split()[0]}.", det, t,
@@ -483,7 +490,9 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
                     "calculate the table again from the fit areas")
 
     repeat = False
-    for line in explained:   # the misfit is the same signal
+    for line in explained:   # the misfit is the same signal, unless the fit also lies above the data
+        if any(r.name == line and r.fit_above() for r in regions):
+            continue
         lines[line] = [q for q in lines.get(line, []) if q[4] != "residual"]
         if not lines[line]:
             del lines[line]

@@ -266,7 +266,7 @@ QVector<Part> parts(const Assessment &a, const xps::Sample &s) {
             const auto &f = s.findings[k];
             if (!ofFit.contains(f.topic) || linesOf(f) != QStringList{r.name}) continue;
             told[k] = true;
-            if (a.explained.contains(r.name) && (f.topic == QLatin1String("unfitted") || f.topic == QLatin1String("residual"))) {   // one cause, said once
+            if (a.explained.contains(r.name) && (f.topic == QLatin1String("unfitted") || (f.topic == QLatin1String("residual") && !xps::fitAbove(r)))) {   // one cause, said once
                 worst = Level::Check;
                 if (topic.isEmpty()) topic = QStringLiteral("overlap");
                 if (!note.contains(a.explained[r.name])) note << a.explained[r.name];

@@ -37,12 +37,13 @@ struct Assessment {
     struct Overlap { QString line; double low, high, timesLow, timesHigh, whole; };   // share of the overlapped line's signal, and signal per atom relative to it, at each end; its whole signal / fitted area
     QVector<Overlap> correctedFor;
     QMap<QString, QPair<double, double>> corrected;   // line -> at.% at the two ends
-    QMap<QString, QString> explained;   // region -> why the signal missing from its fit needs no mark of its own
+    QMap<QString, QString> explained;   // region -> what of the signal missing from its fit another line can explain
     QStringList notes;               // seen, but no reason to mark anything: only in the details
     QVector<Mark> marks;
     QVector<TotalRow> totals;        // worst first
 };
 
+bool fitAbove(const Region &r);   // a misfit that no missing signal explains
 Assessment assess(const Sample &s, const TableMatch &table = TableMatch());   // after checkSample and applyTables
 QString answerWords(Level l);                // Can be reported / Check first / Do not report
 QString amountsTable(const Assessment &a);   // the copied table: the answer, then every row with its mark in words (tabs)
