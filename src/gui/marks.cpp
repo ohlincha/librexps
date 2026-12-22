@@ -20,7 +20,7 @@ QPointF top(const xps::Region &r, int k) {
     return best;
 }
 double nearEv(const QString &text) {   // "... near 77.0 eV."
-    static const QRegularExpression rx(QStringLiteral("near ([\\d.]+) eV"));
+    static const QRegularExpression rx(QStringLiteral("near (-?[\\d.]+) eV"));
     const auto m = rx.match(text);
     return m.hasMatch() ? m.captured(1).toDouble() : NAN;
 }

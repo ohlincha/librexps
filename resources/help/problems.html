@@ -83,7 +83,7 @@ longer, or report one component as a trace.</p>
 <h3 id="residual"><a name="residual"></a>The fit does not follow the data</h3>
 <p>The residual (data minus fit) should look like noise. When it is several times larger than the counting noise,
 something real in the spectrum is not described: a missing component, one in the wrong place, or a wrong background.
-The total area is usually close; the shares between components may not be.</p>
+Unless signal is missing from the fit, the total area is usually close; the shares between components may not be.</p>
 
 <h3 id="components"><a name="components"></a>Too many components</h3>
 <p>Every component added makes the fit match better, whether or not it is real. With many components, very different
@@ -142,8 +142,8 @@ calculated with the facility's sensitivity factors, whichever factors are in use
 shares differ, at least one of them is out of date or wrong, and readers cannot tell which.</p>
 
 <h3 id="unsupported"><a name="unsupported"></a>A species without its element</h3>
-<p>A component is named after a compound whose other element is not measured (for example LiF with no F signal). The
-name has no support in the data; the component is something else.</p>
+<p>A component is named after a compound whose other element has no fitted signal (for example LiF without F 1s). Without it
+nothing here supports the name.</p>
 
 <h3 id="stoichiometry"><a name="stoichiometry"></a>Formula does not match</h3>
 <p>If components really are a compound, its elements appear in the ratio of its formula (LiF: as much Li as F). When the
@@ -165,8 +165,8 @@ your own factors, or factors estimated from the open files.</p>
 surroundings: the F in LiF sits near 685 eV, the F in PVDF near 688 eV. LibreXPS holds a library of these energies for
 battery materials (electrode materials, current collectors, binder, SEI and CEI products), each value taken from a
 published source (listed in docs/species.md with the program). For every fitted component it lists the compounds whose
-range holds the component's position, nearest first, in the column <i>Likely species</i>. "LiF or AlF₃" means
-both are about equally close; "?" means no compound in the library fits. Hover over the entry to see each compound's
+range holds the component's position, nearest first, in the column <i>Before you name it</i>. "LiF or AlF₃" means
+both are about equally close; "No compound in the library at this energy" means that none fits. Hover over the entry to see each compound's
 reference energy and how far away the component is.</p>
 <p><b>Links between elements.</b> A compound shows <i>all</i> of its elements. When a component looks like AlF₃ in
 Al 2p, the F 1s region must also have a component at AlF₃'s F 1s energy, and its amount (at.%, from the fit area and

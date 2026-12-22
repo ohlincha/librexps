@@ -949,6 +949,12 @@ class Answers(Base):
         self.assertEqual(self.row(a, "C 1s")["text"], self.row(c, "C 1s")["text"])
         self.ask({"C 1s (2)": flat}, survey(self.COMMON))   # and no first scan at all
 
+    def test_scanned_and_not_found(self):   # Fe 2p measured, no peak: Fe is not under Li 1s
+        li = {"Li 1s": spectrum(48, 62, {"Li 1s A": (55.5, 1.4, 2000)}), "Fe 2p": spectrum(700, 740, {}, {"Fe 2p A": (711.0, 2.0, 0)})}
+        a = self.ask({**self.clean(), **li}, survey(self.COMMON))
+        self.assertFalse(self.marks(a, "band"), a["amounts"])
+        self.assertNotIn("Fe", a["amounts"]["text"] + a["amounts"]["todo"])
+
     def test_refit_names_the_scan(self):   # signal missing at two places: each remedy keeps its own scan
         o = lambda extra, k: spectrum(520, 542, {"O 1s A": (532.0, 1.4, 4000), "X": (extra, 1.4, k)}, {"O 1s A": (532.0, 1.4, 4000)})
         a = self.ask({**self.clean(), "O 1s": o(537.0, 2000), "O 1s Scan 2": o(527.0, 1500)}, survey(self.COMMON))

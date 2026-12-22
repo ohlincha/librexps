@@ -126,6 +126,7 @@ def tens(lo, hi):
 
 
 def amount_range(lo, hi):
+    lo, hi = min(lo, hi), max(lo, hi)
     f = (lambda v: f"{v:.0f}") if hi >= 9.95 else f1
     return "less than 0.1 at.%" if hi < 0.05 else f"up to {f(hi)} at.%" if lo < 0.05 else f"about {f(hi)} at.%" if f(lo) == f(hi) else f"about {f(lo)}–{f(hi)} at.%"
 
@@ -220,7 +221,8 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
             seen[el] = (next((l for l, *_ in SURVEY if l.split()[0] == el), el), "label", [])
 
     # lines of one element under another's
-    unknown_overlap, present = [], measured | set(labelled) | {e for e, v in seen.items() if v[1] != "label"}
+    none = {f[1].split()[0] for f, t in found if t == "detection"} - {x.orbital(c["name"], r.name).split()[0] for r in regions for c in fit.get(r.name, [])}   # scanned, nothing found
+    unknown_overlap, present = [], (measured - none) | set(labelled) | {e for e, v in seen.items() if v[1] != "label"}
     regs = {r.name: r for r in first}
     causes_missing, taken = set(), []   # taken: (element, its 3p line, main line, shares at the two ends, signal per atom relative to Li 1s at each)
     for (el, line), (other, b0, b1) in BANDS.items():
@@ -337,7 +339,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
     extra, refit = [], []
     for f, t in found:
         level, where, what, todo = f
-        repeat = where in fit and where not in fit1
+        repeat = x.base(where) != where or where in fit and where not in fit1
         line = where
         comps = fit.get(where, [])
         orb = x.base(where)
@@ -384,7 +386,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
         elif t == "weak":
             err = float(re.search(r"±(\d+) %", what).group(1))
             if err > 10:
-                row(orb, "check", f"Check: weak signal, ±{err:.0f} %.", full(f), t, net * err / 100, f"{orb} is weak (±{err:.0f} %).", f"count longer on {orb}")
+                row(orb, "check", f"Check: weak signal, ±{err:.0f} % of its area.", full(f), t, net * err / 100, f"{orb} is weak (±{err:.0f} %).", f"count longer on {orb}")
             lines.setdefault(line, []).append((6, "check", "Weak signal: the fit follows the noise.", full(f), t, "the signal is too weak to split into species in {}"))
         elif t == "detection" and not repeat:
             row(orb, "ok", "", full(f), t)
@@ -476,7 +478,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
     no_survey = "No survey here, so other elements could be missed."
     if not bad:
         amounts = ("ok", "No problem found." if sv else f"No problem found in the lines measured. {no_survey}")
-        if not sv and "Li 1s" in areas and not areas.get("Fe 2p"):
+        if not sv and "Li 1s" in areas and not areas.get("Fe 2p") and "Fe" not in none:
             amounts = ("check", "Without a survey, Fe under Li 1s cannot be ruled out.")
     else:
         w = bad[0]
@@ -557,7 +559,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
     place = ["sample", "line", "component", "band", "total", "survey"]
     marks.sort(key=lambda m: (place.index(m["place"]), m["line"]))
     return {"sample": sample, "amounts": {"level": amounts[0], "text": amounts[1], "todo": amounts_todo}, "species": {"level": species[0], "text": species[1], "todo": species_todo},
-            "checked": checked, "notes": notes, "marks": marks, "corrected_for": [{"line": q[1], "shares": q[3], "times": q[4]} for q in counts] if ends else [],
+            "checked": checked, "notes": notes, "marks": marks, "corrected_for": [{"line": q[1], "shares": [v / max(1.0, sum(w[3][k] for w in counts)) for k, v in enumerate(q[3])], "times": q[4]} for q in counts] if ends else [],
             "corrected": ends, "totals": [{k: r[k] for k in ("line", "at", "table", "level", "text", "details", "topic")} for r in total_rows]}
 
 

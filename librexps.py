@@ -385,7 +385,7 @@ def check_region(r, out, measured=()):
         if snr < 10:
             out.append(("Warning", r.name, f"Weak signal: the main peak is {snr:.0f}× the counting noise per point; the area is "
                         f"±{100 * err:.0f} % and the fit follows the noise" + (f" with {len(comps)} components." if len(comps) > 2 else "."),
-                        "Count longer (more sweeps) before fitting; otherwise report it as a trace with one doublet and fixed widths."))
+                        "Count longer (more sweeps) before fitting; otherwise report it as a trace: one peak (or one doublet) of fixed width."))
     # reduced χ² with the fit's degrees of freedom (about 3 parameters per component); the residual is reported
     # as a multiple of the counting noise, i.e. sqrt(χ²)
     pts = [i for i in r.fitted if not auger or not NA_KLL[0] <= r.be[i] <= NA_KLL[1]]
@@ -422,7 +422,7 @@ def check_region(r, out, measured=()):
         states = line in ("Cu 2p", "Fe 2p", "Ni 2p", "Mn 2p", "Co 2p", "V 2p", "Ti 2p", "Nb 3d")
         off = alone or any(w == r.name and level != "Note" and ("is not fitted (at" in what or "at the edge of the fitted window" in what)
                            for level, w, what, _ in out)
-        total = ("The total of this line may be off too, since signal is missing from the fit; t" if off
+        total = ("The total of this line may be off too, if a partner was left out of the fit or a peak lies at the edge; t" if off
                  else "T")
         # the cause first, in the Help section's words
         head = ("Doublets fitted wrongly." if not many else f"Too many components ({len(comps)})."
@@ -442,7 +442,7 @@ def check_region(r, out, measured=()):
         noise = sum(r.sigma(i) ** 2 for i in win) ** 0.5
         if covered and any(950 > c["centre"] > 933.5 for c in comps) and base(r.name) == "Cu 2p" and sat <= 3 * noise:
             out.append(("Warning", r.name, "A Cu²⁺ component without shake-up satellites (940-946 eV).",
-                        "Cu²⁺ needs satellites; without them the component is not Cu²⁺."))
+                        "Do not name it Cu²⁺ without satellites."))
     return comps
 
 

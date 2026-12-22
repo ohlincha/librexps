@@ -123,6 +123,7 @@ QPair<int, int> tens(double lo, double hi) {   // a share as it is said: outward
     return {int(std::floor(10 * std::min(lo, 1.0) + 1e-9)) * 10, int(std::ceil(10 * std::min(hi, 1.0) - 1e-9)) * 10};
 }
 S amountRange(double lo, double hi) {
+    if (lo > hi) std::swap(lo, hi);
     auto f = [hi](double v) { return hi >= 9.95 ? f0(v) : f1(v); };
     return hi < 0.05 ? S("less than 0.1 at.%") : lo < 0.05 ? "up to " + f(hi) + " at.%" : f(lo) == f(hi) ? "about " + f(hi) + " at.%" : "about " + f(lo) + "–" + f(hi) + " at.%";
 }
@@ -250,7 +251,10 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
 
     // lines of one element under another's
     QStringList unknownOverlap;
-    QSet<S> present = measured, causesMissing;
+    QSet<S> present = measured, causesMissing, none;   // none: scanned, nothing found
+    for (const Finding &f : found) if (f.topic == "detection") none << el0(f.where);
+    for (const Region &r : smp.regions) for (const Component &c : fit.value(r.name)) none.remove(el0(orbitalOf(c.name, r.name)));
+    present.subtract(none);
     struct Taken { S el, other, main; double s[2], t[2]; bool counts; };
     QVector<Taken> taken;   // the shares of the Li 1s area at the two ends, and the 3p signal per atom relative to Li 1s at each
     for (const S &el : labelled.keys()) present << el;
@@ -339,7 +343,11 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
             for (auto it = comp.cbegin(); it != comp.cend(); ++it) (k ? ends[it.key()].second : ends[it.key()].first) = 100 * it.value() / whole;
         }
     A.corrected = ends;
-    if (!ends.isEmpty()) for (const Taken &q : taken) A.correctedFor << Assessment::Overlap{q.other, q.s[0], q.s[1], q.t[0], q.t[1]};
+    if (!ends.isEmpty()) {
+        double much[2] = {0, 0};   // the shares as used above: together no more than the whole line
+        for (const Taken &q : taken) much[0] += q.s[0], much[1] += q.s[1];
+        for (const Taken &q : taken) A.correctedFor << Assessment::Overlap{q.other, q.s[0] / std::max(1.0, much[0]), q.s[1] / std::max(1.0, much[1]), q.t[0], q.t[1]};
+    }
     for (auto it = seen.cbegin(); it != seen.cend(); ++it) {
         const S el = it.key(), l = it.value().line;
         const How how = it.value().how;
@@ -378,7 +386,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
     static const QRegularExpression atRx("\\(at (-?[\\d.]+) eV"), edgeRx("^Component (.*) peaks at the edge"), errRx("±(\\d+) %"),
         lineRx("([A-Z][a-z]? \\d[spdf])(?: \\d/\\d)?$"), quantRx("([A-Z][a-z]? \\d[spdf])(?: table|: against)");
     for (const Finding &f : found) {
-        repeat = fit.contains(f.where) && !fit1.contains(f.where);
+        repeat = base(f.where) != f.where || (fit.contains(f.where) && !fit1.contains(f.where));
         const S t = f.topic, line = f.where, orb = base(f.where), d = full(f);
         const auto comps = fit.value(line);
         const double net = at.value(orb);
@@ -431,7 +439,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
             row(orb, C, "Check: not corrected for the analyser transmission.", d, t, 1, orb + " is not corrected for the analyser transmission.", "export " + orb + " again");
         else if (t == "weak") {
             const double err = errRx.match(f.what).captured(1).toDouble();
-            if (err > 10) row(orb, C, "Check: weak signal, ±" + f0(err) + " %.", d, t, net * err / 100, orb + " is weak (±" + f0(err) + " %).", "count longer on " + orb);
+            if (err > 10) row(orb, C, "Check: weak signal, ±" + f0(err) + " % of its area.", d, t, net * err / 100, orb + " is weak (±" + f0(err) + " %).", "count longer on " + orb);
             lines[line] << Q{6, C, "Weak signal: the fit follows the noise.", d, t, "the signal is too weak to split into species in {}"};
         } else if (t == "detection" && !repeat) {
             row(orb, Level::Ok, S(), d, t);
@@ -545,7 +553,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
     std::sort(bad.begin(), bad.end(), worse);
     if (bad.isEmpty()) {
         A.amounts = {Level::Ok, sv ? S("No problem found.") : S("No problem found in the lines measured. No survey here, so other elements could be missed.")};
-        if (!sv && areas.contains("Li 1s") && !(areas.value("Fe 2p") > 0)) A.amounts = {C, "Without a survey, Fe under Li 1s cannot be ruled out."};
+        if (!sv && areas.contains("Li 1s") && !(areas.value("Fe 2p") > 0) && !none.contains("Fe")) A.amounts = {C, "Without a survey, Fe under Li 1s cannot be ruled out."};
     } else {
         const TotalRow &w = bad[0];
         A.amounts = {w.level == N && w.effect >= 1 ? N : C, w.answer};

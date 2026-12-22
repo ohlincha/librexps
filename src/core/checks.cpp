@@ -158,14 +158,14 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
                 QStringLiteral("Weak signal: the main peak is %1× the counting noise per point; the area is ±%2 %%3")
                     .arg(fixed(snr, 0)).arg(fixed(100 * err, 0))
                     .arg(comps.size() > 2 ? QStringLiteral(" and the fit follows the noise with %1 components.").arg(comps.size()) : QStringLiteral(" and the fit follows the noise.")),
-                QStringLiteral("Count longer (more sweeps) before fitting; otherwise report it as a trace with one doublet and fixed widths."), QStringLiteral("The noise is as large as the features the fit draws. The fitted total can be used, within the ± given for the counting noise; the split into components and their positions cannot."), QStringLiteral("weak"));
+                QStringLiteral("Count longer (more sweeps) before fitting; otherwise report it as a trace: one peak (or one doublet) of fixed width."), QStringLiteral("The noise is as large as the features the fit draws. The fitted total can be used, within the ± given for the counting noise; the split into components and their positions cannot."), QStringLiteral("weak"));
     }
     const double chi = r.chi2();
     if (chi > 4)
         add(out, Finding::Warning, r.name,
             QStringLiteral("Residual %1× the counting noise (reduced χ² %2%3).").arg(fixed(std::sqrt(chi), 1)).arg(fixed(chi, 1))
                 .arg(std::isfinite(r.exposure) ? QString() : QStringLiteral("; noise estimated from cps, the file gives no counting time")),
-            QStringLiteral("Look at the residual: a missing or misplaced component, or a wrong background."), QStringLiteral("The fit misses something real in the spectrum. The total area is usually close, but the positions and shares of the components may be wrong."), QStringLiteral("residual"));
+            QStringLiteral("Look at the residual: a missing or misplaced component, or a wrong background."), QStringLiteral("The fit misses something real in the spectrum. Unless signal is missing from the fit, the total area is usually close, but the positions and shares of the components may be wrong."), QStringLiteral("residual"));
     double lo = INFINITY, hi = -INFINITY;
     for (int i : fit) lo = std::min(lo, r.be[i]), hi = std::max(hi, r.be[i]);
     for (const Component &c : comps)
@@ -206,7 +206,7 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
                                                                                         : QStringLiteral("Too many components (%1), and doublets fitted wrongly.").arg(comps.size()),
                      many ? QStringLiteral("Many different fits match equally well, so the split of %1 into species is not reliable. ").arg(line)
                           : QStringLiteral("The split of %1 into species is not reliable. ").arg(line),
-                     off ? QStringLiteral("The total of this line may be off too, since signal is missing from the fit; t") : QStringLiteral("T"),
+                     off ? QStringLiteral("The total of this line may be off too, if a partner was left out of the fit or a peak lies at the edge; t") : QStringLiteral("T"),
                      states.contains(line) ? QStringLiteral(", and so the oxidation states,") : QString(),
                      why.isEmpty() ? QString() : QStringLiteral("\nDoublets: %1.").arg(why.join(QStringLiteral("; ")))),
             orbs.isEmpty() ? QStringLiteral("Refit with the fewest components the residual needs.")
@@ -219,7 +219,7 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
             if (r.be[i] >= 940 && r.be[i] <= 946) sat += r.spec[i] - r.bg[i], var += r.sigma(i) * r.sigma(i);
         if (std::any_of(comps.cbegin(), comps.cend(), [](const Component &c) { return c.centre > 933.5 && c.centre < 950; }) && sat <= 3 * std::sqrt(var))
             add(out, Finding::Warning, r.name, QStringLiteral("A Cu²⁺ component without shake-up satellites (940-946 eV)."),
-                QStringLiteral("Cu²⁺ needs satellites; without them the component is not Cu²⁺."), QStringLiteral("Cu²⁺ always shows strong satellites at 940-946 eV. Without them there is no Cu²⁺: the component is more likely Cu⁺ or Cu metal, so the oxidation state reported is wrong."), QStringLiteral("cu"));
+                QStringLiteral("Do not name it Cu²⁺ without satellites."), QStringLiteral("Cu²⁺ always shows strong satellites at 940-946 eV. Without them the component is probably Cu⁺ or Cu metal, so the oxidation state reported is probably wrong."), QStringLiteral("cu"));
     }
 }
 

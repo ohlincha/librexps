@@ -387,6 +387,7 @@ void MainWindow::openFiles(const QStringList &paths) {
         for (const QString &f : found) fresh << QFileInfo(f).absoluteFilePath();
     }
     QStringList tables;
+    QMap<QString, QStringList> noFit;   // table -> samples without a fit file beside it
     // a results table by itself: the samples it lists, from the fit files beside it
     const QStringList opened = fresh;
     for (const QString &p : opened) {
@@ -402,8 +403,7 @@ void MainWindow::openFiles(const QStringList &paths) {
             if (fit.isEmpty() && std::any_of(samples_.cbegin(), samples_.cend(), [&](const xps::Sample &q) { return xps::tableMatches(name, q.name); })) continue;
             fit.isEmpty() ? missing << name : fresh << fit;
         }
-        if (!missing.isEmpty())
-            notOpened_[QStringLiteral("In the table of results %1, but no fit file beside it. Open those files too.").arg(QFileInfo(p).fileName())] << missing;
+        noFit[QFileInfo(p).fileName()] << missing;
     }
     if (!fresh.isEmpty()) {   // (nothing new: what is shown stays)
         paths_ << fresh;
@@ -423,10 +423,14 @@ void MainWindow::openFiles(const QStringList &paths) {
                 break;
             }
     }
+    for (auto it = noFit.cbegin(); it != noFit.cend(); ++it)   // the fits may have come from elsewhere in what was opened
+        for (const QString &name : it.value())
+            if (std::none_of(samples_.cbegin(), samples_.cend(), [&](const xps::Sample &q) { return xps::tableMatches(name, q.name); }))
+                notOpened_[QStringLiteral("In the table of results %1, but no fit file beside it. Open those files too.").arg(it.key())] << name;
     for (const QString &f : refused)
         notOpened_[QFileInfo(f).suffix().startsWith(QLatin1String("opj"), Qt::CaseInsensitive)
                        ? QStringLiteral("Origin projects. Open the facility's Excel file with the same fits (.xlsx), or save the sheets from Origin as Excel or text.")
-                       : QStringLiteral("No XPS fits that LibreXPS reads: the facility's Excel files with the fits (.xlsx), or text exports with Binding energy, Spectrum and Background.")]
+                       : QStringLiteral("No XPS fits that LibreXPS reads: the facility's Excel files with the fits (.xlsx), or Kratos text exports with Binding Energy, Intensity and Background.")]
             << QFileInfo(f).fileName();
     allNotOpened_ = false;
     showNotOpened();
