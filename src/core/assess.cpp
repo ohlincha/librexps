@@ -38,7 +38,8 @@ const Look looks[] = {{"Li 1s", 53, 58, 5, "Fe Mn Co Cu Al"}, {"Al 2p", 72, 77, 
     {"P 2p", 129, 136, 5, "Al"}, {"S 2p", 161, 170, 6, ""}, {"Cl 2p", 198, 201, 6, "P"}, {"Ca 2p", 346, 349, 9, "Mg"},
     {"N 1s", 396, 404, 5, "Cd"}, {"Ti 2p", 454, 460, 11, ""}, {"Mn 2p", 639, 643, 17, "Cu Ni"}, {"F 1s", 684, 690, 6, ""},
     {"Fe 2p", 706, 712, 23, "Cu Ni Co F"}, {"Co 2p", 778, 782, 22, "Fe Ni"}, {"Ni 2p", 852, 857, 25, "F Mn"},
-    {"Cu 2p", 932, 936, 30, ""}, {"Zn 2p", 1021, 1024, 27, ""}, {"Na 1s", 1070, 1074, 6, ""}};
+    {"Cu 2p", 932, 936, 30, ""}, {"Zn 2p", 1021, 1024, 27, ""}, {"Na 1s", 1070, 1074, 6, ""},
+    {"C 1s", 283, 286, 6, ""}, {"O 1s", 529, 533, 6, ""}};
 
 S shortName(const S &name, const S &line, double centre) {
     static const QRegularExpression j("^\\d/\\d");
@@ -163,7 +164,9 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
     for (const S &l : areas.keys() + have.keys())
         if (!rows.contains(l) && (areas.value(l) > 0 || have.contains(l))) rows[l] = newRow(l), rows[l].text = "No problem found.";
     // the worst mark of a total is shown, the others go to its details
+    bool repeat = false;   // the amounts come from first scans: a fault of a repeat stays on the repeat
     auto row = [&](const S &line, Level level, const S &text, const S &details, const S &topic, double effect = 0, const S &answer = S(), const S &todo = S()) {
+        if (repeat) return;
         if (!rows.contains(line)) rows[line] = newRow(line), rows[line].at = NAN;
         TotalRow &r = rows[line];
         if (level > r.level) r.details = notEmpty(details, r.details), r.level = level, r.text = text, r.topic = topic, r.answer = answer, r.todo = todo;
@@ -179,7 +182,10 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
     for (const Finding &f : found) if (ladFull.isEmpty() && f.topic == "charging" && f.what.contains("addering")) ladFull = full(f);
 
     // the survey: elements seen but not measured
-    const bool sv = smp.survey.size() > 50;
+    // only a survey over all the lines that matter clears a sample: from Li 1s to the end of Fe 2p
+    double svLo = 1e9, svHi = -1e9;
+    for (const auto &p : smp.survey) svLo = std::min(svLo, p.first), svHi = std::max(svHi, p.first);
+    const bool sv = smp.survey.size() > 50 && svLo <= 49 && svHi >= 735;
     QScopedPointer<Survey> survey(sv ? new Survey(smp.survey, first, fit) : nullptr);
     enum How { None, Seen, Maybe, Label };
     struct Found { S line; How how = None; QStringList rival; };
@@ -202,8 +208,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
             if (areas.contains(k.line) && rough.contains(k.line)) total += std::max(0.0, survey->area(k.lo - 4, k.hi + k.wide).first) / rough[k.line];
         };
         for (const Look &k : looks) add(k);
-        add(Look{"C 1s", 283, 286, 6, ""});
-        add(Look{"O 1s", 529, 533, 6, ""});
+        double unmeasured = 0;   // every element seen but not measured belongs to the whole
         for (const Look &k : looks) {
             const S l = k.line, el = el0(l);
             const double e = survey->edge(k.lo, k.hi);
@@ -219,8 +224,9 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
                 seen[el] = Found{l, Maybe, rival};
             } else if (clear) seen[el] = Found{l, labelled.value(el).contains('?') ? Maybe : Seen, rival};
             else if (labelled.contains(el)) seen[el] = Found{l, Label, rival};
-            if (clear && total > 0 && rough.contains(l)) est[el] = 100 * a.first / rough[l] / (total + a.first / rough[l]);
+            if (clear && total > 0 && rough.contains(l)) est[el] = a.first / rough[l], unmeasured += est[el];
         }
+        for (double &v : est) v = 100 * v / (total + unmeasured);
     }
     for (const S &el : labelled.keys())
         if (!measured.contains(el) && !seen.contains(el)) {
@@ -330,9 +336,10 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
     QStringList extra;
     QVector<QPair<int, S>> refit;
     const Level C = Level::Check, N = Level::No;
-    static const QRegularExpression atRx("\\(at ([\\d.]+) eV"), edgeRx("^Component (.*) peaks at the edge"), errRx("±(\\d+) %"),
+    static const QRegularExpression atRx("\\(at (-?[\\d.]+) eV"), edgeRx("^Component (.*) peaks at the edge"), errRx("±(\\d+) %"),
         lineRx("([A-Z][a-z]? \\d[spdf])(?: \\d/\\d)?$"), quantRx("([A-Z][a-z]? \\d[spdf])(?: table|: against)");
     for (const Finding &f : found) {
+        repeat = fit.contains(f.where) && !fit1.contains(f.where);
         const S t = f.topic, line = f.where, orb = base(f.where), d = full(f);
         const auto comps = fit.value(line);
         const double net = at.value(orb);
@@ -359,7 +366,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
             const double p = f.what.section(" %", 0, 0).toDouble();
             const S be = atRx.match(f.what).captured(1);
             const bool big = p >= 25;
-            row(orb, big ? N : C, (big ? "Do not use: too low, " : "Probably too low: ") + f0(p) + " % of the signal is not in the fit.", d, t, p < 100 ? net * p / (100 - p) : 100,
+            row(orb, big ? N : C, (big ? "Do not use: " : "Check: ") + f0(p) + " % of the signal is not in the fit; too low if that is " + el0(orb) + ".", d, t, p < 100 ? net * p / (100 - p) : 100,
                 f0(p) + " % of the " + orb + " signal is not in the fit.", "refit " + orb + " near " + be + " eV");
             lines[line] << Q{2, C, f0(p) + " % of the signal is not in the fit, near " + be + " eV.", d, t, "signal is missing from the fit of {}"};
             refit << qMakePair(0, orb + " near " + be + " eV");
@@ -420,6 +427,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
             }
         }
     }
+    repeat = false;
 
     // charging: which peaks may be copies of which. Only when laddering is detected: equal distances alone are common
     // chemistry, so a merely possible ladder marks nothing and is one sentence in the details.

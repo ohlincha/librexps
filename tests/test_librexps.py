@@ -899,6 +899,25 @@ class Answers(Base):
         self.assertEqual(a["todo"], "Measure Ca 2p too.")
         self.assertEqual(self.row(a, "C 1s")["text"], "Will change when Ca is known.")
 
+    def test_part_of_a_survey_clears_nothing(self):   # 0-60 eV says nothing about Fe 2p
+        whole = survey(self.COMMON)
+        a, part, none = (self.ask(self.clean(), q) for q in (whole, ([p for p in whole[0] if p[0] < 60], *whole[1:]), ([], *whole[1:])))
+        self.assertGreater(len([p for p in whole[0] if p[0] < 60]), 50)
+        self.assertEqual(part["amounts"], none["amounts"])
+        self.assertNotEqual(part["amounts"], a["amounts"])
+
+    def test_missing_signal_below_zero(self):   # charged sample: a position under 0 eV
+        true = {"Al 2p A": (4.0, 1.4, 2000), "X": (-6.0, 1.4, 2000)}
+        a = self.ask({**self.clean(), "Al 2p": spectrum(-14, 14, true, {"Al 2p A": true["Al 2p A"]})}, survey(self.COMMON))
+        self.assertTrue(any("near -6" in m["text"] or "near -5" in m["text"] for m in self.marks(a, "line")))
+
+    def test_repeat_scan_leaves_the_amounts(self):
+        true = {"C 1s A": (284.8, 1.4, 2000), "X": (290.5, 1.4, 2000)}
+        clean = self.clean()
+        bad = spectrum(278, 296, true, {"C 1s A": true["C 1s A"]})
+        a, b = self.ask(clean, survey(self.COMMON)), self.ask({**clean, "C 1s Scan 2": bad}, survey(self.COMMON))
+        self.assertEqual(self.row(a, "C 1s")["text"], self.row(b, "C 1s")["text"])
+
     def test_missing_signal_absorbs_the_residual(self):
         true = {"Al 2p A": (74.0, 1.4, 2000), "X": (78.5, 1.4, 2000)}
         a = self.ask({**self.clean(), "Al 2p": spectrum(68, 84, true, {"Al 2p A": true["Al 2p A"]})}, survey(self.COMMON + [(74.0, 2, 2000)]))
@@ -907,7 +926,7 @@ class Answers(Base):
         self.assertIn("Residual", m["details"])
         self.assertEqual((a["amounts"]["level"], a["species"]["level"]), ("no", "check"))
         self.assertRegex(a["todo"], r"^Refit Al 2p near 78\.\d eV\.$")
-        self.assertRegex(self.row(a, "Al 2p")["text"], "Do not use: too low, ")
+        self.assertRegex(self.row(a, "Al 2p")["text"], "Do not use: .* too low if that is Al")
         self.assertEqual(self.row(a, "O 1s")["text"], "Will change when Al is known.")
 
     def test_too_many_components_named_without_a_ladder(self):

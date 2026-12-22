@@ -34,7 +34,7 @@ double Region::chi2() const {
     double chi = 0;
     int n = 0;
     for (int i : fit)
-        if (!(be[i] >= auger)) chi += (spec[i] - env[i]) * (spec[i] - env[i]) / (sigma(i) * sigma(i)), ++n;
+        if (!(be[i] >= auger && be[i] <= auger + 4)) chi += (spec[i] - env[i]) * (spec[i] - env[i]) / (sigma(i) * sigma(i)), ++n;
     return chi / std::max(1, n - 3 * int(comps.size()));
 }
 

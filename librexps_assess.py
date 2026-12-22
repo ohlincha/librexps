@@ -23,7 +23,8 @@ SURVEY = [("Li 1s", 53.0, 58.0, 5.0, "Fe Mn Co Cu Al"), ("Al 2p", 72.0, 77.0, 5.
           ("Ca 2p", 346.0, 349.0, 9.0, "Mg"), ("N 1s", 396.0, 404.0, 5.0, "Cd"), ("Ti 2p", 454.0, 460.0, 11.0, ""),
           ("Mn 2p", 639.0, 643.0, 17.0, "Cu Ni"), ("F 1s", 684.0, 690.0, 6.0, ""), ("Fe 2p", 706.0, 712.0, 23.0, "Cu Ni Co F"),
           ("Co 2p", 778.0, 782.0, 22.0, "Fe Ni"), ("Ni 2p", 852.0, 857.0, 25.0, "F Mn"), ("Cu 2p", 932.0, 936.0, 30.0, ""),
-          ("Zn 2p", 1021.0, 1024.0, 27.0, ""), ("Na 1s", 1070.0, 1074.0, 6.0, "")]
+          ("Zn 2p", 1021.0, 1024.0, 27.0, ""), ("Na 1s", 1070.0, 1074.0, 6.0, ""),
+          ("C 1s", 283.0, 286.0, 6.0, ""), ("O 1s", 529.0, 533.0, 6.0, "")]
 LADDER_TODO = "Measure the sample again, with the charge neutraliser on"
 
 
@@ -167,7 +168,9 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
     lad_f = next((f for f, t in found if t == "charging" and "addering" in f[2]), None)
 
     # the survey: elements seen but not measured
-    sv = Survey(survey, first, fit) if len(survey) > 50 else None
+    # only a survey over all the lines that matter clears a sample: from Li 1s to the end of Fe 2p
+    whole_survey = len(survey) > 50 and min(p[0] for p in survey) <= 49 and max(p[0] for p in survey) >= 735
+    sv = Survey(survey, first, fit) if whole_survey else None
     seen, edges, est = {}, {}, {}
     labelled = {}
     for l in labels:
@@ -180,7 +183,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
     rough = {**rsf, **x.PUBLISHED_RSF, **FACILITY}
     total = 0.0
     if sv:
-        for l, lo, hi, wide, _ in SURVEY + [("C 1s", 283.0, 286.0, 6.0, ""), ("O 1s", 529.0, 533.0, 6.0, "")]:
+        for l, lo, hi, wide, _ in SURVEY:
             if l in areas and l in rough:
                 total += max(0.0, sv.area(lo - 4, hi + wide)[0]) / rough[l]
         for l, lo, hi, wide, rivals in SURVEY:
@@ -201,7 +204,9 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
             elif el in labelled:
                 seen[el] = (l, "label", rival)
             if clear and total > 0 and l in rough:
-                est[el] = 100 * a / rough[l] / (total + a / rough[l])
+                est[el] = a / rough[l]
+        whole = total + sum(est.values())   # every element seen but not measured belongs to the whole
+        est = {el: 100 * v / whole for el, v in est.items()}
     for el in sorted(labelled):
         if el not in measured and el not in seen:
             seen[el] = (next((l for l, *_ in SURVEY if l.split()[0] == el), el), "label", [])
@@ -298,9 +303,15 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
     # findings -> effect on amounts (rows) and species (line marks)
     lines = {}   # line -> [(rank in the line, level, text, details, topic, phrase)]
     hit = set(lad["hit"]) if sure else set()
+    all_rows, repeat = row, False
+
+    def row(line, *a, **k):   # the amounts come from first scans: a fault of a repeat stays on the repeat
+        if not repeat:
+            all_rows(line, *a, **k)
     extra, refit = [], []
     for f, t in found:
         level, where, what, todo = f
+        repeat = where in fit and where not in fit1
         line = where
         comps = fit.get(where, [])
         orb = x.base(where)
@@ -319,9 +330,9 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
                 lines.setdefault(line, []).append((2, "check", "A clear peak here was not fitted.", full(f), t, "a peak was not fitted in {}"))
                 refit.append((0, orb))
                 continue
-            p, be = float(what.split(" %")[0]), re.search(r"\(at ([\d.]+) eV", what).group(1)
+            p, be = float(what.split(" %")[0]), re.search(r"\(at (-?[\d.]+) eV", what).group(1)
             big = p >= 25
-            row(orb, "no" if big else "check", ("Do not use: too low, " if big else "Probably too low: ") + f"{p:.0f} % of the signal is not in the fit.", full(f), t,
+            row(orb, "no" if big else "check", ("Do not use: " if big else "Check: ") + f"{p:.0f} % of the signal is not in the fit; too low if that is {orb.split()[0]}.", full(f), t,
                 net * p / (100 - p) if p < 100 else 100.0, f"{p:.0f} % of the {orb} signal is not in the fit.", f"refit {orb} near {be} eV")
             lines.setdefault(line, []).append((2, "check", f"{p:.0f} % of the signal is not in the fit, near {be} eV.", full(f), t, "signal is missing from the fit of {}"))
             refit.append((0, f"{orb} near {be} eV"))
@@ -386,6 +397,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
                 row(l, "check", "Check: your table and the fit areas disagree.", full(f), t, d, f"Your table and the fit areas disagree for {l}.",
                     "calculate the table again from the fit areas")
 
+    repeat = False
     # charging: which peaks may be copies of which. Only when laddering is detected: equal distances alone are common
     # chemistry, so a merely possible ladder marks nothing and is one sentence in the details.
     notes = []

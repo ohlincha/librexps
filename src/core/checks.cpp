@@ -92,7 +92,7 @@ constexpr double AugerFrom = 534.5, AugerTo = 538.5;
 bool isAuger(double be) { return be >= AugerFrom && be <= AugerTo; }
 
 void findAuger(QVector<Region> &regions) {
-    const bool na = std::any_of(regions.cbegin(), regions.cend(), [](const Region &r) { return base(r.name).section(' ', 0, 0) == QLatin1String("Na"); });
+    const bool na = std::any_of(regions.cbegin(), regions.cend(), [](const Region &r) { return base(r.name).section(' ', 0, 0) == QLatin1String("Na") && (r.hasFit() ? !r.comps.isEmpty() : !r.lumps().isEmpty()); });
     for (Region &r : regions) {
         r.auger = NAN;
         if (!na || base(r.name) != QLatin1String("O 1s") || !r.hasFit()) continue;

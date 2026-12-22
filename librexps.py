@@ -254,7 +254,7 @@ def load(path, survey=None):
                 if r and len(r) > 7 and isinstance(r[5], str) and r[5] != "Label":
                     survey_labels.append(r[5].strip())
             if survey is not None and not survey and title.lower().startswith("survey"):
-                y = next((k for k, c in enumerate(head) if c in ("Counts per second", "Spectrum")), None)
+                y = max((head.index(c) for c in ("Counts per second", "Spectrum") if c in head), default=None)   # as in the C++ engine
                 t = next((k for k, c in enumerate(head) if isinstance(c, str) and c.startswith("Trans")), None)
                 for r in rows[hi + 1:] if y is not None else []:
                     b, v, tr = (finite(r[k]) if k is not None and k < len(r) else None for k in (0, y, t))
@@ -379,7 +379,7 @@ def check_region(r, out, measured=()):
                         "Count longer (more sweeps) before fitting; otherwise report it as a trace with one doublet and fixed widths."))
     # reduced χ² with the fit's degrees of freedom (about 3 parameters per component); the residual is reported
     # as a multiple of the counting noise, i.e. sqrt(χ²)
-    pts = [i for i in r.fitted if not auger or r.be[i] < NA_KLL[0]]
+    pts = [i for i in r.fitted if not auger or not NA_KLL[0] <= r.be[i] <= NA_KLL[1]]
     dof = max(1, len(pts) - 3 * len(comps))
     chi = sum((r.spec[i] - r.env[i]) ** 2 / r.sigma(i) ** 2 for i in pts) / dof
     if chi > 4:
@@ -1066,7 +1066,7 @@ def run(paths, keep=None):
         fit = {}
         every = {}
         for r in regions:
-            comps = every[r.name] = check_region(r, out, {base(q.name).split()[0] for q in regions})
+            comps = every[r.name] = check_region(r, out, {base(q.name).split()[0] for q in regions if (q.comps if q.has_fit else q.lumps())})   # seen, not only measured
             if not re.search(r" \(\d+\)$", r.name):   # a repeated scan of a region is not a second region (ladder test)
                 fit[r.name] = comps
         corr = {r.name: r.correction for r in regions if r.correction is not None}
