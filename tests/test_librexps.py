@@ -33,6 +33,7 @@ if CLI:
     import json
     import subprocess
     _run = x.run
+    _factors = dict(x.RSF)   # as at the start: the ones the C++ engine uses
 
     def _same(a, b, where=""):
         """two assessments, numbers within rounding"""
@@ -51,7 +52,7 @@ if CLI:
 
     def _parity_run(paths, keep=None):
         res = _run(paths, keep)
-        if keep is None and x.RSF == x.PUBLISHED_RSF and not any(o and o[0][1] == "file" or any(f[2].startswith("Not read") for f in o) for _, o in res):
+        if keep is None and x.RSF == _factors and not any(o and o[0][1] == "file" or any(f[2].startswith("Not read") for f in o) for _, o in res):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 for t, out in res:
