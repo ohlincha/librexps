@@ -50,3 +50,17 @@ Al 2p window, fitted or not, and signal missing from the fit between 74.5 and 79
 upper value; what is left over is reported when it is more than 8 % of the signal without Cu 3p. The Al range counts
 everything that is not Cu 3p as Al. When only one peak of Cu 2p was fitted, the other is added by the cross-sections.
 From a survey, Cu 2p is taken between 928 and 966 eV and the Al 2p window between 68 and 82 eV.
+
+## Weak lines in the survey where Li 1s and Al 2p are looked for
+
+Na 2s (63.5 eV), Nb 4s (56.4), Ti 3s (58.7), V 3s (66.3) and Mo 4s (63.2) lie near Li 1s (54.7), W 5s (75.6) under Al 2p;
+in oxides they lie up to about 4 eV higher. Energies: X-ray Data Booklet, Lawrence Berkeley National Laboratory, Table 1-1
+(https://xdb.lbl.gov/Section1/Table_1-1.pdf). Their strength is taken from the element's main line in the survey with the
+cross-sections (barn) at 1.5 keV of J. H. Scofield, UCRL-51326 (1973, https://www.osti.gov/biblio/4545040): Na 2s/1s 5634/113560;
+Nb 4s/3d 5389/108895; Ti 3s/2p 6333/105106; V 3s/2p 7199/128481; Mo 4s/3d 5907/126338; W 5s/4f 5151/129935. The upper value
+allows for the escape depth as above. How much of each lies inside the area taken for Li is an assumption (at most 10 % of Na 2s,
+half of Nb 4s and Ti 3s).
+
+Li is reported as seen only when its peak lies in the Li range and is clearly larger than these lines give. An amount above
+20 atoms per 100 measured ones must also find anions: more than twice the charge that O, F, Cl, S and N have left after the
+measured cations (each at its lowest usual charge) is not reported as an amount.

@@ -58,7 +58,9 @@ C++17 and Qt 6:
 
 `librexps.py` is the original Python engine. It is kept as the reference for the tests.
 
-Latest release: [v0.1.5](https://github.com/ohlincha/librexps/releases/tag/v0.1.5) (2026-12-23): installers for Windows, macOS and Linux (.deb; also in the APT repository).
+Latest release: [v0.1.6](https://github.com/ohlincha/librexps/releases/tag/v0.1.6) (2026-12-23): installers for Windows, macOS and Linux (.deb; also in the APT repository).
+
+New in 0.1.6: the charge correction of a text export is found to a hundredth of an eV (one per sample), so a good fit of a strong line no longer looks like a misfit; Na 2s, Nb 4s and Ti 3s in the survey are no longer taken for Li.
 
 New in 0.1.5: two answers per sample (amounts, species), each with what to do; every warning at the peak or number it concerns; a Details page; surveys in text exports are used; files that cannot be opened are named.
 
