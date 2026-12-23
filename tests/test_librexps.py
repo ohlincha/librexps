@@ -958,7 +958,7 @@ class Answers(Base):
             self.assertAlmostEqual(end["Al 2p"] / end["Cu 2p"] * self.row(a, "Cu 2p")["at"] / al, q["whole"] * (1 - q["shares"][k]), 6)
         lo, hi = sorted(a["corrected"]["Al 2p"])
         f = "{:.0f}" if hi >= 9.95 else "{:.1f}"
-        said = f"With Cu 3p taken out, Al is about {f.format(lo)}–{f.format(hi)} at.%."
+        said = f"With Cu 3p taken out and all other signal counted as Al, Al is about {f.format(lo)}–{f.format(hi)} at.%."
         self.assertIn(said, band["basis"])
         self.assertIn(said, self.row(a, "Al 2p")["details"])
 
@@ -982,6 +982,17 @@ class Answers(Base):
         half = spectrum(925, 945, {"Cu 2p 3/2 A": (932.7, 2.0, 6000)})   # 2p3/2 alone: two thirds of the line
         b = self.ask({**reg, "Cu 2p": half}, survey(self.COMMON), name="b.xlsx")
         self.assertEqual(self.marks(a, "band")[0]["share"], self.marks(b, "band")[0]["share"])
+        self.assertIn("one peak of the doublet, completed to both", self.marks(b, "band")[0]["basis"])
+
+    def test_cu3p_and_fe3p_together(self):   # the Al sentence is about Cu alone, the corrected composition about both
+        fe = {"Li 1s": spectrum(48, 62, {"Li 1s A": (55.5, 1.5, 3000)}), "Fe 2p": spectrum(700, 735, {"Fe 2p 3/2": (711.0, 3, 2000), "Fe 2p 1/2": (724.1, 3, 1000)})}
+        a = self.ask({**self.al_cu(6000, tail=1000), **fe}, survey(self.COMMON))
+        self.assertEqual([q["line"] for q in a["corrected_for"]], ["Fe 3p", "Cu 3p"])
+        for k in (0, 1):
+            self.assertAlmostEqual(sum(v[k] for v in a["corrected"].values()), 100, 6)
+        al, q = self.row(a, "Al 2p")["at"], a["corrected_for"][1]
+        lo, hi = sorted(100 * v / (100 - al + v) for v in (al * q["whole"] * (1 - t) for t in q["shares"]))
+        self.assertIn(f"Al is about {lo:.1f}–{hi:.1f} at.%." if hi < 9.95 else f"Al is about {lo:.0f}–{hi:.0f} at.%.", self.marks(a, "band", "Al 2p")[0]["basis"])
 
     def test_cu3p_keeps_a_misfit_of_its_own(self):
         reg = self.al_cu(6000, tail=1000)

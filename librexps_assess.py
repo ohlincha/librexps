@@ -269,12 +269,13 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
             r1 = r0 * ((1486.6 - e3) / (1486.6 - e2)) ** 0.75
             main = el + " 2p"
             if areas.get(main, 0) > 0:
-                whole_main = areas[main]
+                whole_main, half = areas[main], False
                 if el == "Cu":   # a scan or fit of one peak of the doublet only: the other from the cross-sections (about 932-935 and 952-955 eV)
-                    side = {c["centre"] < 947 for q in first for c in fit.get(q.name, []) if x.orbital(c["name"], q.name) == main and c["area"] > 0}
-                    if len(side) == 1:
-                        whole_main *= (8.66 + 16.73) / (16.73 if True in side else 8.66)
-                share, how = (r0 * whole_main / (areas[line] * gap["whole"]), r1 * whole_main / (areas[line] * gap["whole"])), f"the measured {main}"
+                    side = [c["centre"] for q in first for c in fit.get(q.name, []) if x.orbital(c["name"], q.name) == main and c["area"] > 0]
+                    half = max(side) - min(side) < 15   # the two peaks are 20 eV apart, a satellite at most 10 eV from its peak
+                    if half:
+                        whole_main *= (8.66 + 16.73) / (16.73 if min(side) < 947 else 8.66)
+                share, how = (r0 * whole_main / (areas[line] * gap["whole"]), r1 * whole_main / (areas[line] * gap["whole"])), f"the measured {main}" + (" (one peak of the doublet, completed to both)" if half else "")
             elif sv and seen.get(el, ("", ""))[1] in ("seen", "maybe"):
                 _, m0, m1, wide, _ = next(q for q in SURVEY if q[0] == main)
                 a, _ = sv.area(m0 - 4, m1 + wide)
@@ -290,13 +291,13 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
                        f"{other} is {100 * r0:.0f}–{100 * r1:.0f} % as strong as {main} (Scofield, J. Electron Spectrosc. Relat. Phenom. 8 (1976) 129; "
                        "the upper value allows for the greater escape depth), and a thin layer on top would raise the share. "
                        + (f"Lines of {join(v)} lie under {main} in the survey, which makes the highest value too high. " if (v := (seen.get(el) or ("", "", []))[2]) else "")
-                       + (f"The signal that is not in the fit near {f1(gap['be_here'])} eV lies where {other} falls. " if gap["here"] > 0 and share[1] > 0.05 else "")
+                       + (f"The signal that is not in the fit near {f1(gap['be_here'])} eV can be {other}. " if gap["here"] > 0 and share[1] > 0.05 else "")
                        + f"\nWhat to do: {'' if areas.get(main, 0) > 0 else f'Measure {main}, then '}{'F' if areas.get(main, 0) > 0 else 'f'}it {other} in {line} with its area fixed from {main}.")
             basis = f"Estimated from {how}." + (f" Lines of {join(v)} lie under {main} there too, which makes the highest value too high." if v else "")
             level = "no" if share[1] > 0.25 else "check" if share[1] > 0.05 else "ok"
             if level == "no" and seen.get(el, ("", ""))[1] == "maybe":
                 level = "check"
-            if al and level != "ok":
+            if al and level != "ok" and (areas.get(main, 0) > 0 or seen[el][1] == "seen"):
                 under[line] = (other, b0, b1, share[1] * areas[line] * gap["whole"])
             size = f"{rng} of the {line} signal may be {el}"
         else:
@@ -331,20 +332,27 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
 
     def part(q, k):
         return q[3][k] / max(1.0, much[q[6]][k])   # no more than the whole line
-    for k in (0, 1) if counts else ():
-        comp = {l: v for l, v in at.items() if v is not None}
-        for q in counts:
-            _, _, main, _, t, _, l, w = q
-            comp[l] = at[l] * w * (1 - sum(part(o, k) for o in counts if o[6] == l))
-            if not areas.get(main, 0) > 0:   # not acquired: its atoms, from the share and the signal per atom
-                comp[main] = part(q, k) * at[l] * w / t[k]
-        whole = sum(comp.values())
-        for l, v in comp.items():
-            ends.setdefault(l, []).append(100 * v / whole)
+    def compose(only=None):   # only: this line alone corrected
+        out = {}
+        for k in (0, 1):
+            comp = {l: v for l, v in at.items() if v is not None}
+            for q in counts:
+                _, _, main, _, t, _, l, w = q
+                if only and l != only:
+                    continue
+                comp[l] = at[l] * w * (1 - sum(part(o, k) for o in counts if o[6] == l))
+                if not areas.get(main, 0) > 0:   # not acquired: its atoms, from the share and the signal per atom
+                    comp[main] = part(q, k) * at[l] * w / t[k]
+            whole = sum(comp.values())
+            for l, v in comp.items():
+                out.setdefault(l, []).append(100 * v / whole if whole > 0 else 0.0)
+        return out
+    if counts:
+        ends = compose()
     for _, other, _, _, _, _, line, _ in counts:
         if line != "Al 2p":
             continue
-        left, todo = f"With {other} taken out, {line.split()[0]} is {amount_range(*ends[line])}.", "\nWhat to do: "
+        left, todo = f"With {other} taken out and all other signal counted as {line.split()[0]}, {line.split()[0]} is {amount_range(*compose(line)[line])}.", "\nWhat to do: "
         for m in marks:
             if m["line"] == line and m["topic"] == "overlap":
                 m["details"] = m["details"].replace(todo, left + todo)
@@ -416,12 +424,13 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
                 g = gap_of(r, comps, b0, b1)
                 left = g["here"] - min(g["here"], most / g["own"] if g["own"] > 0 else 0.0)
                 if g["here"] > 0:
-                    rest = p * (g["all"] - g["here"] + left) / g["all"]
+                    u = g["all"] - g["here"] + left
+                    rest = math.floor(100 * u / (1 + u) + 0.5)   # of the signal without that line
                     if rest <= 8:
-                        explained[line] = f"{other} falls here, near {f1(g['be_here'])} eV: that can explain the signal that is not in the fit."
+                        explained[line] = f"{other} can explain the signal that is not in the fit near {f1(g['be_here'])} eV."
                         continue
                     p, be = rest, f1(g["be_here"] if left > g["away"] else g["be_away"])
-                    explained[line] = f"{other} falls here too, but can explain only part of the signal that is not in the fit: {p:.0f} % is still missing, near {be} eV."
+                    explained[line] = f"{other} can explain only part of the signal that is not in the fit: {p:.0f} % is still missing, near {be} eV."
                     det = f"Without the part that {other} can explain, {p:.0f} % of the signal is not in the fit.\n{det}"
             big = p >= 25
             row(orb, "no" if big else "check", ("Do not use: " if big else "Check: ") + f"{p:.0f} % of the signal is not in the fit; too low if that is {orb.split()[0]}.", det, t,

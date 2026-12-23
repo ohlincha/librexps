@@ -47,4 +47,6 @@ edge, taken as a 2.5 eV wide peak plus half of it for 2p1/2.
 
 Cu 3p (about 75-77 eV) lies beside Al 2p, where a fit often leaves it out. The share is therefore of all signal in the
 Al 2p window, fitted or not, and signal missing from the fit between 74.5 and 79 eV is put down to Cu 3p up to the
-upper value; only what is left over is reported as missing. The Al range counts everything that is not Cu 3p as Al.
+upper value; what is left over is reported when it is more than 8 % of the signal without Cu 3p. The Al range counts
+everything that is not Cu 3p as Al. When only one peak of Cu 2p was fitted, the other is added by the cross-sections.
+From a survey, Cu 2p is taken between 928 and 966 eV and the Al 2p window between 68 and 82 eV.

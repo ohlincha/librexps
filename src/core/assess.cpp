@@ -300,18 +300,19 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
         const bool hasMain = areas.value(main) > 0, known = sigmas().contains(el);
         const bool al = line == "Al 2p";   // here the other line lies beside the peak, where a fit leaves it out
         const Gap gap = al ? gapOf(*r, fit[line], b) : Gap();
-        bool share = false;
+        bool share = false, half = false;
         double s0 = 0, s1 = 0, r0 = 0, r1 = 0, full = areas.value(main);
         if (el == "Cu") {   // a scan or fit of one peak of the doublet only: the other from the cross-sections (about 932-935 and 952-955 eV)
-            bool main3 = false, main1 = false;
-            for (const Region &q : first) for (const Component &c : fit[q.name]) if (orbitalOf(c.name, q.name) == main && c.area > 0) (c.centre < 947 ? main3 : main1) = true;
-            if (main3 != main1) full *= (8.66 + 16.73) / (main3 ? 16.73 : 8.66);
+            double a = INFINITY, z = -INFINITY;
+            for (const Region &q : first) for (const Component &c : fit.value(q.name)) if (orbitalOf(c.name, q.name) == main && c.area > 0) a = std::min(a, c.centre), z = std::max(z, c.centre);
+            half = z - a < 15;   // the two peaks are 20 eV apart, a satellite at most 10 eV from its peak
+            if (half) full *= (8.66 + 16.73) / (a < 947 ? 16.73 : 8.66);
         }
         S how;
         if (known && areas.value(line) > 0) {
             const Sigma g = sigmas()[el];
             r0 = g.s3 / g.s2, r1 = r0 * std::pow((1486.6 - g.e3) / (1486.6 - g.e2), 0.75);
-            if (hasMain) share = true, s0 = r0 * full / (areas[line] * gap.whole), s1 = r1 * full / (areas[line] * gap.whole), how = "the measured " + main;
+            if (hasMain) share = true, s0 = r0 * full / (areas[line] * gap.whole), s1 = r1 * full / (areas[line] * gap.whole), how = "the measured " + main + (half ? " (one peak of the doublet, completed to both)" : "");
             else if (sv && (sf.how == Seen || sf.how == Maybe)) {
                 const Look *k = std::find_if(std::begin(looks), std::end(looks), [&](const Look &q) { return main == QLatin1String(q.line); });
                 const double a = survey->area(k->lo - 4, k->hi + k->wide).first;
@@ -333,12 +334,12 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
             details = where + "From " + how + ", " + el + " can make up " + rng + " of the " + line + " signal. This is an estimate: " + other + " is " + f0(100 * r0) + "–" + f0(100 * r1)
                 + " % as strong as " + main + " (Scofield, J. Electron Spectrosc. Relat. Phenom. 8 (1976) 129; the upper value allows for the greater escape depth), and a thin layer on top would raise the share. "
                 + (sf.rival.isEmpty() ? S() : "Lines of " + join(sf.rival) + " lie under " + main + " in the survey, which makes the highest value too high. ")
-                + (gap.here > 0 && s1 > 0.05 ? "The signal that is not in the fit near " + f1(gap.beHere) + " eV lies where " + other + " falls. " : S())
+                + (gap.here > 0 && s1 > 0.05 ? "The signal that is not in the fit near " + f1(gap.beHere) + " eV can be " + other + ". " : S())
                 + "\nWhat to do: " + (hasMain ? S("Fit ") : "Measure " + main + ", then fit ") + other + " in " + line + " with its area fixed from " + main + ".";
             basis = "Estimated from " + how + "." + (sf.rival.isEmpty() ? S() : " Lines of " + join(sf.rival) + " lie under " + main + " there too, which makes the highest value too high.");
             level = s1 > 0.25 ? Level::No : s1 > 0.05 ? Level::Check : Level::Ok;
             if (level == Level::No && sf.how == Maybe) level = Level::Check;
-            if (al && level != Level::Ok) under[line] = {&b, s1 * areas[line] * gap.whole};
+            if (al && level != Level::Ok && (hasMain || sf.how == Seen)) under[line] = {&b, s1 * areas[line] * gap.whole};
             size = rng + " of the " + line + " signal may be " + el;
         } else {
             level = other == "Fe 3p" ? Level::No : Level::Check;
@@ -368,23 +369,30 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
     QMap<S, QPair<double, double>> much;   // the shares of one line together: no more than the whole line
     for (const Taken &q : taken) much[q.line].first += q.s[0], much[q.line].second += q.s[1];
     auto part = [&](const Taken &q, int k) { return q.s[k] / std::max(1.0, k ? much[q.line].second : much[q.line].first); };
-    for (int k = 0; k < 2 && !taken.isEmpty(); ++k) {
-        double whole = 0;
-        QMap<S, double> comp, sum;
-        for (auto it = at.cbegin(); it != at.cend(); ++it) if (std::isfinite(it.value())) comp[it.key()] = it.value();
-        for (const Taken &q : taken) sum[q.line] += part(q, k);
-        for (const Taken &q : taken) {
-            comp[q.line] = at[q.line] * q.whole * (1 - sum[q.line]);
-            if (!(areas.value(q.main) > 0)) comp[q.main] = part(q, k) * at[q.line] * q.whole / q.t[k];   // not acquired: its atoms, from the share and the signal per atom
+    auto compose = [&](const S &only) {   // only: this line alone corrected
+        QMap<S, QPair<double, double>> out;
+        for (int k = 0; k < 2; ++k) {
+            double whole = 0;
+            QMap<S, double> comp, sum;
+            for (auto it = at.cbegin(); it != at.cend(); ++it) if (std::isfinite(it.value())) comp[it.key()] = it.value();
+            for (const Taken &q : taken) sum[q.line] += part(q, k);
+            for (const Taken &q : taken) {
+                if (!only.isEmpty() && q.line != only) continue;
+                comp[q.line] = at[q.line] * q.whole * (1 - sum[q.line]);
+                if (!(areas.value(q.main) > 0)) comp[q.main] = part(q, k) * at[q.line] * q.whole / q.t[k];   // not acquired: its atoms, from the share and the signal per atom
+            }
+            for (double v : comp) whole += v;
+            for (auto it = comp.cbegin(); it != comp.cend(); ++it) (k ? out[it.key()].second : out[it.key()].first) = whole > 0 ? 100 * it.value() / whole : 0;
         }
-        for (double v : comp) whole += v;
-        for (auto it = comp.cbegin(); it != comp.cend(); ++it) (k ? ends[it.key()].second : ends[it.key()].first) = 100 * it.value() / whole;
-    }
+        return out;
+    };
+    if (!taken.isEmpty()) ends = compose(S());
     A.corrected = ends;
     for (const Taken &q : taken) {
         A.correctedFor << Assessment::Overlap{q.other, part(q, 0), part(q, 1), q.t[0], q.t[1], q.whole};
         if (q.line != "Al 2p") continue;
-        const S left = "With " + q.other + " taken out, " + el0(q.line) + " is " + amountRange(ends[q.line].first, ends[q.line].second) + ".", todo = "\nWhat to do: ";
+        const auto range = compose(q.line)[q.line];
+        const S left = "With " + q.other + " taken out and all other signal counted as " + el0(q.line) + ", " + el0(q.line) + " is " + amountRange(range.first, range.second) + ".", todo = "\nWhat to do: ";
         for (Mark &m : marks)
             if (m.line == q.line && m.topic == "overlap") {
                 m.details.replace(todo, left + todo);
@@ -463,13 +471,13 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
                 const Gap g = gapOf(*r, comps, *band);
                 const double left = g.here - std::min(g.here, g.own > 0 ? most / g.own : 0);
                 if (g.here > 0) {
-                    const double rest = p * (g.all - g.here + left) / g.all;
+                    const double u = g.all - g.here + left, rest = std::floor(100 * u / (1 + u) + 0.5);   // of the signal without that line
                     if (rest <= 8) {
-                        A.explained[line] = S(band->other) + " falls here, near " + f1(g.beHere) + " eV: that can explain the signal that is not in the fit.";
+                        A.explained[line] = S(band->other) + " can explain the signal that is not in the fit near " + f1(g.beHere) + " eV.";
                         continue;
                     }
                     p = rest, be = f1(left > g.away ? g.beHere : g.beAway);
-                    A.explained[line] = S(band->other) + " falls here too, but can explain only part of the signal that is not in the fit: " + f0(p) + " % is still missing, near " + be + " eV.";
+                    A.explained[line] = S(band->other) + " can explain only part of the signal that is not in the fit: " + f0(p) + " % is still missing, near " + be + " eV.";
                     d = "Without the part that " + S(band->other) + " can explain, " + f0(p) + " % of the signal is not in the fit.\n" + d;
                 }
             }
