@@ -50,7 +50,7 @@ jobs:
           done
           python3 tests/make_demo.py demo
           librexps-cli demo | tee report.txt
-          grep -q "not fitted" report.txt
+          grep -q "signal is not in the fit" report.txt
           QT_QPA_PLATFORM=offscreen LIBREXPS_SHOT=shot.png,2 LibreXPS demo
           test -s shot.png
       - uses: actions/upload-artifact@v4
@@ -103,7 +103,7 @@ jobs:
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
           Remove-Item env:QT_PLUGIN_PATH -ErrorAction SilentlyContinue
           & "$app\librexps-cli.exe" demo | Tee-Object report.txt
-          if (-not (Select-String -Quiet "not fitted" report.txt)) { throw "installed checker failed" }
+          if (-not (Select-String -Quiet "signal is not in the fit" report.txt)) { throw "installed checker failed" }
           $env:LIBREXPS_SHOT = "shot.png,2"
           $g = Start-Process "$app\LibreXPS.exe" -ArgumentList "demo" -Wait -PassThru -NoNewWindow
           if (-not (Test-Path shot.png)) { throw "GUI did not run ($($g.ExitCode))" }
@@ -142,7 +142,7 @@ jobs:
           lipo -archs "$APP/Contents/MacOS/LibreXPS"
           python3 tests/make_demo.py demo
           env -u QT_PLUGIN_PATH "$APP/Contents/MacOS/librexps-cli" demo | tee report.txt
-          grep -q "not fitted" report.txt
+          grep -q "signal is not in the fit" report.txt
           env -u QT_PLUGIN_PATH QT_QPA_PLATFORM=offscreen LIBREXPS_SHOT=shot.png,2 "$APP/Contents/MacOS/LibreXPS" demo
           test -s shot.png
       - name: dmg

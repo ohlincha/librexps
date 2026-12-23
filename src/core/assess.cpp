@@ -168,6 +168,12 @@ bool fitAbove(const Region &r) {   // where the fit lies above the data: farther
     return n >= 5 && sum / n > 4;
 }
 
+// how an element was seen in the survey (outside the function: MSVC does not accept a local enum in a local struct)
+namespace {
+enum How { None, Seen, Maybe, Label };
+struct Found { QString line; How how = None; QStringList rival; };
+}
+
 Assessment assess(const Sample &smp, const TableMatch &table) {
     Assessment A;
     A.sample = smp.name;
@@ -227,8 +233,6 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
     for (const auto &p : smp.survey) svLo = std::min(svLo, p.first), svHi = std::max(svHi, p.first);
     const bool sv = smp.survey.size() > 50 && svLo <= 49 && svHi >= 735;
     QScopedPointer<Survey> survey(sv ? new Survey(smp.survey, first, fit) : nullptr);
-    enum How { None, Seen, Maybe, Label };
-    struct Found { S line; How how = None; QStringList rival; };
     QMap<S, Found> seen;
     QMap<S, double> edges, est;
     QMap<S, S> labelled;
