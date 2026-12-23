@@ -49,6 +49,85 @@ int align(const QVector<double> &net, const QVector<double> &env, int hint) {
     return best;
 }
 
+// value of column v at the (fractional) index q: cubic through the four points around it (Catmull-Rom), which keeps the area
+double between(const QVector<double> &v, double q) {
+    const int j = int(std::floor(q + 1e-9)), n = v.size();
+    const double t = q - j;
+    if (t < 1e-6) return j >= 0 && j < n ? v[j] : NAN;
+    if (j < 0 || j + 1 >= n || std::isnan(v[j]) || std::isnan(v[j + 1])) return NAN;
+    const double b = v[j], c = v[j + 1];
+    const double a = j > 0 && !std::isnan(v[j - 1]) ? v[j - 1] : 2 * b - c, d = j + 2 < n && !std::isnan(v[j + 2]) ? v[j + 2] : 2 * c - b;
+    return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
+}
+
+// put the fit of a text export on its data with the charge correction corr (eV): the fit's smooth columns are read between
+// their points, the data stay as measured
+void place(Region &r, double corr) {
+    const int n = r.rawBe.size();
+    const double k = -corr / (r.rawBe[0] - r.rawBe[1]);
+    r.between = std::abs(k - std::floor(k + 0.5)) > 1e-6;
+    auto move = [&](const QVector<double> &v) {
+        QVector<double> o(n);
+        for (int i = 0; i < n; ++i) o[i] = between(v, i + k) + r.bg[i];
+        return o;
+    };
+    for (int i = 0; i < n; ++i) r.be[i] = r.rawBe[i] + corr;
+    for (int c = 0; c < r.comps.size(); ++c) r.comps[c].second = move(r.rawComps[c]);
+    r.env = move(r.rawEnv);
+}
+
+// the correction with the part below one step: least χ² within one step of the whole-step offset, and its uncertainty
+void refine(Region &r) {
+    const int n = r.rawBe.size();
+    const double step = r.rawBe[0] - r.rawBe[1];
+    if (step == 0) return;
+    const int k = int(std::floor(-r.correction / step + 0.5));
+    const int from = std::max(0, 1 - k), to = std::min(n, n - 1 - k);   // the same points for every offset tried
+    if (to - from < 5) return;
+    QVector<double> cost(201, 0.0);
+    int m = 0;
+    for (int q = 0; q < 201; ++q) {
+        for (int i = from; i < to; ++i) {
+            const double d = (r.spec[i] - r.bg[i] - between(r.rawEnv, i + k + (q - 100) / 100.0)) / r.sigma(i);
+            cost[q] += d * d;
+        }
+        if (cost[q] < cost[m]) m = q;
+    }
+    if (m == 0 || m == 200) return;
+    const double bend = cost[m - 1] - 2 * cost[m] + cost[m + 1];
+    if (!(bend > 0)) return;
+    const double top = m - 100 + 0.5 * (cost[m - 1] - cost[m + 1]) / bend;
+    r.fine = -(k + top / 100) * step;
+    r.fineErr = std::max(0.005, std::sqrt(2 * cost[m] / (to - from) / bend) / 100 * std::abs(step));
+}
+
+// one sample has one charge correction: the weighted mean of its regions' exact ones. A region that clearly has another (over
+// 0.05 eV and three times its uncertainty) keeps its own
+void refineSample(QVector<Region> &rs) {
+    QVector<double> f;
+    for (Region &r : rs)
+        if (std::isfinite(r.correction) && !r.rawBe.isEmpty()) {
+            refine(r);
+            if (std::isfinite(r.fine)) f << r.fine;
+        }
+    if (f.isEmpty()) return;
+    std::sort(f.begin(), f.end());
+    const double mid = f.size() % 2 ? f[f.size() / 2] : (f[f.size() / 2 - 1] + f[f.size() / 2]) / 2;
+    const bool any = std::any_of(f.cbegin(), f.cend(), [mid](double v) { return std::abs(v - mid) <= 0.05; });
+    double a = 0, w = 0;
+    for (const Region &r : rs)
+        if (std::isfinite(r.fine) && (!any || std::abs(r.fine - mid) <= 0.05)) a += r.fine / (r.fineErr * r.fineErr), w += 1 / (r.fineErr * r.fineErr);
+    const double common = a / w;
+    for (Region &r : rs) {
+        if (!std::isfinite(r.correction) || r.rawBe.isEmpty()) continue;
+        const bool fine = std::isfinite(r.fine);
+        if (std::abs(r.correction - common) > 0.1 + 1e-6 && !fine) continue;
+        r.ownShift = fine && std::abs(r.fine - common) > std::max(0.05, 3 * r.fineErr);
+        const double c = r.ownShift ? r.fine : common;
+        if (std::abs(c - r.correction) > 0.005) place(r, c), r.correction = c;   // else the whole step is right
+    }
+}
+
 QString strip(QString c) { return c.remove(QStringLiteral("(cps)")).remove(QStringLiteral("(eV)")).trimmed(); }
 }  // namespace
 
@@ -187,6 +266,8 @@ bool loadText(const QString &path, Region *r, QString *error, int hint) {
             if (i + k >= 0 && i + k < n) o[i] = v[i + k] + r->bg[i];   // net -> absolute
         return o;
     };
+    r->rawBe = r->be, r->rawEnv = env;
+    for (const auto &c : comps) r->rawComps << c.second;
     r->env = shift(env);
     for (auto &c : comps) r->comps.append({c.first, shift(c.second)});
     const double step = n > 1 ? r->be[0] - r->be[1] : 0.1;
@@ -352,7 +433,7 @@ QVector<Sample> loadSamples(const QStringList &paths, QStringList *errors) {
         for (const Region &r : rs) if (std::isfinite(r.correction)) known << r.correction;
         std::sort(known.begin(), known.end());
         if (!known.isEmpty()) {
-            const double mid = known.size() % 2 ? known[known.size() / 2] : (known[known.size() / 2 - 1] + known[known.size() / 2]) / 2;   // median
+            double mid = known.size() % 2 ? known[known.size() / 2] : (known[known.size() / 2 - 1] + known[known.size() / 2]) / 2;   // median
             for (Region &r : rs)
                 if (!r.alignProblem.isEmpty() && r.be.size() > 1 && r.be[0] != r.be[1]) {
                     const double signedStep = r.be[0] - r.be[1];   // as loadText: correction = -k × step
@@ -361,10 +442,17 @@ QVector<Sample> loadSamples(const QStringList &paths, QStringList *errors) {
                     if (loadText(r.path, &again, &e, int(std::lround(-mid / signedStep))) && again.alignProblem.isEmpty()) {
                         again.name = r.name;
                         again.alignProblem = QStringLiteral("offset taken from the sample's other regions");
-                        again.correction = NAN;
+                        again.guess = again.correction, again.correction = NAN;
                         r = again;
                     }
                 }
+            refineSample(rs);
+            QVector<double> exact;
+            for (const Region &r : rs) if (std::isfinite(r.correction)) exact << r.correction;
+            std::sort(exact.begin(), exact.end());
+            mid = exact.size() % 2 ? exact[exact.size() / 2] : (exact[exact.size() / 2 - 1] + exact[exact.size() / 2]) / 2;
+            for (Region &r : rs)
+                if (r.alignProblem.startsWith(QLatin1String("offset taken")) && std::abs(mid - r.guess) > 0.005) place(r, mid);
             for (auto &q : s.survey) q.first += mid;   // measured scale as well
             for (Region &r : rs)
                 if (!r.hasFit() && r.fromText)

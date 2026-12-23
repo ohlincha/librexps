@@ -304,7 +304,7 @@ void speciesChecks(const QString &name, const TableEntry &t, const Sample &s, QV
         {"Li3PO4", "Li3PO4|Li-phosphate", {{"Li", 3}, {"P", 1}}}, {"LiFePO4", "LFP|LiFePO4", {{"Li", 1}, {"Fe", 1}, {"P", 1}}},
         {"Cu(OH)2", "Cu\\(OH\\)2", {{"Cu", 1}}}, {"NaHCO3", "NaHCO3", {{"Na", 1}}},
         {"TiO2", "TiO2", {{"Ti", 1}}}, {"Nb2O5", "Nb2O5", {{"Nb", 2}}}, {"WO3", "WO3|W18O49", {{"W", 1}}},
-        {"CF2 (PVDF)", "CF2", {{"F", 2}, {"C", 1}}}, {"NMC", "NMC", {{"Li", 0}, {"Ni", 0}, {"Mn", 0}, {"Co", 0}}}};
+        {"CF2", "CF2", {{"F", 2}, {"C", 1}}}, {"NMC", "NMC", {{"Li", 0}, {"Ni", 0}, {"Mn", 0}, {"Co", 0}}}};
     QSet<QString> have;
     for (auto it = t.lines.cbegin(); it != t.lines.cend(); ++it) have << it.key().section(' ', 0, 0);
     for (const Region &r : s.regions) if (r.hasFit()) have << r.name.section(' ', 0, 0);

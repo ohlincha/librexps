@@ -1121,6 +1121,100 @@ class Answers(Base):
         self.assertEqual(self.marks(a, "line", "P 2p")[0]["topic"], "charging")
 
 
+class PartOfAStep(Base):
+    """text exports whose charge correction is not a whole number of steps (0.1 eV)"""
+
+    def write(self, region, peaks, corr, fitted=None, seed=1, wide=6.0):
+        """peaks on the corrected scale; the spectrum is measured corr eV lower, the fit's columns are on the corrected scale"""
+        lo, hi = min(p[0] for p in peaks.values()) - wide - corr, max(p[0] for p in peaks.values()) + wide
+        rnd, n = random.Random(seed), round((hi - lo) / 0.1) + 1
+        be = [round(hi - 0.1 * i, 2) for i in range(n)]
+        spec = [y + rnd.gauss(0, math.sqrt(y)) for y in (BG + sum(peak(e + corr, *p) for p in peaks.values()) for e in be)]
+        path = os.path.join(self.d, "T_" + region.replace(" ", ""))
+        write_text(path, region, be, spec, [BG] * n, {k: [peak(e, *p) for e in be] for k, p in (fitted or peaks).items()})
+        return path
+
+    O, C = {"O 1s A": (530.2, 1.1, 40000)}, {"C 1s A": (284.8, 1.2, 4000)}
+
+    def region(self, keep, name):
+        return next(r for r in keep[0][1] if r.name == name)
+
+    def test_the_part_below_one_step_is_found(self):
+        for corr in (1.251, 2.952, -0.349):
+            keep = []
+            out = texts(x.run([self.write("O 1s", self.O, corr), self.write("C 1s", self.C, corr, seed=2)], keep))["T"]
+            self.lacks(out, "Residual")
+            self.lacks(out, "different amounts")
+            for name, c in (("O 1s", 530.2), ("C 1s", 284.8)):
+                self.assertAlmostEqual(self.region(keep, name).correction, corr, delta=0.006)
+                self.assertAlmostEqual(keep[0][2][name][0]["centre"], c, delta=0.051)
+
+    def test_moving_the_fit_keeps_its_area_and_the_data(self):
+        r = x.load_text(self.write("O 1s", self.O, 1.251))
+        spec, a = list(r.spec), r.component("O 1s A")
+        x.refine_sample([r])
+        b = r.component("O 1s A")
+        self.assertTrue(r.between)
+        self.assertEqual(spec, r.spec)
+        self.assertAlmostEqual(b["area"] / a["area"], 1, delta=1e-4)
+        self.assertAlmostEqual(b["fwhm"], a["fwhm"], delta=1e-6)
+
+    def test_a_misplaced_component_still_shows(self):
+        true = {"Nb 3d 5/2": (207.3, 1.0, 20000), "Nb 3d 3/2": (210.0, 1.0, 13500)}
+        bad = {"Nb 3d 5/2": (207.3, 1.0, 20000), "Nb 3d 3/2": (210.2, 1.0, 13500)}
+        out = texts(x.run([self.write("Nb 3d", true, 1.251, bad), self.write("O 1s", self.O, 1.251), self.write("C 1s", self.C, 1.251)]))["T"]
+        self.has(out, "Residual")
+        self.lacks(out, "too small to matter")
+
+    def test_a_region_with_another_shift_is_told(self):
+        out = texts(x.run([self.write("Nb 3d", {"Nb 3d 5/2": (207.3, 1.0, 20000), "Nb 3d 3/2": (210.0, 1.0, 13500)}, 1.35),
+                           self.write("O 1s", self.O, 1.251), self.write("C 1s", self.C, 1.251), self.write("N 1s", {"N 1s A": (400.0, 1.2, 9000)}, 1.251)]))["T"]
+        self.has(out, "corrected by different amounts")
+        self.has(out, "Nb 3d +1.35")
+
+    def test_a_small_deviation_in_a_strong_line_is_no_fault(self):
+        true = {"O 1s A": (530.2, 1.1, 60000), "O 1s B": (531.6, 1.1, 1800)}
+        res = x.run([self.write("O 1s", true, 0.0, {"O 1s A": (530.2, 1.1, 60000)})])
+        self.has(texts(res)["T"], "too small to matter")
+        self.assertFalse([m for m in res[0][1].assessment["marks"] if m["topic"] == "residual"])
+
+
+class LiWindow(Base):
+    """Na 2s, Nb 4s and Ti 3s lie where Li 1s is looked for"""
+    path, ask, marks, row = Answers.path, Answers.ask, Answers.marks, Answers.row
+    NB, NA, TI = [(207.3, 3.0, 9000), (210.0, 3.0, 6000)], [(1071.5, 3.0, 8000)], [(458.6, 3.0, 2000), (464.3, 3.5, 1000)]
+    WEAK = [(60.2, 4.0, 700), (63.6, 3.0, 900), (62.0, 3.0, 120)]   # Nb 4s, Na 2s, Ti 3s
+
+    def oxide(self, extra=()):
+        regions = {"C 1s": spectrum(278, 292, {"C 1s A": (284.8, 1.4, 1500)}), "O 1s": spectrum(525, 535, {"O 1s A": (530.2, 1.4, 20000)}),
+                   "Na 1s": spectrum(1065, 1078, {"Na 1s A": (1071.5, 1.6, 8000)}),
+                   "Nb 3d": spectrum(202, 215, {"Nb 3d 5/2": (207.3, 1.2, 9000), "Nb 3d 3/2": (210.0, 1.2, 6000)}),
+                   "Ti 2p": spectrum(453, 470, {"Ti 2p 3/2": (458.6, 1.2, 2000), "Ti 2p 1/2": (464.3, 1.9, 630)})}
+        return self.ask(regions, survey([(284.8, 2.5, 1500), (530.2, 2.5, 20000), *self.NB, *self.NA, *self.TI, *self.WEAK, *extra]))
+
+    def test_no_li(self):
+        a = self.oxide()
+        self.assertFalse(self.marks(a, "survey"))
+        self.assertEqual(a["amounts"]["level"], "ok")
+
+    def test_li_beside_them(self):
+        a = self.oxide([(55.4, 2.5, 900)])
+        li = self.row(a, "Li 1s")
+        self.assertIn("in the survey", li["text"])
+        self.assertIn("Measure Li 1s", li["details"])
+
+    def test_more_li_than_the_anions_allow_is_not_claimed(self):
+        a = self.oxide([(55.4, 2.5, 9000)])
+        li = self.row(a, "Li 1s")
+        self.assertIn("may be in the survey", li["text"])
+        self.assertNotIn("at.%", li["text"])
+        self.assertIn("leave no room", li["details"])
+
+    def test_cl_beside_nb(self):
+        a = self.oxide([(198.8, 2.5, 900), (200.4, 2.5, 450)])
+        self.assertIn("seen in the survey", self.row(a, "Cl 2p")["text"])
+
+
 @unittest.skipUnless(CLI, "needs LIBREXPS_CLI (the C++ engine)")
 class SpeciesLinks(Base):
     """librexps-cli --species: likely species per component and the links between the elements of a compound"""

@@ -18,13 +18,24 @@ BANDS = {("Fe", "Li 1s"): ("Fe 3p", 53.0, 56.0), ("Mn", "Li 1s"): ("Mn 3p", 48.0
          ("Ni", "Li 1s"): ("Ni 3p", 67.0, 68.0), ("F", "Ni 2p"): ("F KLL", 830.0, 870.0), ("Cu", "Al 2p"): ("Cu 3p", 75.0, 77.0)}
 # main lines looked for in the survey: line, range of the (2p3/2, 3d5/2) peak, width of the whole line above it, and the
 # elements whose Auger, core or energy-loss lines lie there too (then the signal alone does not prove the element)
-SURVEY = [("Li 1s", 53.0, 58.0, 5.0, "Fe Mn Co Cu Al"), ("Al 2p", 72.0, 77.0, 5.0, "Cu"), ("Si 2p", 98.0, 104.0, 5.0, ""),
-          ("P 2p", 129.0, 136.0, 5.0, "Al"), ("S 2p", 161.0, 170.0, 6.0, ""), ("Cl 2p", 198.0, 201.0, 6.0, "P"),
-          ("Ca 2p", 346.0, 349.0, 9.0, "Mg"), ("N 1s", 396.0, 404.0, 5.0, "Cd"), ("Ti 2p", 454.0, 460.0, 11.0, ""),
+SURVEY = [("Li 1s", 53.0, 58.0, 5.0, "Fe Mn Co Cu Al Mg Zr Ag"), ("Al 2p", 72.0, 77.0, 5.0, "Cu Cr In Ta Pt"), ("Si 2p", 98.0, 104.0, 5.0, "Co"),
+          ("P 2p", 129.0, 136.0, 5.0, "Al Pb"), ("S 2p", 161.0, 170.0, 6.0, "Bi Se"), ("Cl 2p", 198.0, 201.0, 6.0, "P"),
+          ("Ca 2p", 346.0, 349.0, 9.0, "Mg"), ("N 1s", 396.0, 404.0, 5.0, "Cd Mo Ta"), ("Ti 2p", 454.0, 460.0, 11.0, ""),
           ("Mn 2p", 639.0, 643.0, 17.0, "Cu Ni"), ("F 1s", 684.0, 690.0, 6.0, ""), ("Fe 2p", 706.0, 712.0, 23.0, "Cu Ni Co F"),
-          ("Co 2p", 778.0, 782.0, 22.0, "Fe Ni"), ("Ni 2p", 852.0, 857.0, 25.0, "F Mn"), ("Cu 2p", 932.0, 936.0, 30.0, ""),
+          ("Co 2p", 778.0, 782.0, 22.0, "Fe Ni Ba"), ("Ni 2p", 852.0, 857.0, 25.0, "F Mn La"), ("Cu 2p", 932.0, 936.0, 30.0, ""),
           ("Zn 2p", 1021.0, 1024.0, 27.0, ""), ("Na 1s", 1070.0, 1074.0, 6.0, ""),
           ("C 1s", 283.0, 286.0, 6.0, ""), ("O 1s", 529.0, 533.0, 6.0, "")]
+# weak lines under a looked-for line whose size is known from the element's main line: (element, its strength relative to the
+# main line, the least and the most of it inside the area taken, from, to and width of the main line). Energies: X-ray Data Booklet (LBNL), Table 1-1; strengths: Scofield, UCRL-51326
+# (1973), at 1.5 keV (docs/rsf.md)
+WEAK = {"Li 1s": [("Na", "Na 2s", 5634 / 113560, 0.0, 0.1, 1070.0, 1074.0, 6.0), ("Nb", "Nb 4s", 5389 / 108895, 0.05, 0.5, 202.0, 208.0, 6.0),
+                  ("Ti", "Ti 3s", 6333 / 105106, 0.05, 0.5, 454.0, 460.0, 11.0), ("V", "V 3s", 7199 / 128481, 0.0, 0.1, 512.0, 518.0, 11.0),
+                  ("Mo", "Mo 4s", 5907 / 126338, 0.0, 0.2, 226.0, 233.0, 7.0)],
+        "Al 2p": [("W", "W 5s", 5151 / 129935, 0.5, 1.0, 31.0, 36.5, 5.0)]}
+NEXT = {"Cl 2p": ("Nb", 203.5)}   # a strong line of another element beside the peak: the area is taken up to here
+# lowest charge of the elements in their compounds: what the anions must balance
+CHARGE = {"O": -2, "F": -1, "Cl": -1, "S": -2, "N": -3, "Na": 1, "K": 1, "Mg": 2, "Ca": 2, "Al": 3, "Ti": 3, "V": 3, "Cr": 3, "Mn": 2,
+          "Fe": 2, "Co": 2, "Ni": 2, "Cu": 1, "Zn": 2, "Zr": 4, "Nb": 4, "Mo": 4, "Cd": 2, "W": 4, "Bi": 3}
 
 
 def topic(what):
@@ -104,6 +115,19 @@ class Survey:
                 bg = [a + (b - a) * c / run for c in cum]
         return sum(y[i] - bg[i] for i in range(n)) * self.step, self.noise(lo, hi) * n ** 0.5 * self.step
 
+    def flat(self, lo, hi):
+        """(area above the level on the low-energy side, its noise)"""
+        y = self.cut(lo, hi)
+        if len(y) < 4:
+            return 0.0, 0.0
+        base = sum(y[:3]) / 3
+        return sum(v - base for v in y) * self.step, self.noise(lo, hi) * len(y) ** 0.5 * self.step
+
+    def top(self, lo, hi):
+        """energy of the highest point (mean of three): a peak outside the element's range is another element's"""
+        i = [k for k in range(1, len(self.p) - 1) if lo <= self.p[k][0] <= hi]
+        return self.p[max(i, key=lambda k: self.p[k - 1][1] + self.p[k][1] + self.p[k + 1][1])][0] if i else -1.0
+
     def edge(self, lo, hi):
         """the sharp rise on the low-energy side of a photoelectron peak, above the slope before it, when the signal
         falls again behind the peak; broad Auger and energy-loss humps rise slowly and give nothing. 0: none"""
@@ -115,7 +139,7 @@ class Survey:
             if None not in q and q[1] > 0:
                 r = q[2] - q[1] - max(0.0, (q[1] - q[0]) / 6 * 3.5)
                 back = [v for v in (w(b + k, 1.01) for k in (8, 10, 12)) if v is not None]
-                if r > best and r > 8 * s and r > 0.03 * q[1] and back and min(back) < q[2] - 0.25 * r:
+                if r > best and r > 8 * s and r > 0.03 * q[1] and back and min(back) < q[2] - 0.25 * r and lo - 1 <= self.top(b, b + 7) <= hi + 1:
                     best = r
             b += 0.5
         return best
@@ -214,29 +238,50 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
     # the rough amounts always from the same factors, so that the window and the report give the same value whatever the
     # factors in use (P 2p differs between the published and the facility's table: 1.50 became "1" in one, "2" in the other)
     rough = {**rsf, **x.PUBLISHED_RSF, **x.FACILITY}
-    total = 0.0
+    total, share, crowded = 0.0, 0.0, set()
     if sv:
         for l, lo, hi, wide, _ in SURVEY:
             if l in areas and l in rough:
                 total += max(0.0, sv.area(lo - 4, hi + wide)[0]) / rough[l]
+                share += at.get(l, 0.0)
+        if share > 30:
+            total *= 100 / share   # the measured elements whose lines are not in the list
+        room = -sum(v * CHARGE.get(l.split()[0], 0) for l, v in sorted(at.items()))   # anion charge the measured cations leave, per 100 atoms
         for l, lo, hi, wide, rivals in SURVEY:
             el = l.split()[0]
             e = sv.edge(lo, hi)
             edges[el] = e
             if el in measured:
                 continue
-            a, na = sv.area(lo - 4, hi + wide)
+            end = NEXT[l][1] if l in NEXT and NEXT[l][0] in measured else hi + wide
+            a, na = sv.area(lo - 4, end)
+            under0, under1, weak = 0.0, 0.0, []   # what weak lines of other elements give here
+            for e2, _, s, p0, p1, m0, m1, mw in WEAK.get(l, []):
+                if e2 in measured or e2 in labelled or sv.edge(m0, m1) > 0:
+                    am = s * max(0.0, sv.area(m0 - 4, m1 + mw)[0])
+                    under0, under1 = under0 + p0 * am, under1 + p1 * am * ((1486.6 - lo) / (1486.6 - m0)) ** 0.75
+                    weak.append(e2)
+            if weak:
+                a, na = sv.flat(lo - 4, hi)   # their peaks lie on the high-energy side: no background can be taken there
             rival = [r for r in rivals.split() if r in measured or r in labelled]
             clear = a > 5 * na and (e > 0 or el in labelled)
+            if clear and weak and a - under0 <= 5 * na:   # the other elements' lines explain the peak
+                clear = False
+            unsure = clear and bool(weak) and a - under1 <= max(5 * na, 0.3 * a)
+            if clear:
+                a -= (under0 + under1) / 2
             if clear and el not in labelled and rival:
                 if el not in ("Fe", "Mn", "Co") or "Li 1s" not in areas:
                     continue   # the rivals explain it; it matters only where it could hide under Li 1s
                 seen[el] = (l, "maybe", rival)
             elif clear:
-                seen[el] = (l, "maybe" if "?" in labelled.get(el, "") else "seen", rival)
+                v = a / rough[l] / total * 100 if total > 0 and l in rough else 0.0   # atoms per 100 measured
+                if el == "Li" and v > 20 and v > 2 * max(0.0, room):
+                    crowded.add(el)   # so much Li has no anions
+                seen[el] = (l, "maybe" if "?" in labelled.get(el, "") or unsure or el in crowded else "seen", rival + [q for q in weak if q not in rival])
             elif el in labelled:
                 seen[el] = (l, "label", rival)
-            if clear and total > 0 and l in rough:
+            if clear and total > 0 and l in rough and el not in crowded:
                 est[el] = a / rough[l]
         whole = total + sum(est.values())   # every element seen but not measured belongs to the whole
         est = {el: 100 * v / whole for el, v in est.items()}
@@ -374,7 +419,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
         words = {"seen": f"{el} is seen in the survey but was not measured.", "maybe": f"{el} may be in the survey" + (f", but lines of {join(rival)} lie there too." if rival else "."),
                  "label": f"{el} is labelled in the survey, but its signal is not clear."}[how]
         details = (words + (f" Label: \"{labelled[el]}\"." if el in labelled else "")
-                   + (f" Estimated amount: {amount}, from the peak sizes in the survey (could be wrong by a factor of two or more).{enough}" if amount else " The amount is unknown.")
+                   + (f" Estimated amount: {amount}, from the peak sizes in the survey (could be wrong by a factor of two or more).{enough}" if amount else " The other elements leave no room for as much as the peak would mean, so it is probably not all Li." if el in crowded else " The amount is unknown.")
                    + (f" Lines of {join(rival)} lie there too, so it may be less." if rival and how == "seen" else "")
                    + (" Li gives a very weak signal, so even a small peak can be a lot of Li." if el == "Li" else "")
                    + f"\nWhat to do: Measure {l}.")
@@ -476,7 +521,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
             lines.setdefault(line, []).append((5, "check", f"{head}.", full(f), t, ("too many components" if t == "components" else "doublets fitted wrongly") + " in {}"))
             if line not in hit:
                 refit.append((2, where))
-        elif t == "residual":
+        elif t == "residual" and level != "Note":
             lines.setdefault(line, []).append((7, "check", "The fit does not follow the data.", full(f), t, "the fit does not follow the data in {}"))
         elif t == "empty":
             lines.setdefault(line, []).append((9, "check", "Some components hold no signal.", full(f), t, "some components are empty in {}"))

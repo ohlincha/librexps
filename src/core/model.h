@@ -23,6 +23,12 @@ struct Region {
     QVector<QPair<QString, QVector<double>>> comps;   // in file order
     double step = 0.1;
     double correction = NAN;   // charge correction found in a text export (eV)
+    QVector<double> rawBe, rawEnv;   // text exports: BE as measured and the fit's columns as in the file (net), see place()
+    QVector<QVector<double>> rawComps;
+    double fine = NAN, fineErr = NAN;   // correction with the part below one step, and its uncertainty (eV)
+    bool between = false;      // the fit was moved by a part of a step
+    double guess = NAN;        // the correction taken from the other regions
+    bool ownShift = false;     // its correction clearly differs from the sample's
     QString alignProblem;
     int transMissing = 0;      // points whose transmission is missing or not positive (areas there not corrected)
     double exposure = NAN;     // s per point (dwell × sweeps); NaN: cps taken as counts (noise estimated)

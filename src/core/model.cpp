@@ -59,6 +59,15 @@ Component Region::component(int k) const {
     double lo = INFINITY, hi = -INFINITY;
     for (int i : fitted())
         if (std::isfinite(y[i]) && y[i] - bg[i] >= top / 2) lo = std::min(lo, be[i]), hi = std::max(hi, be[i]);
+    if (between && k < rawComps.size()) {   // position, height and width from the column itself, where the fit was calculated
+        const QVector<double> &v = rawComps[k];
+        int m = -1;
+        for (int i = 0; i < v.size(); ++i) if (std::isfinite(v[i]) && (m < 0 || v[i] > v[m])) m = i;
+        if (m >= 0 && std::abs(rawBe[m] - c.centre) <= 1.01 * step) {
+            c.centre = rawBe[m], c.height = v[m], lo = INFINITY, hi = -INFINITY;
+            for (int i = 0; i < v.size(); ++i) if (std::isfinite(v[i]) && v[i] >= v[m] / 2) lo = std::min(lo, rawBe[i]), hi = std::max(hi, rawBe[i]);
+        }
+    }
     c.fwhm = hi - lo;
     c.area *= step;
     c.areaT *= step;

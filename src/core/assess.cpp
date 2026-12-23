@@ -35,12 +35,25 @@ const Band bands[] = {{"Fe", "Li 1s", "Fe 3p", 53, 56}, {"Mn", "Li 1s", "Mn 3p",
 // main lines looked for in the survey: line, range of the (2p3/2, 3d5/2) peak, width of the whole line above it, and the
 // elements whose Auger, core or energy-loss lines lie there too (then the signal alone does not prove the element)
 struct Look { const char *line; double lo, hi, wide; const char *rivals; };
-const Look looks[] = {{"Li 1s", 53, 58, 5, "Fe Mn Co Cu Al"}, {"Al 2p", 72, 77, 5, "Cu"}, {"Si 2p", 98, 104, 5, ""},
-    {"P 2p", 129, 136, 5, "Al"}, {"S 2p", 161, 170, 6, ""}, {"Cl 2p", 198, 201, 6, "P"}, {"Ca 2p", 346, 349, 9, "Mg"},
-    {"N 1s", 396, 404, 5, "Cd"}, {"Ti 2p", 454, 460, 11, ""}, {"Mn 2p", 639, 643, 17, "Cu Ni"}, {"F 1s", 684, 690, 6, ""},
-    {"Fe 2p", 706, 712, 23, "Cu Ni Co F"}, {"Co 2p", 778, 782, 22, "Fe Ni"}, {"Ni 2p", 852, 857, 25, "F Mn"},
+const Look looks[] = {{"Li 1s", 53, 58, 5, "Fe Mn Co Cu Al Mg Zr Ag"}, {"Al 2p", 72, 77, 5, "Cu Cr In Ta Pt"}, {"Si 2p", 98, 104, 5, "Co"},
+    {"P 2p", 129, 136, 5, "Al Pb"}, {"S 2p", 161, 170, 6, "Bi Se"}, {"Cl 2p", 198, 201, 6, "P"}, {"Ca 2p", 346, 349, 9, "Mg"},
+    {"N 1s", 396, 404, 5, "Cd Mo Ta"}, {"Ti 2p", 454, 460, 11, ""}, {"Mn 2p", 639, 643, 17, "Cu Ni"}, {"F 1s", 684, 690, 6, ""},
+    {"Fe 2p", 706, 712, 23, "Cu Ni Co F"}, {"Co 2p", 778, 782, 22, "Fe Ni Ba"}, {"Ni 2p", 852, 857, 25, "F Mn La"},
     {"Cu 2p", 932, 936, 30, ""}, {"Zn 2p", 1021, 1024, 27, ""}, {"Na 1s", 1070, 1074, 6, ""},
     {"C 1s", 283, 286, 6, ""}, {"O 1s", 529, 533, 6, ""}};
+// weak lines under a looked-for line whose size is known from the element's main line: strength relative to the main line, the least
+// and the most of it inside the area taken, from, to and width of the main line. Energies: X-ray Data Booklet (LBNL), Table 1-1; strengths: Scofield, UCRL-51326 (1973), at 1.5 keV
+// (docs/rsf.md)
+struct Weak { const char *line, *el, *other; double s, f0, f1, m0, m1, mw; };
+const Weak weakLines[] = {{"Li 1s", "Na", "Na 2s", 5634.0 / 113560, 0, 0.1, 1070, 1074, 6}, {"Li 1s", "Nb", "Nb 4s", 5389.0 / 108895, 0.05, 0.5, 202, 208, 6},
+    {"Li 1s", "Ti", "Ti 3s", 6333.0 / 105106, 0.05, 0.5, 454, 460, 11}, {"Li 1s", "V", "V 3s", 7199.0 / 128481, 0, 0.1, 512, 518, 11},
+    {"Li 1s", "Mo", "Mo 4s", 5907.0 / 126338, 0, 0.2, 226, 233, 7}, {"Al 2p", "W", "W 5s", 5151.0 / 129935, 0.5, 1, 31, 36.5, 5}};
+// lowest charge of the elements in their compounds: what the anions must balance
+int chargeOf(const S &el) {
+    static const QMap<S, int> q{{"O", -2}, {"F", -1}, {"Cl", -1}, {"S", -2}, {"N", -3}, {"Na", 1}, {"K", 1}, {"Mg", 2}, {"Ca", 2}, {"Al", 3}, {"Ti", 3},
+        {"V", 3}, {"Cr", 3}, {"Mn", 2}, {"Fe", 2}, {"Co", 2}, {"Ni", 2}, {"Cu", 1}, {"Zn", 2}, {"Zr", 4}, {"Nb", 4}, {"Mo", 4}, {"Cd", 2}, {"W", 4}, {"Bi", 3}};
+    return q.value(el, 0);
+}
 
 S shortName(const S &name, const S &line, double centre) {
     static const QRegularExpression j("^\\d/\\d");
@@ -103,6 +116,25 @@ struct Survey {
         for (double y : v) s += y;
         return v.isEmpty() ? NAN : s / v.size();
     }
+    // (area above the level on the low-energy side, its noise)
+    QPair<double, double> flat(double lo, double hi) const {
+        const auto y = cut(lo, hi);
+        if (y.size() < 4) return {0.0, 0.0};
+        const double base = (y[0] + y[1] + y[2]) / 3;
+        double sum = 0;
+        for (double v : y) sum += v - base;
+        return {sum * step, noise(lo, hi) * std::sqrt(double(y.size())) * step};
+    }
+    // energy of the highest point (mean of three): a peak outside the element's range is another element's
+    double top(double lo, double hi) const {
+        double best = -INFINITY, be = -1;
+        for (int k = 1; k + 1 < p.size(); ++k)
+            if (p[k].first >= lo && p[k].first <= hi) {
+                const double v = p[k - 1].second + p[k].second + p[k + 1].second;
+                if (v > best) best = v, be = p[k].first;
+            }
+        return be;
+    }
     // the sharp rise on the low-energy side of a photoelectron peak, above the slope before it, when the signal falls
     // again behind the peak; broad Auger and energy-loss humps rise slowly and give nothing. 0: none
     double edge(double lo, double hi) const {
@@ -114,7 +146,10 @@ struct Survey {
             const double r = q2 - q1 - std::max(0.0, (q1 - q0) / 6 * 3.5);
             double back = INFINITY;
             for (double k : {8.0, 10.0, 12.0}) { const double v = mean(b + k, 1.01); if (!std::isnan(v)) back = std::min(back, v); }
-            if (r > best && r > 8 * s && r > 0.03 * q1 && back < q2 - 0.25 * r) best = r;
+            if (r > best && r > 8 * s && r > 0.03 * q1 && back < q2 - 0.25 * r) {
+                const double t = top(b, b + 7);
+                if (t >= lo - 1 && t <= hi + 1) best = r;
+            }
         }
         return best;
     }
@@ -246,29 +281,51 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
     // factors in use (P 2p differs between the published and the facility's table: 1.50 became "1" in one, "2" in the other)
     QMap<S, double> rough = factors;
     for (auto it = facilityRsf().cbegin(); it != facilityRsf().cend(); ++it) rough[it.key()] = it.value();
-    double total = 0;
+    double total = 0, share = 0, room = 0;
+    QSet<S> crowded;
     if (sv) {
         auto add = [&](const Look &k) {
-            if (areas.contains(k.line) && rough.contains(k.line)) total += std::max(0.0, survey->area(k.lo - 4, k.hi + k.wide).first) / rough[k.line];
+            if (areas.contains(k.line) && rough.contains(k.line)) total += std::max(0.0, survey->area(k.lo - 4, k.hi + k.wide).first) / rough[k.line], share += at.value(k.line);
         };
         for (const Look &k : looks) add(k);
+        if (share > 30) total *= 100 / share;   // the measured elements whose lines are not in the list
+        for (auto it = at.cbegin(); it != at.cend(); ++it) room -= it.value() * chargeOf(el0(it.key()));   // anion charge the measured cations leave, per 100 atoms
         double unmeasured = 0;   // every element seen but not measured belongs to the whole
         for (const Look &k : looks) {
             const S l = k.line, el = el0(l);
             const double e = survey->edge(k.lo, k.hi);
             edges[el] = e;
             if (measured.contains(el)) continue;
-            const auto a = survey->area(k.lo - 4, k.hi + k.wide);
+            // a strong line of another element beside the peak (Nb 3d): the area is taken up to it
+            auto a = survey->area(k.lo - 4, l == "Cl 2p" && measured.contains("Nb") ? 203.5 : k.hi + k.wide);
+            double under0 = 0, under1 = 0;   // what weak lines of other elements give here
+            QStringList weak;
+            for (const Weak &w : weakLines) {
+                if (l != QLatin1String(w.line) || !(measured.contains(w.el) || labelled.contains(w.el) || survey->edge(w.m0, w.m1) > 0)) continue;
+                const double am = w.s * std::max(0.0, survey->area(w.m0 - 4, w.m1 + w.mw).first);
+                under0 += w.f0 * am, under1 += w.f1 * am * std::pow((1486.6 - k.lo) / (1486.6 - w.m0), 0.75);
+                weak << w.el;
+            }
+            if (!weak.isEmpty()) a = survey->flat(k.lo - 4, k.hi);   // their peaks lie on the high-energy side: no background can be taken there
             QStringList rival;
             for (const S &r : S(k.rivals).split(' ', Qt::SkipEmptyParts)) if (measured.contains(r) || labelled.contains(r)) rival << r;
-            const bool clear = a.first > 5 * a.second && (e > 0 || labelled.contains(el));
+            bool clear = a.first > 5 * a.second && (e > 0 || labelled.contains(el));
+            if (clear && !weak.isEmpty() && a.first - under0 <= 5 * a.second) clear = false;   // the other elements' lines explain the peak
+            const bool unsure = clear && !weak.isEmpty() && a.first - under1 <= std::max(5 * a.second, 0.3 * a.first);
+            if (clear) a.first -= (under0 + under1) / 2;
             if (clear && !labelled.contains(el) && !rival.isEmpty()) {
                 // the rivals explain it; it matters only where it could hide under Li 1s
                 if ((el != "Fe" && el != "Mn" && el != "Co") || !areas.contains("Li 1s")) continue;
                 seen[el] = Found{l, Maybe, rival};
-            } else if (clear) seen[el] = Found{l, labelled.value(el).contains('?') ? Maybe : Seen, rival};
+            } else if (clear) {
+                const double v = total > 0 && rough.contains(l) ? a.first / rough[l] / total * 100 : 0.0;   // atoms per 100 measured
+                if (el == "Li" && v > 20 && v > 2 * std::max(0.0, room)) crowded << el;   // so much Li has no anions
+                QStringList all = rival;
+                for (const S &w : weak) if (!all.contains(w)) all << w;
+                seen[el] = Found{l, labelled.value(el).contains('?') || unsure || crowded.contains(el) ? Maybe : Seen, all};
+            }
             else if (labelled.contains(el)) seen[el] = Found{l, Label, rival};
-            if (clear && total > 0 && rough.contains(l)) est[el] = a.first / rough[l], unmeasured += est[el];
+            if (clear && total > 0 && rough.contains(l) && !crowded.contains(el)) est[el] = a.first / rough[l], unmeasured += est[el];
         }
         for (double &v : est) v = 100 * v / (total + unmeasured);
     }
@@ -418,7 +475,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
         const S words = how == Seen ? el + " is seen in the survey but was not measured." : how == Maybe
             ? el + " may be in the survey" + (rival.isEmpty() ? S(".") : ", but lines of " + join(rival) + " lie there too.") : el + " is labelled in the survey, but its signal is not clear.";
         const S details = words + (labelled.contains(el) ? " Label: \"" + labelled[el] + "\"." : S())
-            + (hasE ? " Estimated amount: " + amount + ", from the peak sizes in the survey (could be wrong by a factor of two or more)." + enough : S(" The amount is unknown."))
+            + (hasE ? " Estimated amount: " + amount + ", from the peak sizes in the survey (could be wrong by a factor of two or more)." + enough : crowded.contains(el) ? S(" The other elements leave no room for as much as the peak would mean, so it is probably not all Li.") : S(" The amount is unknown."))
             + (!rival.isEmpty() && how == Seen ? " Lines of " + join(rival) + " lie there too, so it may be less." : S())
             + (el == "Li" ? " Li gives a very weak signal, so even a small peak can be a lot of Li." : "") + "\nWhat to do: Measure " + l + ".";
         const bool big = hasE ? e >= 2 : !labelled.value(el).contains("trace");
@@ -525,7 +582,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
         } else if (t == "components" || t == "doublets") {
             lines[line] << Q{5, C, f.what.section('\n', 0, 0).section('.', 0, 0) + ".", d, t, t == "components" ? "too many components in {}" : "doublets fitted wrongly in {}"};
             if (!hit.contains(line)) refit << qMakePair(2, f.where);
-        } else if (t == "residual") lines[line] << Q{7, C, "The fit does not follow the data.", d, t, "the fit does not follow the data in {}"};
+        } else if (t == "residual" && f.level != Finding::Note) lines[line] << Q{7, C, "The fit does not follow the data.", d, t, "the fit does not follow the data in {}"};
         else if (t == "empty") lines[line] << Q{9, C, "Some components hold no signal.", d, t, "some components are empty in {}"};
         else if (t == "table") {
             const auto m = lineRx.match(line);

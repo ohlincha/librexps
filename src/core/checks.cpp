@@ -161,11 +161,23 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
                 QStringLiteral("Count longer (more sweeps) before fitting; otherwise report it as a trace: one peak (or one doublet) of fixed width."), QStringLiteral("The noise is as large as the features the fit draws. The fitted total can be used, within the ± given for the counting noise; the split into components and their positions cannot."), QStringLiteral("weak"));
     }
     const double chi = r.chi2();
-    if (chi > 4)
-        add(out, Finding::Warning, r.name,
-            QStringLiteral("Residual %1× the counting noise (reduced χ² %2%3).").arg(fixed(std::sqrt(chi), 1)).arg(fixed(chi, 1))
-                .arg(std::isfinite(r.exposure) ? QString() : QStringLiteral("; noise estimated from cps, the file gives no counting time")),
+    if (chi > 4) {
+        // strong lines count so well that the shape of a good fit's peaks already shows: only a deviation that matters is a warning
+        double high = 0, dev = 0;
+        QVector<double> res;
+        for (int i : fit) {
+            high = std::max(high, r.env[i] - r.bg[i]);
+            if (!(r.be[i] >= r.auger && r.be[i] <= r.auger + 4)) res << r.spec[i] - r.env[i];
+        }
+        for (int j = 1; j + 1 < res.size(); ++j) dev = std::max(dev, std::abs((res[j - 1] + res[j] + res[j + 1]) / 3));
+        dev = high > 0 ? dev / high : 1.0;
+        const bool small = dev < 0.05;
+        add(out, small ? Finding::Note : Finding::Warning, r.name,
+            QStringLiteral("Residual %1× the counting noise (reduced χ² %2%3).%4").arg(fixed(std::sqrt(chi), 1)).arg(fixed(chi, 1))
+                .arg(std::isfinite(r.exposure) ? QString() : QStringLiteral("; noise estimated from cps, the file gives no counting time"),
+                     small ? QStringLiteral(" The largest deviation is %1 % of the peak height, too small to matter for the amounts.").arg(fixed(100 * dev, 0)) : QString()),
             QStringLiteral("Look at the residual: a missing or misplaced component, or a wrong background."), QStringLiteral("The fit misses something real in the spectrum. Unless signal is missing from the fit, the total area is usually close, but the positions and shares of the components may be wrong."), QStringLiteral("residual"));
+    }
     double lo = INFINITY, hi = -INFINITY;
     for (int i : fit) lo = std::min(lo, r.be[i]), hi = std::max(hi, r.be[i]);
     for (const Component &c : comps)
@@ -367,22 +379,24 @@ void checkSample(Sample *s) {
     }
     // one sample, one charge correction
     QMap<QString, double> corr;
+    bool fine = false, own = false;   // own: a region keeps a correction of its own (refineSample)
+    for (const Region &r : s->regions) own = own || r.ownShift;
     for (const Region &r : s->regions)
-        if (std::isfinite(r.correction)) corr[r.name] = r.correction;
+        if (std::isfinite(r.correction)) corr[r.name] = r.correction, fine = fine || r.between;
     if (!corr.isEmpty()) {
         double lo = INFINITY, hi = -INFINITY, sum = 0;
         for (double v : corr) lo = std::min(lo, v), hi = std::max(hi, v), sum += v;
-        if (hi - lo > 0.25) {
+        if (corr.size() > 1 && (own || hi - lo > 0.25)) {
             QStringList l;
             QVector<QPair<double, QString>> byValue;
             for (auto it = corr.cbegin(); it != corr.cend(); ++it) byValue << qMakePair(it.value(), it.key());
             std::stable_sort(byValue.begin(), byValue.end(), [](const auto &x, const auto &y) { return x.first < y.first; });
-            for (const auto &v : byValue) l << QStringLiteral("%1 %2").arg(v.second, QString::asprintf("%+.1f", v.first));
+            for (const auto &v : byValue) l << QStringLiteral("%1 %2").arg(v.second, QString::asprintf("%+.*f", own ? 2 : 1, v.first));
             add(out, Finding::Warning, QStringLiteral("charge correction"),
                 QStringLiteral("The regions of one sample are corrected by different amounts (%1 eV).").arg(l.join(QStringLiteral(", "))),
                 QStringLiteral("One sample takes one correction; different shifts mean differential charging or a region referenced on its own."), QStringLiteral("Charging moves every peak of a sample by the same amount, so one correction should fit all regions. Different amounts mean uneven charging or one region referenced on its own: those binding energies cannot be compared with the other regions or with the literature, and assignments based on them may be wrong."), QStringLiteral("charging"));
         } else
-            add(out, Finding::Note, QStringLiteral("charge correction"), QStringLiteral("All regions corrected by %1 eV.").arg(QString::asprintf("%+.1f", sum / corr.size())),
+            add(out, Finding::Note, QStringLiteral("charge correction"), QStringLiteral("All regions corrected by %1 eV.").arg(QString::asprintf("%+.*f", fine ? 2 : 1, sum / corr.size())),
                 QStringLiteral("Report the reference used (e.g. C 1s 284.8 eV)."), QStringLiteral("Normal. Readers need the reference to compare your binding energies with theirs."), QStringLiteral("reference"));
     }
     ladders(fit, out);

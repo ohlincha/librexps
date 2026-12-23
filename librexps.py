@@ -207,7 +207,7 @@ def refine_sample(regions):
     if not good:
         return []
     mid = statistics.median(r.fine[0] for r in good)
-    near = [r for r in good if abs(r.fine[0] - mid) <= 0.1] or good
+    near = [r for r in good if abs(r.fine[0] - mid) <= 0.05] or good
     common = sum(r.fine[0] / r.fine[1] ** 2 for r in near) / sum(1 / r.fine[1] ** 2 for r in near)
     own = []
     for r in fit:
@@ -486,7 +486,13 @@ def check_region(r, out, measured=()):
     chi = sum((r.spec[i] - r.env[i]) ** 2 / r.sigma(i) ** 2 for i in pts) / dof
     if chi > 4:
         est = "" if r.exposure else "; noise estimated from cps, the file gives no counting time"
-        out.append(("Warning", r.name, f"Residual {chi ** 0.5:.1f}× the counting noise (reduced χ² {chi:.1f}{est}).",
+        # strong lines count so well that the shape of a good fit's peaks already shows: only a deviation that matters is a warning
+        high = max(r.env[i] - r.bg[i] for i in r.fitted)
+        res = [r.spec[i] - r.env[i] for i in pts]
+        dev = max((abs(sum(res[j - 1:j + 2]) / 3) for j in range(1, len(res) - 1)), default=0.0) / high if high > 0 else 1.0
+        small = dev < 0.05
+        out.append(("Note" if small else "Warning", r.name, f"Residual {chi ** 0.5:.1f}× the counting noise (reduced χ² {chi:.1f}{est})."
+                    + (f" The largest deviation is {100 * dev:.0f} % of the peak height, too small to matter for the amounts." if small else ""),
                     "Look at the residual: a missing or misplaced component, or a wrong background."))
     lo, hi = min(r.be[i] for i in r.fitted), max(r.be[i] for i in r.fitted)
     for c in comps:
@@ -859,7 +865,7 @@ SPECIES = [("LiF", r"\bLiF\b|Li-F|F-Li", {"Li": 1, "F": 1}), ("CaF2", r"CaF2", {
            ("Li3PO4", r"Li3PO4|Li-phosphate", {"Li": 3, "P": 1}), ("LiFePO4", r"LFP|LiFePO4", {"Li": 1, "Fe": 1, "P": 1}),
            ("Cu(OH)2", r"Cu\(OH\)2", {"Cu": 1}), ("NaHCO3", r"NaHCO3", {"Na": 1}),
            ("TiO2", r"TiO2", {"Ti": 1}), ("Nb2O5", r"Nb2O5", {"Nb": 2}), ("WO3", r"WO3|W18O49", {"W": 1}),
-           ("CF2 (PVDF)", r"CF2", {"F": 2, "C": 1}), ("NMC", r"NMC", {"Li": None, "Ni": None, "Mn": None, "Co": None})]   # None: needed, ratio varies
+           ("CF2", r"CF2", {"F": 2, "C": 1}), ("NMC", r"NMC", {"Li": None, "Ni": None, "Mn": None, "Co": None})]   # None: needed, ratio varies
 # oxygen per metal atom in the oxides named in labels: lattice O (≈529-531 eV) against the metals
 OXIDES = [(r"Nb2O5", "Nb", 2.5), (r"NbO2", "Nb", 2.0), (r"\bNbO\b", "Nb", 1.0), (r"WO3", "W", 3.0), (r"W18O49", "W", 49 / 18),
           (r"WO2", "W", 2.0), (r"TiO2", "Ti", 2.0), (r"V2O5", "V", 2.5), (r"VO2", "V", 2.0), (r"MoO3", "Mo", 3.0)]
@@ -1179,10 +1185,10 @@ def run(paths, keep=None):
             comps = every[r.name] = check_region(r, out, {base(q.name).split()[0] for q in regions if (q.comps if q.has_fit else q.lumps())})   # seen, not only measured
             if not re.search(r" \(\d+\)$", r.name):   # a repeated scan of a region is not a second region (ladder test)
                 fit[r.name] = comps
-        corr = {r.name: r.correction for r in regions if r.correction is not None}
+        corr = {r.name: r.correction for r in regions if r.correction is not None and not r.guess}
         fine = any(r.between for r in regions)
         if len(corr) > 1 and (own or max(corr.values()) - min(corr.values()) > 0.25):
-            listing = ", ".join(f"{k} {v:+.{2 if own else 1}f}" for k, v in sorted(corr.items(), key=lambda x: x[1]))
+            listing = ", ".join(f"{k} {v:+.{2 if own else 1}f}" for k, v in sorted(corr.items(), key=lambda x: (x[1], x[0])))
             out.append(("Warning", "charge correction", f"The regions of one sample are corrected by different amounts ({listing} eV).",
                         "One sample takes one correction; different shifts mean differential charging or a region referenced on its own."))
         elif corr:
