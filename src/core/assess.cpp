@@ -330,6 +330,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
         S rng, size, details, basis;
         Level level;
         const S where = other + " lies at " + f0(b.b0) + "–" + f0(b.b1) + " eV. ";
+        const S shape = el0(line) == "Li" && other.endsWith("3p") ? " The Li value also depends on the assumed shape of " + other + "." : S();
         if (share) {
             rng = percentRange(s0, s1);
             const double scale = factors[main] / factors[line];
@@ -339,7 +340,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
                 + " % as strong as " + main + " (Scofield, J. Electron Spectrosc. Relat. Phenom. 8 (1976) 129; the upper value allows for the greater escape depth), and a thin layer on top would raise the share. "
                 + (sf.rival.isEmpty() ? S() : "Lines of " + join(sf.rival) + " lie under " + main + " in the survey, which makes the highest value too high. ")
                 + (gap.here > 0 && s1 > 0.05 ? "The signal that is not in the fit near " + f1(gap.beHere) + " eV can be " + other + ". " : S())
-                + "\nWhat to do: " + (hasMain ? S("Fit ") : "Measure " + main + ", then fit ") + other + " in " + line + " with its area fixed from " + main + ".";
+                + "\nWhat to do: " + (hasMain ? S("Fit ") : "Measure " + main + ", then fit ") + other + " in " + line + " with its area fixed from " + main + "." + shape;
             basis = "Estimated from " + how + "." + (sf.rival.isEmpty() ? S() : " Lines of " + join(sf.rival) + " lie under " + main + " there too, which makes the highest value too high.");
             level = s1 > 0.25 ? Level::No : s1 > 0.05 ? Level::Check : Level::Ok;
             if (level == Level::No && sf.how == Maybe) level = Level::Check;
@@ -356,7 +357,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
         if (level == Level::Ok) { row(line, level, S(), details, "overlap"); continue; }
         Mark &m = mark("band", level, line, other + " falls here: " + (rng.isEmpty() ? S("its share is unknown.") : rng + " of the signal."), details, "overlap");
         m.element = el, m.from = b.b0, m.to = b.b1, m.other = other, m.share = rng, m.basis = basis;
-        m.todo = (hasMain || !known ? S("Fit ") : "Measure " + main + ", then fit ") + other + " in " + line + (known ? " with its area fixed from " + main : S()) + ".";
+        m.todo = (hasMain || !known ? S("Fit ") : "Measure " + main + ", then fit ") + other + " in " + line + (known ? " with its area fixed from " + main : S()) + "." + shape;
         for (const Component &c : fit[line])
             if (b.b0 - 0.5 <= c.centre && c.centre <= b.b1 + 0.5) {
                 Mark &k = mark("component", level, line, el0(line) + ", " + el + " or both.", details, "overlap");

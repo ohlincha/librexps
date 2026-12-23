@@ -262,6 +262,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
             continue   # the fit has a component for it
         share, how = None, ""
         al = line == "Al 2p"   # here the other line lies beside the peak, where a fit leaves it out
+        shape = f" The Li value also depends on the assumed shape of {other}." if line.split()[0] == "Li" and other.endswith("3p") else ""
         gap = gap_of(r, fit[line], b0, b1) if al else NO_GAP
         if el in SIGMA and areas.get(line, 0) > 0:
             s2, s3, e2, e3 = SIGMA[el]
@@ -292,7 +293,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
                        "the upper value allows for the greater escape depth), and a thin layer on top would raise the share. "
                        + (f"Lines of {join(v)} lie under {main} in the survey, which makes the highest value too high. " if (v := (seen.get(el) or ("", "", []))[2]) else "")
                        + (f"The signal that is not in the fit near {f1(gap['be_here'])} eV can be {other}. " if gap["here"] > 0 and share[1] > 0.05 else "")
-                       + f"\nWhat to do: {'' if areas.get(main, 0) > 0 else f'Measure {main}, then '}{'F' if areas.get(main, 0) > 0 else 'f'}it {other} in {line} with its area fixed from {main}.")
+                       + f"\nWhat to do: {'' if areas.get(main, 0) > 0 else f'Measure {main}, then '}{'F' if areas.get(main, 0) > 0 else 'f'}it {other} in {line} with its area fixed from {main}.{shape}")
             basis = f"Estimated from {how}." + (f" Lines of {join(v)} lie under {main} there too, which makes the highest value too high." if v else "")
             level = "no" if share[1] > 0.25 else "check" if share[1] > 0.05 else "ok"
             if level == "no" and seen.get(el, ("", ""))[1] == "maybe":
@@ -315,7 +316,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
         mark("band", level, line, f"{other} falls here: " + (f"{rng} of the signal." if rng else "its share is unknown."), details,
              "overlap", element=el, other=other, share=rng, basis=basis,
              todo=("Fit " if areas.get(el + " 2p", 0) > 0 or el not in SIGMA else f"Measure {el} 2p, then fit ") + f"{other} in {line}"
-                  + (f" with its area fixed from {el} 2p" if el in SIGMA else "") + ".", **{"from": b0, "to": b1})
+                  + (f" with its area fixed from {el} 2p" if el in SIGMA else "") + "." + shape, **{"from": b0, "to": b1})
         for c in fit[line]:
             if b0 - 0.5 <= c["centre"] <= b1 + 0.5:
                 mark("component", level, line, f"{line.split()[0]}, {el} or both.", details, "overlap", component=c["name"], element=el)

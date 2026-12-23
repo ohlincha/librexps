@@ -853,7 +853,7 @@ class Answers(Base):
         self.assertTrue(band["text"].startswith("Fe 3p falls here: "))
         self.assertEqual((band["other"], band["basis"].split(".")[0]), ("Fe 3p", "Estimated from Fe 2p in the survey"))
         self.assertIn(band["share"], band["text"])
-        self.assertEqual(band["todo"], "Measure Fe 2p, then fit Fe 3p in Li 1s with its area fixed from Fe 2p.")
+        self.assertEqual(band["todo"], "Measure Fe 2p, then fit Fe 3p in Li 1s with its area fixed from Fe 2p. The Li value also depends on the assumed shape of Fe 3p.")
         self.assertNotRegex(xa.report_text(a) + str(a), r"(?i)\b(iron|lithium|fluorine|nickel|cobalt|manganese)\b")   # symbols, not names
         b = next(m for m in self.marks(a, "component", "Li 1s") if m["component"] == "Li 1s B")
         self.assertEqual((b["text"], b["partner"], b["distance"]), ("May be A, shifted 1.7 eV by charging.", "Li 1s A", 1.7))
