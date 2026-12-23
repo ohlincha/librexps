@@ -42,6 +42,10 @@ class Region:
         self.step = abs(be[1] - be[0]) if len(be) > 1 else 0.1
         self.correction = None   # charge correction (eV) found in a text export
         self.align = None   # why a text export's fit could not be lined up with its data
+        self.raw = None   # text exports: (measured BE, component and envelope columns as in the file), see place()
+        self.fine = None   # (correction with the part below one step, its uncertainty), eV
+        self.guess = False   # placed with the other regions' correction
+        self.between = False   # the fit was moved by a part of a step
         self.from_text, self.path = False, None
         self.trans = None   # analyser transmission per point (text exports), for quantification
         self.exposure = None   # s per point (dwell × sweeps) when the file gives it; else cps is taken as counts
@@ -93,6 +97,11 @@ class Region:
             return None
         half = [b for b, v in y if v >= top[1] / 2]
         area = sum(v for _, v in y) * self.step
+        if self.between:   # position, height and width from the column itself, where the fit was calculated
+            col = [(b, v) for b, v in zip(self.raw[0], self.raw[1][name]) if v is not None]
+            peak = max(col, key=lambda p: p[1])
+            if abs(peak[0] - top[0]) <= 1.01 * self.step:
+                top, half = peak, [b for b, v in col if v >= peak[1] / 2]
         t = self.trans or [1.0] * len(self.be)   # area divided by the analyser transmission where the file gives it
         area_t = sum((self.comps[name][i] - self.bg[i]) / (t[i] or 1.0) for i in self.fitted
                      if self.comps[name][i] is not None) * self.step
@@ -134,6 +143,83 @@ def align(net, env, kmax=60, hint=None):
     if any(cost[k] - cost[best] < 0.2 * depth for k in minima):
         return None
     return best
+
+
+def between(v, q):
+    """value of column v at the (fractional) index q: cubic through the four points around it (Catmull-Rom), which keeps
+    the area; None outside the column"""
+    j = math.floor(q + 1e-9)
+    t = q - j
+    if t < 1e-6:
+        return v[j] if 0 <= j < len(v) else None
+    if j < 0 or j + 1 >= len(v) or v[j] is None or v[j + 1] is None:
+        return None
+    b, c = v[j], v[j + 1]
+    a = v[j - 1] if j > 0 and v[j - 1] is not None else 2 * b - c
+    d = v[j + 2] if j + 2 < len(v) and v[j + 2] is not None else 2 * c - b
+    return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)))
+
+
+def place(r, corr):
+    """put the fit of a text export on its data with the charge correction corr (eV): the fit's smooth columns are read
+    between their points, the data stay as measured"""
+    be, comps, env = r.raw
+    n, step = len(be), be[0] - be[1]
+    k = -corr / step
+    r.between = abs(k - math.floor(k + 0.5)) > 1e-6
+    move = lambda v: [None if (q := between(v, i + k)) is None else q + r.bg[i] for i in range(n)]
+    r.be = [x + corr for x in be]
+    r.comps, r.env, r.correction = {c: move(v) for c, v in comps.items()}, move(env), corr
+    r.fitted = [i for i in range(n) if r.env[i] is not None]
+
+
+def refine(r):
+    """the correction with the part below one step: least χ² within one step of the whole-step offset, and its uncertainty
+    (Δχ² = reduced χ²)"""
+    be, _, env = r.raw
+    n, step = len(be), be[0] - be[1]
+    if not step:
+        return
+    k = math.floor(-r.correction / step + 0.5)
+    net = [y - b for y, b in zip(r.spec, r.bg)]
+    w = [1 / r.sigma(i) ** 2 for i in range(n)]
+    idx = range(max(0, 1 - k), min(n, n - 1 - k))   # the same points for every offset tried
+    if len(idx) < 5:
+        return
+    cost = [sum(w[i] * (net[i] - between(env, i + k + q / 100)) ** 2 for i in idx) for q in range(-100, 101)]
+    m = min(range(201), key=cost.__getitem__)
+    if m in (0, 200):
+        return
+    bend = cost[m - 1] - 2 * cost[m] + cost[m + 1]
+    if not bend > 0:
+        return
+    top = m - 100 + 0.5 * (cost[m - 1] - cost[m + 1]) / bend
+    r.fine = (-(k + top / 100) * step, max(0.005, (2 * cost[m] / len(idx) / bend) ** 0.5 / 100 * abs(step)))
+
+
+def refine_sample(regions):
+    """One sample has one charge correction: the weighted mean of its regions' exact ones. A region that clearly has
+    another (over 0.05 eV and three times its uncertainty) keeps its own; returns the names of those."""
+    fit = [r for r in regions if r.raw and r.correction is not None]
+    for r in fit:
+        refine(r)
+    good = [r for r in fit if r.fine]
+    if not good:
+        return []
+    mid = statistics.median(r.fine[0] for r in good)
+    near = [r for r in good if abs(r.fine[0] - mid) <= 0.1] or good
+    common = sum(r.fine[0] / r.fine[1] ** 2 for r in near) / sum(1 / r.fine[1] ** 2 for r in near)
+    own = []
+    for r in fit:
+        c = common
+        if abs(r.correction - common) > 0.1 + 1e-6 and not r.fine:
+            continue
+        if r.fine and abs(r.fine[0] - common) > max(0.05, 3 * r.fine[1]):
+            c = r.fine[0]
+            own.append(r.name)
+        if abs(c - r.correction) > 0.005:   # else the whole step is right
+            place(r, c)
+    return own
 
 
 def text_head(path):
@@ -214,6 +300,7 @@ def load_text(path, hint=None):
     if any(env) and k is None:
         problem, k = "no clear offset between the fit and the data", 0
     k = k or 0
+    raw = (be, dict(comps), env)
     shift = lambda v: [v[i + k] if 0 <= i + k < n else None for i in range(n)]
     env, comps = shift(env), {c: shift(v) for c, v in comps.items()}
     step = be[0] - be[1] if n > 1 else 0.1   # BE falls along the file
@@ -224,7 +311,7 @@ def load_text(path, hint=None):
                [add(v, b) for v, b in zip(env, bg)])
     r.correction = corr if any(env) and problem is None else None   # no fit: unknown (taken from the other regions)
     r.align = problem
-    r.path, r.from_text = path, True
+    r.path, r.from_text, r.raw = path, True, raw
     if "Transmission Value" in cols:
         t = col("Transmission Value")
         r.trans = [v if v and v > 0 else None for v in t]   # per point; a missing value leaves that point uncorrected
@@ -1069,9 +1156,15 @@ def run(paths, keep=None):
                 r2 = load_text(r.path, hint=int(math.copysign(math.floor(abs(h) + 0.5), h)))   # halves away from zero, as C++ lround
                 if r2.align is None:
                     r2.name = r.name
+                    r2.guess = True
                     regions[j] = r2
                     out.append(("Note", r.name, "Fit lined up with the data using the other regions' charge correction "
                                 "(the region alone gives no clear offset).", "Check this region's fit by eye."))
+        own = refine_sample([r for r in regions if not r.guess])
+        known = sorted(r.correction for r in regions if r.correction is not None and not r.guess)
+        for r in regions:
+            if r.guess and abs(statistics.median(known) - r.correction) > 0.005:
+                place(r, statistics.median(known))
         if known and any(r.from_text for r in regions):   # a text survey is on the measured scale as well
             survey = [(b + statistics.median(known), y) for b, y in survey]
         for r in regions:   # an unfitted text export: put it on the sample's corrected scale
@@ -1087,12 +1180,13 @@ def run(paths, keep=None):
             if not re.search(r" \(\d+\)$", r.name):   # a repeated scan of a region is not a second region (ladder test)
                 fit[r.name] = comps
         corr = {r.name: r.correction for r in regions if r.correction is not None}
-        if len(corr) > 1 and max(corr.values()) - min(corr.values()) > 0.25:
-            listing = ", ".join(f"{k} {v:+.1f}" for k, v in sorted(corr.items(), key=lambda x: x[1]))
+        fine = any(r.between for r in regions)
+        if len(corr) > 1 and (own or max(corr.values()) - min(corr.values()) > 0.25):
+            listing = ", ".join(f"{k} {v:+.{2 if own else 1}f}" for k, v in sorted(corr.items(), key=lambda x: x[1]))
             out.append(("Warning", "charge correction", f"The regions of one sample are corrected by different amounts ({listing} eV).",
                         "One sample takes one correction; different shifts mean differential charging or a region referenced on its own."))
         elif corr:
-            out.append(("Note", "charge correction", f"All regions corrected by {sum(corr.values()) / len(corr):+.1f} eV.", "Report the reference used (e.g. C 1s 284.8 eV)."))
+            out.append(("Note", "charge correction", f"All regions corrected by {sum(corr.values()) / len(corr):+.{2 if fine else 1}f} eV.", "Report the reference used (e.g. C 1s 284.8 eV)."))
         ladders(fit, out)
         overlaps(regions, labels, out)
         here = os.path.dirname(os.path.abspath(p))
