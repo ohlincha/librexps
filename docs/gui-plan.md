@@ -3,7 +3,7 @@
 Analysis only: no instrument control. Title bar and first window say so: "LibreXPS · XPS fit checker (analysis
 only)". About: "C. André Ohlin, Umeå University", the same in every program. C++/Qt6 like the other Libre* programs;
 the Python engine is ported to C++ or run as-is behind it (to decide).
-Follows ../../knowledge/design/gui-guidelines.md; fits 1536×864 without scrolling.
+Fits 1536×864 without scrolling.
 
 ## Right (permanent), top to bottom
 - Sample name (from the files; editable).

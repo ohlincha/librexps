@@ -22,7 +22,7 @@ already corrected.
 
 The window, the command line and librexps.py quantify with the facility's own factors by default: the published Kratos library (which the facility's
 analyses reproduce within 1.5 % for every line it lists) plus the four lines the library lacks, back-calculated from
-the facility's own analyses below: Li 1s 0.022, Na 1s 1.685, Al 2p 0.171, Si 2p 0.328, P 2p 0.454. `--rsf` replaces
+the facility's own analyses: Li 1s 0.022, Na 1s 1.685, Al 2p 0.171, Si 2p 0.328, P 2p 0.454. `--rsf` replaces
 the factors of the lines in its file.
 
 ## Estimating factors from your own data
@@ -32,7 +32,6 @@ the factors of the lines in its file.
 
 For every sample with a summary table, area ÷ table at.% is proportional to the factor the table used; each
 sample is scaled so the reference line keeps its published value (C 1s when the sample has no F 1s).
-
 
 ## Share of a 3p line under Li 1s or Al 2p
 
