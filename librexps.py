@@ -858,10 +858,10 @@ def compare_summary(sample, s, regions, fit, out):
                 out.append(("Warning", f"{sample} {line}", "Shares of the line differ: " + "; ".join(
                     f"{be:.1f} eV table {a:.0f} %, fit {b:.0f} %" for be, a, b in off) + ".",
                     "Recompute the table from the final fit."))
-    corr = sorted(r.correction for r in regions if r.correction is not None)
+    corr = sorted(r.correction for r in regions if r.correction is not None and not r.guess)
     if s["shift"] is not None and corr:
         mid = statistics.median(corr)
-        if abs(s["shift"] - mid) > (0.05 if any(r.between for r in regions) else 0.12):
+        if abs(s["shift"] - mid) > (0.05 if all(r.between for r in regions if r.correction is not None and not r.guess) else 0.12):
             out.append(("Warning", f"{sample} charge correction", f"The table states a BE shift of {s['shift']:+.2f} eV; "
                         f"the fit files are shifted by {mid:+.2f} eV.", "Check which correction the reported positions carry."))
 
