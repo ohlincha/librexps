@@ -288,7 +288,7 @@ void compareSummary(const QString &name, const TableEntry &t, const Sample &s, Q
     std::sort(corr.begin(), corr.end());
     if (std::isfinite(t.shift) && !corr.isEmpty()) {
         const double mid = corr.size() % 2 ? corr[corr.size() / 2] : (corr[corr.size() / 2 - 1] + corr[corr.size() / 2]) / 2;   // median
-        if (std::abs(t.shift - mid) > 0.12)
+        if (std::abs(t.shift - mid) > (std::any_of(s.regions.cbegin(), s.regions.cend(), [](const Region &r) { return r.between; }) ? 0.05 : 0.12))
             add(out, Finding::Warning, name + QStringLiteral(" charge correction"),
                 QStringLiteral("The table states a BE shift of %1 eV; the fit files are shifted by %2 eV.")
                     .arg(QString::asprintf("%+.2f", t.shift), QString::asprintf("%+.2f", mid)),

@@ -45,8 +45,8 @@ const Look looks[] = {{"Li 1s", 53, 58, 5, "Fe Mn Co Cu Al Mg Zr Ag"}, {"Al 2p",
 // and the most of it inside the area taken, from, to and width of the main line. Energies: X-ray Data Booklet (LBNL), Table 1-1; strengths: Scofield, UCRL-51326 (1973), at 1.5 keV
 // (docs/rsf.md)
 struct Weak { const char *line, *el, *other; double s, f0, f1, m0, m1, mw; };
-const Weak weakLines[] = {{"Li 1s", "Na", "Na 2s", 5634.0 / 113560, 0, 0.1, 1070, 1074, 6}, {"Li 1s", "Nb", "Nb 4s", 5389.0 / 108895, 0.05, 0.5, 202, 208, 6},
-    {"Li 1s", "Ti", "Ti 3s", 6333.0 / 105106, 0.05, 0.5, 454, 460, 11}, {"Li 1s", "V", "V 3s", 7199.0 / 128481, 0, 0.1, 512, 518, 11},
+const Weak weakLines[] = {{"Li 1s", "Na", "Na 2s", 5634.0 / 113560, 0, 0.1, 1070, 1074, 6}, {"Li 1s", "Nb", "Nb 4s", 5389.0 / 108895, 0.05, 1, 202, 208, 6},
+    {"Li 1s", "Ti", "Ti 3s", 6333.0 / 105106, 0.05, 1, 454, 460, 11}, {"Li 1s", "V", "V 3s", 7199.0 / 128481, 0, 0.1, 512, 518, 11},
     {"Li 1s", "Mo", "Mo 4s", 5907.0 / 126338, 0, 0.2, 226, 233, 7}, {"Al 2p", "W", "W 5s", 5151.0 / 129935, 0.5, 1, 31, 36.5, 5}};
 // lowest charge of the elements in their compounds: what the anions must balance
 int chargeOf(const S &el) {
@@ -312,7 +312,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
             bool clear = a.first > 5 * a.second && (e > 0 || labelled.contains(el));
             if (clear && !weak.isEmpty() && a.first - under0 <= 5 * a.second) clear = false;   // the other elements' lines explain the peak
             const bool unsure = clear && !weak.isEmpty() && a.first - under1 <= std::max(5 * a.second, 0.3 * a.first);
-            if (clear) a.first -= (under0 + under1) / 2;
+            if (clear) a.first = std::max(0.0, a.first - (under0 + under1) / 2);
             if (clear && !labelled.contains(el) && !rival.isEmpty()) {
                 // the rivals explain it; it matters only where it could hide under Li 1s
                 if ((el != "Fe" && el != "Mn" && el != "Co") || !areas.contains("Li 1s")) continue;
@@ -325,7 +325,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
                 seen[el] = Found{l, labelled.value(el).contains('?') || unsure || crowded.contains(el) ? Maybe : Seen, all};
             }
             else if (labelled.contains(el)) seen[el] = Found{l, Label, rival};
-            if (clear && total > 0 && rough.contains(l) && !crowded.contains(el)) est[el] = a.first / rough[l], unmeasured += est[el];
+            if (clear && total > 0 && rough.contains(l) && a.first > 0 && !crowded.contains(el)) est[el] = a.first / rough[l], unmeasured += est[el];
         }
         for (double &v : est) v = 100 * v / (total + unmeasured);
     }
@@ -475,7 +475,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
         const S words = how == Seen ? el + " is seen in the survey but was not measured." : how == Maybe
             ? el + " may be in the survey" + (rival.isEmpty() ? S(".") : ", but lines of " + join(rival) + " lie there too.") : el + " is labelled in the survey, but its signal is not clear.";
         const S details = words + (labelled.contains(el) ? " Label: \"" + labelled[el] + "\"." : S())
-            + (hasE ? " Estimated amount: " + amount + ", from the peak sizes in the survey (could be wrong by a factor of two or more)." + enough : crowded.contains(el) ? S(" The other elements leave no room for as much as the peak would mean, so it is probably not all Li.") : S(" The amount is unknown."))
+            + (hasE ? " Estimated amount: " + amount + ", from the peak sizes in the survey (could be wrong by a factor of two or more)." + enough : crowded.contains(el) ? S(" The other elements leave no room for as much as the peak would mean, so it may not all be Li.") : S(" The amount is unknown."))
             + (!rival.isEmpty() && how == Seen ? " Lines of " + join(rival) + " lie there too, so it may be less." : S())
             + (el == "Li" ? " Li gives a very weak signal, so even a small peak can be a lot of Li." : "") + "\nWhat to do: Measure " + l + ".";
         const bool big = hasE ? e >= 2 : !labelled.value(el).contains("trace");

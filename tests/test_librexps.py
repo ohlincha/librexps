@@ -1172,6 +1172,19 @@ class PartOfAStep(Base):
         self.has(out, "corrected by different amounts")
         self.has(out, "Nb 3d +1.35")
 
+    def test_two_regions_that_disagree_are_told(self):
+        out = texts(x.run([self.write("O 1s", self.O, 1.20), self.write("C 1s", self.C, 1.28)]))["T"]
+        self.has(out, "corrected by different amounts")
+
+    def test_rows_missing_leave_the_whole_step(self):
+        p = self.write("O 1s", self.O, 1.251)
+        lines = open(p).read().split("\n")
+        with open(p, "w") as f:
+            f.write("\n".join(lines[:20] + lines[21:]))
+        keep = []
+        x.run([p], keep)
+        self.assertFalse(keep[0][1][0].between)
+
     def test_a_small_deviation_in_a_strong_line_is_no_fault(self):
         true = {"O 1s A": (530.2, 1.1, 60000), "O 1s B": (531.6, 1.1, 1800)}
         res = x.run([self.write("O 1s", true, 0.0, {"O 1s A": (530.2, 1.1, 60000)})])

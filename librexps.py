@@ -173,6 +173,12 @@ def place(r, corr):
     r.fitted = [i for i in range(n) if r.env[i] is not None]
 
 
+def even(be):
+    """equal steps all along: with rows missing nothing can be read between the points"""
+    step = be[0] - be[1]
+    return step != 0 and all(abs(a - b - step) <= 0.1 * abs(step) for a, b in zip(be, be[1:]))
+
+
 def refine(r):
     """the correction with the part below one step: least χ² within one step of the whole-step offset, and its uncertainty
     (Δχ² = reduced χ²)"""
@@ -200,14 +206,15 @@ def refine(r):
 def refine_sample(regions):
     """One sample has one charge correction: the weighted mean of its regions' exact ones. A region that clearly has
     another (over 0.05 eV and three times its uncertainty) keeps its own; returns the names of those."""
-    fit = [r for r in regions if r.raw and r.correction is not None]
+    fit = [r for r in regions if r.raw and r.correction is not None and even(r.raw[0])]
     for r in fit:
         refine(r)
     good = [r for r in fit if r.fine]
     if not good:
         return []
-    mid = statistics.median(r.fine[0] for r in good)
-    near = [r for r in good if abs(r.fine[0] - mid) <= 0.05] or good
+    # the middle of the largest group that agrees; of equal groups the one with the better known shift
+    mid = min(good, key=lambda r: (-sum(abs(q.fine[0] - r.fine[0]) <= 0.05 for q in good), r.fine[1], r.fine[0])).fine[0]
+    near = [r for r in good if abs(r.fine[0] - mid) <= 0.05]
     common = sum(r.fine[0] / r.fine[1] ** 2 for r in near) / sum(1 / r.fine[1] ** 2 for r in near)
     own = []
     for r in fit:
@@ -489,7 +496,7 @@ def check_region(r, out, measured=()):
         # strong lines count so well that the shape of a good fit's peaks already shows: only a deviation that matters is a warning
         high = max(r.env[i] - r.bg[i] for i in r.fitted)
         res = [r.spec[i] - r.env[i] for i in pts]
-        dev = max((abs(sum(res[j - 1:j + 2]) / 3) for j in range(1, len(res) - 1)), default=0.0) / high if high > 0 else 1.0
+        dev = max(((sum(q * q for q in res[j - 1:j + 2]) / 3) ** 0.5 for j in range(1, len(res) - 1)), default=0.0) / high if high > 0 else 1.0
         small = dev < 0.05
         out.append(("Note" if small else "Warning", r.name, f"Residual {chi ** 0.5:.1f}× the counting noise (reduced χ² {chi:.1f}{est})."
                     + (f" The largest deviation is {100 * dev:.0f} % of the peak height, too small to matter for the amounts." if small else ""),
@@ -854,7 +861,7 @@ def compare_summary(sample, s, regions, fit, out):
     corr = sorted(r.correction for r in regions if r.correction is not None)
     if s["shift"] is not None and corr:
         mid = statistics.median(corr)
-        if abs(s["shift"] - mid) > 0.12:
+        if abs(s["shift"] - mid) > (0.05 if any(r.between for r in regions) else 0.12):
             out.append(("Warning", f"{sample} charge correction", f"The table states a BE shift of {s['shift']:+.2f} eV; "
                         f"the fit files are shifted by {mid:+.2f} eV.", "Check which correction the reported positions carry."))
 
@@ -1157,8 +1164,8 @@ def run(paths, keep=None):
                 r.name = f"{r.name} ({seen[r.name]})"
         known = sorted(r.correction for r in regions if r.correction is not None)
         for j, r in enumerate(regions):   # no clear offset: try the one the sample's other regions give
-            if r.align and known:
-                h = -statistics.median(known) / r.step
+            if r.align and known and r.raw[0][0] != r.raw[0][1]:
+                h = -statistics.median(known) / (r.raw[0][0] - r.raw[0][1])
                 r2 = load_text(r.path, hint=int(math.copysign(math.floor(abs(h) + 0.5), h)))   # halves away from zero, as C++ lround
                 if r2.align is None:
                     r2.name = r.name
@@ -1169,7 +1176,7 @@ def run(paths, keep=None):
         own = refine_sample([r for r in regions if not r.guess])
         known = sorted(r.correction for r in regions if r.correction is not None and not r.guess)
         for r in regions:
-            if r.guess and abs(statistics.median(known) - r.correction) > 0.005:
+            if r.guess and even(r.raw[0]) and abs(statistics.median(known) - r.correction) > 0.005:
                 place(r, statistics.median(known))
         if known and any(r.from_text for r in regions):   # a text survey is on the measured scale as well
             survey = [(b + statistics.median(known), y) for b, y in survey]

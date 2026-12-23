@@ -28,8 +28,8 @@ SURVEY = [("Li 1s", 53.0, 58.0, 5.0, "Fe Mn Co Cu Al Mg Zr Ag"), ("Al 2p", 72.0,
 # weak lines under a looked-for line whose size is known from the element's main line: (element, its strength relative to the
 # main line, the least and the most of it inside the area taken, from, to and width of the main line). Energies: X-ray Data Booklet (LBNL), Table 1-1; strengths: Scofield, UCRL-51326
 # (1973), at 1.5 keV (docs/rsf.md)
-WEAK = {"Li 1s": [("Na", "Na 2s", 5634 / 113560, 0.0, 0.1, 1070.0, 1074.0, 6.0), ("Nb", "Nb 4s", 5389 / 108895, 0.05, 0.5, 202.0, 208.0, 6.0),
-                  ("Ti", "Ti 3s", 6333 / 105106, 0.05, 0.5, 454.0, 460.0, 11.0), ("V", "V 3s", 7199 / 128481, 0.0, 0.1, 512.0, 518.0, 11.0),
+WEAK = {"Li 1s": [("Na", "Na 2s", 5634 / 113560, 0.0, 0.1, 1070.0, 1074.0, 6.0), ("Nb", "Nb 4s", 5389 / 108895, 0.05, 1.0, 202.0, 208.0, 6.0),
+                  ("Ti", "Ti 3s", 6333 / 105106, 0.05, 1.0, 454.0, 460.0, 11.0), ("V", "V 3s", 7199 / 128481, 0.0, 0.1, 512.0, 518.0, 11.0),
                   ("Mo", "Mo 4s", 5907 / 126338, 0.0, 0.2, 226.0, 233.0, 7.0)],
         "Al 2p": [("W", "W 5s", 5151 / 129935, 0.5, 1.0, 31.0, 36.5, 5.0)]}
 NEXT = {"Cl 2p": ("Nb", 203.5)}   # a strong line of another element beside the peak: the area is taken up to here
@@ -269,7 +269,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
                 clear = False
             unsure = clear and bool(weak) and a - under1 <= max(5 * na, 0.3 * a)
             if clear:
-                a -= (under0 + under1) / 2
+                a = max(0.0, a - (under0 + under1) / 2)
             if clear and el not in labelled and rival:
                 if el not in ("Fe", "Mn", "Co") or "Li 1s" not in areas:
                     continue   # the rivals explain it; it matters only where it could hide under Li 1s
@@ -281,7 +281,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
                 seen[el] = (l, "maybe" if "?" in labelled.get(el, "") or unsure or el in crowded else "seen", rival + [q for q in weak if q not in rival])
             elif el in labelled:
                 seen[el] = (l, "label", rival)
-            if clear and total > 0 and l in rough and el not in crowded:
+            if clear and total > 0 and l in rough and a > 0 and el not in crowded:
                 est[el] = a / rough[l]
         whole = total + sum(est.values())   # every element seen but not measured belongs to the whole
         est = {el: 100 * v / whole for el, v in est.items()}
@@ -419,7 +419,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
         words = {"seen": f"{el} is seen in the survey but was not measured.", "maybe": f"{el} may be in the survey" + (f", but lines of {join(rival)} lie there too." if rival else "."),
                  "label": f"{el} is labelled in the survey, but its signal is not clear."}[how]
         details = (words + (f" Label: \"{labelled[el]}\"." if el in labelled else "")
-                   + (f" Estimated amount: {amount}, from the peak sizes in the survey (could be wrong by a factor of two or more).{enough}" if amount else " The other elements leave no room for as much as the peak would mean, so it is probably not all Li." if el in crowded else " The amount is unknown.")
+                   + (f" Estimated amount: {amount}, from the peak sizes in the survey (could be wrong by a factor of two or more).{enough}" if amount else " The other elements leave no room for as much as the peak would mean, so it may not all be Li." if el in crowded else " The amount is unknown.")
                    + (f" Lines of {join(rival)} lie there too, so it may be less." if rival and how == "seen" else "")
                    + (" Li gives a very weak signal, so even a small peak can be a lot of Li." if el == "Li" else "")
                    + f"\nWhat to do: Measure {l}.")

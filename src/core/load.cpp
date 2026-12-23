@@ -76,6 +76,14 @@ void place(Region &r, double corr) {
     r.env = move(r.rawEnv);
 }
 
+// equal steps all along: with rows missing nothing can be read between the points
+bool even(const QVector<double> &be) {
+    if (be.size() < 2 || be[0] == be[1]) return false;
+    const double step = be[0] - be[1];
+    for (int i = 1; i < be.size(); ++i) if (std::abs(be[i - 1] - be[i] - step) > 0.1 * std::abs(step)) return false;
+    return true;
+}
+
 // the correction with the part below one step: least χ² within one step of the whole-step offset, and its uncertainty
 void refine(Region &r) {
     const int n = r.rawBe.size();
@@ -104,22 +112,27 @@ void refine(Region &r) {
 // one sample has one charge correction: the weighted mean of its regions' exact ones. A region that clearly has another (over
 // 0.05 eV and three times its uncertainty) keeps its own
 void refineSample(QVector<Region> &rs) {
-    QVector<double> f;
+    QVector<QPair<double, double>> f;
     for (Region &r : rs)
-        if (std::isfinite(r.correction) && !r.rawBe.isEmpty()) {
+        if (std::isfinite(r.correction) && even(r.rawBe)) {
             refine(r);
-            if (std::isfinite(r.fine)) f << r.fine;
+            if (std::isfinite(r.fine)) f << qMakePair(r.fineErr, r.fine);
         }
     if (f.isEmpty()) return;
+    // the middle of the largest group that agrees; of equal groups the one with the better known shift
     std::sort(f.begin(), f.end());
-    const double mid = f.size() % 2 ? f[f.size() / 2] : (f[f.size() / 2 - 1] + f[f.size() / 2]) / 2;
-    const bool any = std::any_of(f.cbegin(), f.cend(), [mid](double v) { return std::abs(v - mid) <= 0.05; });
+    double mid = 0;
+    qsizetype most = 0;
+    for (const auto &c : f) {
+        const auto n = std::count_if(f.cbegin(), f.cend(), [&c](const auto &q) { return std::abs(q.second - c.second) <= 0.05; });
+        if (n > most) most = n, mid = c.second;
+    }
     double a = 0, w = 0;
     for (const Region &r : rs)
-        if (std::isfinite(r.fine) && (!any || std::abs(r.fine - mid) <= 0.05)) a += r.fine / (r.fineErr * r.fineErr), w += 1 / (r.fineErr * r.fineErr);
+        if (std::isfinite(r.fine) && std::abs(r.fine - mid) <= 0.05) a += r.fine / (r.fineErr * r.fineErr), w += 1 / (r.fineErr * r.fineErr);
     const double common = a / w;
     for (Region &r : rs) {
-        if (!std::isfinite(r.correction) || r.rawBe.isEmpty()) continue;
+        if (!std::isfinite(r.correction) || !even(r.rawBe)) continue;
         const bool fine = std::isfinite(r.fine);
         if (std::abs(r.correction - common) > 0.1 + 1e-6 && !fine) continue;
         r.ownShift = fine && std::abs(r.fine - common) > std::max(0.05, 3 * r.fineErr);
@@ -452,7 +465,7 @@ QVector<Sample> loadSamples(const QStringList &paths, QStringList *errors) {
             std::sort(exact.begin(), exact.end());
             mid = exact.size() % 2 ? exact[exact.size() / 2] : (exact[exact.size() / 2 - 1] + exact[exact.size() / 2]) / 2;
             for (Region &r : rs)
-                if (r.alignProblem.startsWith(QLatin1String("offset taken")) && std::abs(mid - r.guess) > 0.005) place(r, mid);
+                if (r.alignProblem.startsWith(QLatin1String("offset taken")) && even(r.rawBe) && std::abs(mid - r.guess) > 0.005) place(r, mid);
             for (auto &q : s.survey) q.first += mid;   // measured scale as well
             for (Region &r : rs)
                 if (!r.hasFit() && r.fromText)

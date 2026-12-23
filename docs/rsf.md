@@ -59,7 +59,7 @@ in oxides they lie up to about 4 eV higher. Energies: X-ray Data Booklet, Lawren
 cross-sections (barn) at 1.5 keV of J. H. Scofield, UCRL-51326 (1973, https://www.osti.gov/biblio/4545040): Na 2s/1s 5634/113560;
 Nb 4s/3d 5389/108895; Ti 3s/2p 6333/105106; V 3s/2p 7199/128481; Mo 4s/3d 5907/126338; W 5s/4f 5151/129935. The upper value
 allows for the escape depth as above. How much of each lies inside the area taken for Li is an assumption (at most 10 % of Na 2s,
-half of Nb 4s and Ti 3s).
+all of Nb 4s and Ti 3s).
 
 Li is reported as seen only when its peak lies in the Li range and is clearly larger than these lines give. An amount above
 20 atoms per 100 measured ones must also find anions: more than twice the charge that O, F, Cl, S and N have left after the

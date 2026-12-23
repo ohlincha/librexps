@@ -169,7 +169,7 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
             high = std::max(high, r.env[i] - r.bg[i]);
             if (!(r.be[i] >= r.auger && r.be[i] <= r.auger + 4)) res << r.spec[i] - r.env[i];
         }
-        for (int j = 1; j + 1 < res.size(); ++j) dev = std::max(dev, std::abs((res[j - 1] + res[j] + res[j + 1]) / 3));
+        for (int j = 1; j + 1 < res.size(); ++j) dev = std::max(dev, std::sqrt((res[j - 1] * res[j - 1] + res[j] * res[j] + res[j + 1] * res[j + 1]) / 3));
         dev = high > 0 ? dev / high : 1.0;
         const bool small = dev < 0.05;
         add(out, small ? Finding::Note : Finding::Warning, r.name,
