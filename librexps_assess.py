@@ -188,7 +188,20 @@ def percent_range(lo, hi):
     return f"about {a} % or more" if b >= 100 else f"about {a}–{b} %"
 
 
-def assess(sample, regions, fit1, fit, out, labels, survey, table):
+def line_energy(regions, fit, line):
+    """mean binding energy (eV), by area"""
+    v = [(c["area"], c["centre"]) for r in regions if r.name == x.base(r.name) for c in fit.get(r.name, []) if x.orbital(c["name"], r.name) == line and c["area"] > 0]
+    return sum(a * e for a, e in v) / sum(a for a, _ in v)
+
+
+def line_ranks(regions, fit, out, labels, survey):
+    """{line: 0, 1 (check) or 2 (do not use)}: how good each line is by itself, without what depends on the amounts or on a table"""
+    fit1 = {n: c for n, c in fit.items() if not re.search(r" \(\d+\)$", n)}
+    plain = [f for f in out if topic(f[2]) not in ("table", "quant", "stoichiometry", "unsupported", "oxide")]
+    return {r["line"]: {"no": 2, "check": 1}.get(r["level"], 0) for r in assess("", regions, fit1, fit, plain, labels, survey, None)["totals"]}
+
+
+def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
     marks, rows, rsf = [], {}, {**x.FACILITY, **x.RSF}
     order = {"Stop": 0, "Warning": 1, "Note": 2}
     found = sorted(((f, topic(f[2])) for f in out), key=lambda q: (order[q[0][0]], q[0][1], q[1], q[0][2]))
@@ -202,12 +215,18 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
     measured = {x.orbital(c["name"], r.name).split()[0] for r in regions for c in fit.get(r.name, [])} | {n.split()[0] for n in names}
     first = [r for r in regions if r.name == x.base(r.name)]
     areas = x.line_areas(first, fit)
-    at = x.quantify(areas, rsf)
+    amounts_of = {l: a / rsf[l] for l, a in areas.items() if l in rsf and a > 0}
+    tot = sum(v for l, v in amounts_of.items() if x.is_counted(counted, l))
+    at = {l: v for l, v in x.quantify(areas, rsf, counted).items() if x.is_counted(counted, l)}
+    # the second lines of an element: their at.% if they counted in place of the other
+    alone = {l: 100 * v / (tot - amounts_of[counted[l.split()[0]]] + v) for l, v in sorted(amounts_of.items()) if not x.is_counted(counted, l)}
     have = x.table_atpct(table) if table else {}
     for l in sorted(set(areas) | set(have)):
         if areas.get(l, 0) > 0 or l in have:
             rows[l] = {"line": l, "at": at.get(l), "table": have.get(l), "level": "ok", "text": "No problem found.", "details": "", "topic": "",
                        "effect": 0.0, "answer": "", "todo": ""}
+            if l in alone:
+                rows[l].update(at_alone=alone[l], counted_from=counted[l.split()[0]])
 
     def row(line, level, text, details, topic, effect=0.0, answer="", todo=""):
         """the worst mark of a total is shown, the others go to its details"""
@@ -241,7 +260,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
     total, share, crowded = 0.0, 0.0, set()
     if sv:
         for l, lo, hi, wide, _ in SURVEY:
-            if l in areas and l in rough:
+            if l in areas and l in rough and x.is_counted(counted, l):
                 total += max(0.0, sv.area(lo - 4, hi + wide)[0]) / rough[l]
                 share += at.get(l, 0.0)
         if share > 30:
@@ -387,7 +406,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
                 if only and l != only:
                     continue
                 comp[l] = at[l] * w * (1 - sum(part(o, k) for o in counts if o[6] == l))
-                if not areas.get(main, 0) > 0:   # not acquired: its atoms, from the share and the signal per atom
+                if not areas.get(main, 0) > 0 and not any(o.split()[0] == main.split()[0] for o in at):   # not acquired: its atoms, from the share and the signal per atom
                     comp[main] = part(q, k) * at[l] * w / t[k]
             whole = sum(comp.values())
             for l, v in comp.items():
@@ -453,13 +472,18 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
             if "Measured but" in what:
                 # the size of the peak as this element, in the amounts of the others
                 r, e = next((q for q in regions if q.name == where), None), None
-                whole = sum(a / rsf[l] for l, a in areas.items() if l in rsf and a > 0)
+                whole = sum(a / rsf[l] for l, a in areas.items() if l in rsf and a > 0 and x.is_counted(counted, l))
                 if r and orb in rsf and whole > 0:
                     tr = [v for v in (r.trans or []) if v]
                     a = sum(q[1] for q in r.lumps()) / (sum(tr) / len(tr) if tr else 1.0) / rsf[orb]
                     e = 100 * a / (whole + a)
                 small = e is not None and e < 1
-                row(orb, "check", "Not in the percentages: a clear peak that was not fitted" + (", less than 1 at.%." if small else "."), full(f), t, e if e is not None else 2.0, f"{orb} holds a clear peak that was not fitted.", f"fit {orb}")
+                # the element is counted from another line: nothing is missing from the amounts
+                other = max((l for l in at if l != orb and l.split()[0] == orb.split()[0]), default="") if e is not None else ""
+                if other:
+                    row(orb, "check", f"Check: a clear peak that was not fitted. {orb.split()[0]} is counted from {other}.", full(f), t)
+                else:
+                    row(orb, "check", "Not in the percentages: a clear peak that was not fitted" + (", less than 1 at.%." if small else "."), full(f), t, e if e is not None else 2.0, f"{orb} holds a clear peak that was not fitted.", f"fit {orb}")
                 lines.setdefault(line, []).append((2, "check", "A clear peak here was not fitted.", full(f), t, "a peak was not fitted in {}"))
                 refit.append((0, where))
                 continue
@@ -581,8 +605,57 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
             details = [worst[3]] + [q[3] for q in v if q is not worst]
         mark("line", lev, line, text, "\n\n".join(details), t)
 
+    # an element with two lines: what the second one says about the first
+    were_good = {l for l in rows if rows[l]["level"] == "ok"}
+    for l in sorted(alone):
+        el, main = l.split()[0], counted[l.split()[0]]
+        both = f"{main} gives {f1(at[main])} at.%, {l} gives {f1(alone[l])} at.%."
+        r, m = rows[l], rows[main]
+        r.update(answer="", todo="", effect=0.0)   # not in the amounts, so it cannot spoil them
+        good, main_good, first_one = r["level"] == "ok", main in were_good, m["level"] == "ok"
+        a, b = amounts_of[main], amounts_of[l]
+        may = 2 * math.sqrt(x.line_noise(regions, fit, main) ** 2 + x.line_noise(regions, fit, l) ** 2 + 2 * 0.1 * 0.1)
+        off = abs(a - b) / ((a + b) / 2)
+        same, high = off <= may, main if a > b else l
+        d = (f"{both} Only {main} is in the 100 at.%, so that {el} is counted once. Area ÷ factor of {l} is {b / a:.2f} times that of {main}; ideal is 1"
+             + (f", and counting noise and 10 % for each factor allow {(2 - may) / (2 + may):.2f} to {(2 + may) / (2 - may):.2f}" if may < 1.8 else "") + ".")
+        why = ""
+        if same:
+            d += " They agree."
+        else:
+            bm, bl = line_energy(regions, fit, main), line_energy(regions, fit, l)
+            deep, shallow = (main, l) if bm > bl else (l, main)   # deep: slower electrons, weakened more by a layer
+            differ, less = (1486.6 - min(bm, bl)) / (1486.6 - max(bm, bl)) > 1.2, (bm > bl) == (a < b)
+            why = f", another element's line under {high}, or a layer on top." if differ and less else f", or another element's line under {high}."
+            d += (f" Possible causes: a wrong factor for {main} or {l}, {'' if differ and less else 'or '}another element's line under {high}"
+                  + (f", or a layer on top, which weakens {deep} more than {shallow}" if differ and less else "") + "."
+                  + (" A layer on top is no explanation: it weakens both lines about equally." if not differ else "" if less else f" A layer on top is no explanation: it would weaken {deep} more than {shallow}.")
+                  + f"\nWhat to do: Check the factors of {main} and {l}, and look for another element's line under {high}.")
+        if good and not main_good:
+            r.update(text=f"Not counted again: {el} is counted from {main}, the line in your table. {l} has no problem of its own.", details=d, topic="quant")
+        elif good and same:
+            r.update(text=f"Not counted again: {el} is counted from {main}. The two lines agree.", details=d, topic="quant")
+        elif good:
+            row(l, "check", f"Check: {el} is counted from {main}. Possible causes of the difference: a wrong factor{why}", d, "quant")
+        else:
+            r["text"] += f" Not counted: {el} is counted from {main}."
+            r["details"] = "\n\n".join(q for q in (r["details"], d) if q)
+        if good and same:
+            m["details"] = "\n\n".join(q for q in (m["details"], d) if q)
+        elif good:
+            row(main, "check", f"Check: {l} gives {f1(alone[l])} at.%, more than the uncertainties allow.", d, "quant", abs(alone[l] - at[main]),
+                f"{both[:-1]}: further apart than counting noise and 10 % for each factor allow.", f"check the factors of {main} and {l} and look for another element's line under {high}")
+            if not first_one:
+                m["text"] += f" {l} gives {f1(alone[l])} at.%."
+        if have.get(l, 0) > 0 and have.get(main, 0) > 0 and abs(sum(have.values()) - 100) < 1:
+            row(main, "check", f"Check: your table counts {el} twice, from {main} and {l}.", f"Your table has {main} and {l} in its 100 at.%: its amount of {el} is too high and all its others are too low."
+                "\nWhat to do: Leave one of the two lines out of your table and scale it to 100 at.% again.", "quant", 0.0,
+                f"Your table counts {el} twice, from {main} and {l}.", "leave one of the two lines out of your table and scale it to 100 at.% again")
+
     # lines without a factor cannot be in the percentages
     for l in rows:
+        if l in alone:
+            continue
         el, main = l.split()[0], l.split()[0] + " 2p"
         if rows[l]["at"] is None and areas.get(l, 0) > 0 and l.endswith(" 3p") and el in SIGMA and (at.get(main) or 0) > 0:   # fitted under another line, as asked
             if rows[l]["level"] == "ok":
@@ -690,7 +763,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table):
     marks.sort(key=lambda m: (place.index(m["place"]), m["line"]))
     return {"sample": sample, "amounts": {"level": amounts[0], "text": amounts[1], "todo": amounts_todo}, "species": {"level": species[0], "text": species[1], "todo": species_todo},
             "explained": explained, "checked": checked, "notes": notes, "marks": marks, "corrected_for": [{"line": q[1], "shares": [part(q, 0), part(q, 1)], "times": q[4], "whole": q[7]} for q in counts] if ends else [],
-            "corrected": ends, "totals": [{k: r[k] for k in ("line", "at", "table", "level", "text", "details", "topic")} for r in total_rows]}
+            "corrected": ends, "totals": [{k: r[k] for k in ("line", "at", "table", "level", "text", "details", "topic", "at_alone", "counted_from") if k in r} for r in total_rows]}
 
 
 def scans(lines):
@@ -716,12 +789,17 @@ def head_text(a):
     return o + [a["checked"]]
 
 
+def at_text(r):
+    """at.% for a table; in brackets when it is not in the 100 at.%"""
+    return f"({f1(r['at_alone'])})" if "at_alone" in r else "–" if r["at"] is None else f1(r["at"])
+
+
 def table_text(a):
     """the copied table: the sample's answer, then every row with its mark in words (tabs between the columns)"""
     tab = any(r["table"] is not None for r in a["totals"])
     v = lambda q: "–" if q is None else f1(q)
     o = [f"{a['sample']}: {LEVELS[a['amounts']['level']]}. {a['amounts']['text']} {a['amounts']['todo']}".rstrip(), "Line\tat.%\t" + ("at.% in your table\t" if tab else "") + "Note"]
-    return "\n".join(o + [f"{r['line']}\t{v(r['at'])}\t" + (f"{v(r['table'])}\t" if tab else "") + loud(r["text"]) for r in a["totals"]]) + "\n"
+    return "\n".join(o + [f"{r['line']}\t{at_text(r)}\t" + (f"{v(r['table'])}\t" if tab else "") + loud(r["text"]) for r in a["totals"]]) + "\n"
 
 
 def report_text(a):

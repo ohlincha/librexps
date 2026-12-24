@@ -331,11 +331,13 @@ QVector<Part> parts(const Assessment &a, const xps::Sample &s) {
     const bool mine = std::any_of(a.totals.cbegin(), a.totals.cend(), [](const xps::TotalRow &r) { return std::isfinite(r.table); });
     n.heads = {c("Line"), num("at.%"), num("Area ÷ transmission"), num("Factor"), c("Note")};
     if (mine) n.heads.insert(2, num("at.% in your table"));
+    if (std::any_of(a.totals.cbegin(), a.totals.cend(), [](const xps::TotalRow &r) { return std::isfinite(r.alone); }))
+        n.foot = QStringLiteral("In brackets: a second line of an element that is already counted. It is not in the 100 at.%; the value is what the element would have if this line were counted in place of the other.");
     const auto areas = xps::lineAreas(s);
     for (const QString &l : lines) {
         const auto *r = total(a, l);
         if (!r) continue;
-        Row w{at(c(l), l), num(std::isfinite(r->at) ? f1(r->at) : QStringLiteral("–")), num(areas.contains(l) ? xps::fixed(areas[l], 0) : QStringLiteral("–")),
+        Row w{at(c(l), l), num(xps::atText(*r)), num(areas.contains(l) ? xps::fixed(areas[l], 0) : QStringLiteral("–")),
               num(xps::rsf().contains(l) ? xps::fixed(xps::rsf()[l], 3) : areas.contains(l) ? QStringLiteral("none") : QStringLiteral("–")), about(r->text, r->topic, r->level)};
         if (mine) w.insert(2, num(std::isfinite(r->table) ? f1(r->table) : QStringLiteral("–")));
         n.rows << w;
@@ -443,6 +445,7 @@ QVector<QPair<xps::Sample, xps::TableEntry>> usableForFactors(const QVector<QPai
 
 QString amountCell(const xps::TotalRow *r) {
     if (!r) return QStringLiteral("–");
+    if (std::isfinite(r->alone)) return r->level == Level::No ? QStringLiteral("(do not use)") : xps::atText(*r);
     if (!std::isfinite(r->at)) return r->topic == QLatin1String("detection") ? QStringLiteral("not found") : QStringLiteral("not measured");
     return r->level == Level::No ? QStringLiteral("do not use") : f1(r->at) + (r->level == Level::Check ? QStringLiteral(", check") : r->level == Level::Change ? QStringLiteral(", will change") : QString());
 }

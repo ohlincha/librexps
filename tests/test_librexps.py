@@ -3,9 +3,13 @@ export (one region per file) and an analyst summary table. No measured data.
 
     python3 -m unittest discover tests
 """
+import contextlib
+import io
+import json
 import math
 import os
 import random
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -28,10 +32,6 @@ def _body(text):
 
 
 if CLI:
-    import contextlib
-    import io
-    import json
-    import subprocess
     _run = x.run
     _factors = dict(x.RSF)   # as at the start: the ones the C++ engine uses
 
@@ -780,6 +780,114 @@ class Sensitivity(Base):
         bad = self.sample("w", "S2", {"Ca 2p": 10.0, "F 1s": 60.0}, x.PUBLISHED_RSF, table=False, labels=lab)
         self.lacks(texts(x.run(ok))["S1"], "CaF2")
         self.has(texts(x.run(bad))["S2"], "F:Ca", "CaF2")
+
+
+class TwoLines(Base):
+    """factors for two lines of one element: it is in the 100 at.% once, the other line is a check"""
+    CENTRE = {"C 1s": 284.8, "O 1s": 531.0, "F 1s": 685.0, "K 2p": 292.8, "K 2s": 377.0, "Al 2p": 74.5, "Al 2s": 119.0, "Cu 2p": 933.0, "Cu 3p": 76.0}
+    KF = {"C 1s": 60.0, "F 1s": 20.0, "K 2p": 20.0, "K 2s": 20.0}   # at.% each line would show with the right factors
+    FACTORS = {"K 2s": 0.45, "Al 2s": 0.25, "Cu 3p": 0.8}   # invented, as a user's file may hold
+
+    def regions(self, atpct, scale=4.0, height=400.0, labels={}):
+        f = {**x.RSF, **self.FACTORS}
+        return {l: spectrum(self.CENTRE[l] - 6, self.CENTRE[l] + 6, {f"{l} {labels.get(l, 'A')}": (self.CENTRE[l], 1.5, at * f[l] * height)}, seed=k, scale=scale)
+                for k, (l, at) in enumerate(atpct.items())}
+
+    def ask(self, regions, factors=None, table=None, name="s.xlsx"):
+        """the answers, from both engines, with a file of factors"""
+        csv, old, files = self.path("own.csv"), dict(x.RSF), [self.path(name)]
+        with open(csv, "w") as f:
+            f.writelines(f"{l},{v}\n" for l, v in (self.FACTORS if factors is None else factors).items())
+        write_xlsx(files[0], regions)
+        if table:
+            files.append(self.path("table.xlsx"))
+            write_summary(files[1], {"s": {"lines": [(l, self.CENTRE[l], v, "") for l, v in table.items()]}})
+        try:
+            x.RSF.update(x.load_rsf(csv))
+            out = next(o for _, o in x.run(files) if getattr(o, "assessment", None))
+            a = out.assessment
+            if CLI:
+                call = lambda *q: subprocess.run([CLI, "--rsf", csv, *q, *files], capture_output=True, encoding="utf-8").stdout
+                _same([a], json.loads(call("--json")))
+                self.assertIn(xa.report_text(a), call())
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    x.report("s", list(out))
+                self.assertEqual(_body(buf.getvalue()), _body(call("--findings")))
+        finally:
+            x.RSF.clear()
+            x.RSF.update(old)
+        self.found = " ".join(f[1] + ": " + f[2] for f in out)
+        a["rows"] = {r["line"]: r for r in a["totals"]}
+        self.assertAlmostEqual(sum(r["at"] or 0 for r in a["totals"]), 100, places=6)
+        return a
+
+    def test_the_element_is_counted_once(self):
+        a = self.ask(self.regions(self.KF))
+        for l, v in {"C 1s": 60, "F 1s": 20, "K 2p": 20}.items():
+            self.assertAlmostEqual(a["rows"][l]["at"], v, delta=0.5)
+        k = a["rows"]["K 2s"]
+        self.assertIsNone(k["at"])
+        self.assertAlmostEqual(k["at_alone"], 20, delta=0.5)
+        self.assertEqual((k["counted_from"], k["level"], k["text"]), ("K 2p", "ok", "Not counted again: K is counted from K 2p. The two lines agree."))
+        self.assertEqual(a["amounts"]["level"], "ok")
+        self.assertIn("K 2s\t(2", xa.table_text(a))
+
+    def test_no_second_factor_changes_nothing(self):
+        r = self.regions({l: v for l, v in self.KF.items() if l != "K 2s"})
+        a, b = self.ask(r), self.ask(r, {"K 2p": x.RSF["K 2p"]})
+        self.assertEqual(a, b)
+        self.assertNotIn("at_alone", str(a))
+
+    def test_a_wrong_factor_is_said(self):
+        a = self.ask(self.regions(self.KF), {"K 2s": 0.20})
+        k, s = a["rows"]["K 2p"], a["rows"]["K 2s"]
+        self.assertAlmostEqual(k["at"], 20, delta=0.5)
+        self.assertEqual((k["level"], s["level"], a["amounts"]["level"]), ("check", "check", "check"))
+        self.assertIn("more than the uncertainties allow", k["text"])
+        self.assertIn("look for another element's line under K 2s", a["amounts"]["todo"])
+        self.assertIn("it weakens both lines about equally", s["details"])
+
+    def test_a_layer_on_top(self):
+        a = self.ask(self.regions({"C 1s": 40.0, "O 1s": 30.0, "Cu 2p": 10.0, "Cu 3p": 20.0}))
+        self.assertIn("or a layer on top.", a["rows"]["Cu 3p"]["text"])
+        self.assertIn("a layer on top, which weakens Cu 2p more than Cu 3p", a["rows"]["Cu 3p"]["details"])
+        a = self.ask(self.regions({"C 1s": 40.0, "O 1s": 30.0, "Cu 2p": 20.0, "Cu 3p": 10.0}))
+        self.assertIn("it would weaken Cu 2p more than Cu 3p", a["rows"]["Cu 3p"]["details"])
+
+    def test_the_marked_line_does_not_count(self):
+        r = self.regions({"C 1s": 50.0, "O 1s": 30.0, "K 2s": 20.0})
+        c = self.CENTRE["K 2p"]
+        h = 20 * x.RSF["K 2p"] * 400
+        r["K 2p"] = spectrum(c - 6, c + 6, {"K 2p A": (c, 1.5, h), "K 2p B": (c + 3, 1.5, h)}, {"K 2p A": (c, 1.5, h)}, scale=4)   # half is not in the fit
+        a = self.ask(r)
+        self.assertAlmostEqual(a["rows"]["K 2s"]["at"], 20, delta=0.5)
+        self.assertIn("Do not use", a["rows"]["K 2p"]["text"])
+        self.assertIn("K is counted from K 2s", a["rows"]["K 2p"]["text"])
+        self.assertEqual(a["amounts"]["level"], "ok")
+
+    def test_overlapped_al2p(self):
+        a = self.ask(self.regions({"C 1s": 40.0, "O 1s": 30.0, "Al 2p": 20.0, "Al 2s": 20.0, "Cu 2p": 10.0}))
+        self.assertEqual(a["rows"]["Al 2p"]["counted_from"], "Al 2s")
+        self.assertAlmostEqual(a["rows"]["Al 2s"]["at"], 20, delta=0.5)
+        self.assertEqual(a["corrected"], {})
+
+    def test_the_noisier_line_does_not_count(self):
+        r = self.regions({"C 1s": 60.0, "F 1s": 20.0, "K 2s": 20.0}, height=40)
+        r["K 2p"] = self.regions({"K 2p": 20.0}, height=40, scale=0.02)["K 2p"]
+        self.assertEqual(self.ask(r)["rows"]["K 2p"]["counted_from"], "K 2s")
+
+    def test_the_line_in_the_table_counts(self):
+        a = self.ask(self.regions(self.KF), table={"C 1s": 60, "F 1s": 20, "K 2s": 20})
+        self.assertEqual(a["rows"]["K 2p"]["counted_from"], "K 2s")
+        self.assertEqual(a["amounts"]["level"], "ok")
+        a = self.ask(self.regions(self.KF), table={"C 1s": 50, "F 1s": 16.7, "K 2p": 16.7, "K 2s": 16.6})
+        self.assertAlmostEqual(a["rows"]["C 1s"]["at"], 60, delta=0.5)
+        self.assertIn("Your table counts K twice, from K 2p and K 2s.", a["amounts"]["text"])
+
+    def test_compounds_count_the_element_once(self):
+        self.ask(self.regions({"F 1s": 60.0, "O 1s": 10.0, "Al 2p": 20.0, "Al 2s": 20.0}, labels={"F 1s": "AlF3", "Al 2p": "AlF3", "Al 2s": "AlF3"}))
+        self.assertNotIn("in the components labelled", self.found)
 
 
 class Answers(Base):

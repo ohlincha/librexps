@@ -203,13 +203,35 @@ bool fitAbove(const Region &r) {   // where the fit lies above the data: farther
     return n >= 5 && sum / n > 4;
 }
 
+// counting noise of a line's area, relative to it (one standard deviation); the same estimate as for a weak signal
+static double lineNoise(const Sample &s, const QString &line) {
+    double var = 0, area = 0;
+    for (const Region &r : s.regions) {
+        if (r.name != base(r.name)) continue;
+        double own = 0;
+        for (const Component &c : r.components()) if (orbitalOf(c.name, r.name) == line) own += c.area;
+        if (!(own > 0)) continue;
+        area += own;
+        for (int i : r.fitted()) var += std::pow(r.sigma(i) * r.step, 2);
+    }
+    return area > 0 ? std::sqrt(var) / area : INFINITY;
+}
+static double lineEnergy(const Sample &s, const QString &line) {   // mean binding energy (eV), by area
+    double sum = 0, area = 0;
+    for (const Region &r : s.regions) {
+        if (r.name != base(r.name)) continue;
+        for (const Component &c : r.components()) if (orbitalOf(c.name, r.name) == line && c.area > 0) sum += c.area * c.centre, area += c.area;
+    }
+    return area > 0 ? sum / area : NAN;
+}
+
 // how an element was seen in the survey (outside the function: MSVC does not accept a local enum in a local struct)
 namespace {
 enum How { None, Seen, Maybe, Label };
 struct Found { QString line; How how = None; QStringList rival; };
 }
 
-Assessment assess(const Sample &smp, const TableMatch &table) {
+static Assessment assessWith(const Sample &smp, const TableMatch &table, const QMap<S, S> &counted) {
     Assessment A;
     A.sample = smp.name;
     QVector<Mark> marks;
@@ -239,9 +261,15 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
     const QMap<S, double> areas = lineAreas(smp), have = table.found ? tableAt(table.entry) : QMap<S, double>();
     QMap<S, double> at;
     double tot = 0;
-    for (auto it = areas.cbegin(); it != areas.cend(); ++it) if (factors.contains(it.key()) && it.value() > 0) at[it.key()] = it.value() / factors[it.key()], tot += at[it.key()];
+    for (auto it = areas.cbegin(); it != areas.cend(); ++it) if (factors.contains(it.key()) && it.value() > 0 && isCounted(counted, it.key())) at[it.key()] = it.value() / factors[it.key()], tot += at[it.key()];
+    QMap<S, double> alone;   // the second lines of an element: their at.% if they counted in place of the other
+    for (auto it = areas.cbegin(); it != areas.cend(); ++it)
+        if (it.value() > 0 && factors.contains(it.key()) && !isCounted(counted, it.key())) {
+            const double v = it.value() / factors[it.key()];
+            alone[it.key()] = 100 * v / (tot - at[counted[el0(it.key())]] + v);
+        }
     for (double &v : at) v = 100 * v / tot;
-    auto newRow = [&](const S &l) { TotalRow r; r.line = l, r.at = at.value(l, NAN), r.table = have.value(l, NAN); return r; };
+    auto newRow = [&](const S &l) { TotalRow r; r.line = l, r.at = at.value(l, NAN), r.table = have.value(l, NAN); if (alone.contains(l)) r.alone = alone[l], r.counted = counted[el0(l)]; return r; };
     for (const S &l : areas.keys() + have.keys())
         if (!rows.contains(l) && (areas.value(l) > 0 || have.contains(l))) rows[l] = newRow(l), rows[l].text = "No problem found.";
     // the worst mark of a total is shown, the others go to its details
@@ -285,7 +313,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
     QSet<S> crowded;
     if (sv) {
         auto add = [&](const Look &k) {
-            if (areas.contains(k.line) && rough.contains(k.line)) total += std::max(0.0, survey->area(k.lo - 4, k.hi + k.wide).first) / rough[k.line], share += at.value(k.line);
+            if (areas.contains(k.line) && rough.contains(k.line) && isCounted(counted, k.line)) total += std::max(0.0, survey->area(k.lo - 4, k.hi + k.wide).first) / rough[k.line], share += at.value(k.line);
         };
         for (const Look &k : looks) add(k);
         if (share > 30) total *= 100 / share;   // the measured elements whose lines are not in the list
@@ -441,7 +469,9 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
             for (const Taken &q : taken) {
                 if (!only.isEmpty() && q.line != only) continue;
                 comp[q.line] = at[q.line] * q.whole * (1 - sum[q.line]);
-                if (!(areas.value(q.main) > 0)) comp[q.main] = part(q, k) * at[q.line] * q.whole / q.t[k];   // not acquired: its atoms, from the share and the signal per atom
+                bool there = areas.value(q.main) > 0;   // or counted from another of its lines
+                for (auto it = at.cbegin(); it != at.cend(); ++it) there |= el0(it.key()) == q.el;
+                if (!there) comp[q.main] = part(q, k) * at[q.line] * q.whole / q.t[k];   // not acquired: its atoms, from the share and the signal per atom
             }
             for (double v : comp) whole += v;
             for (auto it = comp.cbegin(); it != comp.cend(); ++it) (k ? out[it.key()].second : out[it.key()].first) = whole > 0 ? 100 * it.value() / whole : 0;
@@ -507,7 +537,7 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
         if (t == "unfitted") {
             if (f.what.startsWith("Measured but")) {
                 double e = 2, whole = 0;   // the size of the peak as this element, in the amounts of the others
-                for (auto it = areas.cbegin(); it != areas.cend(); ++it) if (factors.contains(it.key()) && it.value() > 0) whole += it.value() / factors[it.key()];
+                for (auto it = areas.cbegin(); it != areas.cend(); ++it) if (factors.contains(it.key()) && it.value() > 0 && isCounted(counted, it.key())) whole += it.value() / factors[it.key()];
                 const Region *r = nullptr;
                 for (const Region &q : smp.regions) if (!r && q.name == f.where) r = &q;
                 const bool known = r && factors.contains(orb) && whole > 0;
@@ -519,7 +549,10 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
                     a = a / (n ? sum / n : 1.0) / factors[orb];
                     e = 100 * a / (whole + a);
                 }
-                row(orb, C, S("Not in the percentages: a clear peak that was not fitted") + (known && e < 1 ? ", less than 1 at.%." : "."), d, t, e, orb + " holds a clear peak that was not fitted.", "fit " + orb);
+                S other;   // the element is counted from another line, so nothing is missing from the amounts
+                for (auto it = at.cbegin(); known && it != at.cend(); ++it) if (it.key() != orb && el0(it.key()) == el0(orb)) other = it.key();
+                if (!other.isEmpty()) row(orb, C, "Check: a clear peak that was not fitted. " + el0(orb) + " is counted from " + other + ".", d, t);
+                else row(orb, C, S("Not in the percentages: a clear peak that was not fitted") + (known && e < 1 ? ", less than 1 at.%." : "."), d, t, e, orb + " holds a clear peak that was not fitted.", "fit " + orb);
                 lines[line] << Q{2, C, "A clear peak here was not fitted.", d, t, "a peak was not fitted in {}"};
                 refit << qMakePair(0, f.where);
                 continue;
@@ -655,8 +688,52 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
         }
     }
 
+    // an element with two lines: what the second one says about the first
+    QSet<S> wereGood;
+    for (const TotalRow &r : rows) if (r.level == Level::Ok) wereGood << r.line;
+    for (const S &l : alone.keys()) {
+        const S main = counted[el0(l)], el = el0(l), both = main + " gives " + f1(at.value(main)) + " at.%, " + l + " gives " + f1(alone[l]) + " at.%.";
+        TotalRow &r = rows[l];
+        r.answer.clear(), r.todo.clear(), r.effect = 0;   // not in the amounts, so it cannot spoil them
+        const bool good = r.level == Level::Ok, mainGood = wereGood.contains(main);
+        const double x = at.value(main) / 100 * tot, y = areas[l] / factors[l], nx = lineNoise(smp, main), ny = lineNoise(smp, l);
+        const double may = 2 * std::sqrt(nx * nx + ny * ny + 2 * 0.1 * 0.1), off = std::abs(x - y) / ((x + y) / 2);
+        const bool same = off <= may;
+        S d = both + " Only " + main + " is in the 100 at.%, so that " + el + " is counted once. Area ÷ factor of " + l + " is " + fixed(y / x, 2) + " times that of " + main + "; ideal is 1"
+            + (may < 1.8 ? ", and counting noise and 10 % for each factor allow " + fixed((2 - may) / (2 + may), 2) + " to " + fixed((2 + may) / (2 - may), 2) : S()) + ".";
+        S why;
+        if (same) d += " They agree.";
+        else {
+            const double bx = lineEnergy(smp, main), by = lineEnergy(smp, l);
+            const S deep = bx > by ? main : l, shallow = bx > by ? l : main;   // deep: slower electrons, weakened more by a layer
+            const bool differ = (1486.6 - std::min(bx, by)) / (1486.6 - std::max(bx, by)) > 1.2, less = (bx > by) == (x < y);
+            why = differ && less ? ", another element's line under " + (x > y ? main : l) + ", or a layer on top." : ", or another element's line under " + (x > y ? main : l) + ".";
+            d += " Possible causes: a wrong factor for " + main + " or " + l + (differ && less ? ", another" : ", or another") + S(" element's line under ") + (x > y ? main : l)
+                + (differ && less ? ", or a layer on top, which weakens " + deep + " more than " + shallow : S()) + "."
+                + (!differ ? " A layer on top is no explanation: it weakens both lines about equally." : !less ? " A layer on top is no explanation: it would weaken " + deep + " more than " + shallow + "." : S())
+                + "\nWhat to do: Check the factors of " + main + " and " + l + ", and look for another element's line under " + (x > y ? main : l) + ".";
+        }
+        if (good && !mainGood) r.text = "Not counted again: " + el + " is counted from " + main + ", the line in your table. " + l + " has no problem of its own.", r.details = d, r.topic = "quant";
+        else if (good && same) r.text = "Not counted again: " + el + " is counted from " + main + ". The two lines agree.", r.details = d, r.topic = "quant";
+        else if (good) row(l, C, "Check: " + el + " is counted from " + main + ". Possible causes of the difference: a wrong factor" + why, d, "quant");
+        else r.text += " Not counted: " + el + " is counted from " + main + ".", r.details = notEmpty(r.details, d);
+        TotalRow &m = rows[main];
+        if (good && same) m.details = notEmpty(m.details, d);
+        else if (good) {
+            const bool first = m.level == Level::Ok;
+            row(main, C, "Check: " + l + " gives " + f1(alone[l]) + " at.%, more than the uncertainties allow.", d, "quant", std::abs(alone[l] - at.value(main)),
+                both.chopped(1) + ": further apart than counting noise and 10 % for each factor allow.", "check the factors of " + main + " and " + l + " and look for another element's line under " + (x > y ? main : l));
+            if (!first) m.text += " " + l + " gives " + f1(alone[l]) + " at.%.";
+        }
+        double sum = 0;
+        for (double v : have) sum += v;
+        if (have.value(l) > 0 && have.value(main) > 0 && std::abs(sum - 100) < 1)
+            row(main, C, "Check: your table counts " + el + " twice, from " + main + " and " + l + ".", "Your table has " + main + " and " + l + " in its 100 at.%: its amount of " + el + " is too high and all its others are too low.\nWhat to do: Leave one of the two lines out of your table and scale it to 100 at.% again.",
+                "quant", 0, "Your table counts " + el + " twice, from " + main + " and " + l + ".", "leave one of the two lines out of your table and scale it to 100 at.% again");
+    }
     // lines without a factor cannot be in the percentages
     for (const S &l : rows.keys()) {
+        if (alone.contains(l)) continue;
         TotalRow &r = rows[l];
         const S main = el0(l) + " 2p";
         if (std::isnan(r.at) && areas.value(l) > 0 && l.endsWith(" 3p") && sigmas().contains(el0(l)) && at.value(main) > 0) {   // fitted under another line, as asked
@@ -803,6 +880,33 @@ Assessment assess(const Sample &smp, const TableMatch &table) {
     return A;
 }
 
+QMap<QString, QString> countedLines(const Sample &s, const TableEntry *t) {
+    QMap<S, S> out;
+    QMap<S, QStringList> lines;
+    const auto areas = lineAreas(s);
+    for (auto it = areas.cbegin(); it != areas.cend(); ++it) if (it.value() > 0 && rsf().contains(it.key())) lines[el0(it.key())] << it.key();
+    lines.removeIf([](std::pair<const S &, QStringList &> q) { return q.second.size() < 2; });
+    if (lines.isEmpty()) return out;
+    const auto have = t ? tableAt(*t) : QMap<S, double>();
+    Sample plain = s;   // how good each line is by itself: without what depends on the amounts or on a table
+    plain.findings.removeIf([](const Finding &f) { return QStringList{"table", "quant", "stoichiometry", "unsupported", "oxide"}.contains(f.topic); });
+    QMap<S, int> rank;
+    for (const TotalRow &r : assessWith(plain, TableMatch(), {}).totals) rank[r.line] = r.level == Level::No ? 2 : r.level == Level::Check ? 1 : 0;
+    for (auto it = lines.cbegin(); it != lines.cend(); ++it) {
+        QStringList own;   // the user's own choice
+        for (const S &l : it.value()) if (have.value(l) > 0) own << l;
+        QMap<S, double> noise;
+        for (const S &l : it.value()) noise[l] = lineNoise(s, l);
+        S best;
+        for (const S &l : own.isEmpty() ? it.value() : own)
+            if (best.isEmpty() || (rank[l] != rank[best] ? rank[l] < rank[best] : std::abs(noise[l] - noise[best]) > 1e-9 ? noise[l] < noise[best] : areas[l] > areas[best])) best = l;
+        out[it.key()] = best;
+    }
+    return out;
+}
+
+Assessment assess(const Sample &s, const TableMatch &table) { return assessWith(s, table, countedLines(s, table.found ? &table.entry : nullptr)); }
+
 QString answerWords(Level l) { return l == Level::No ? S("Do not report") : l == Level::Check ? S("Check first") : S("Can be reported"); }
 
 namespace {
@@ -811,10 +915,13 @@ S loud(const S &t) {   // 'Do not use: ...' -> 'DO NOT USE: ...', so that the ma
     return k > 0 ? t.left(k).toUpper() + t.mid(k) : t.startsWith("Will change") ? "WILL CHANGE" + t.mid(11) : t;
 }
 S num(double v) { return std::isnan(v) ? S("–") : f1(v); }
+}  // namespace
+QString atText(const TotalRow &r) { return std::isnan(r.alone) ? num(r.at) : "(" + f1(r.alone) + ")"; }
+namespace {
 S rowsText(const Assessment &a) {
     const bool tab = std::any_of(a.totals.cbegin(), a.totals.cend(), [](const TotalRow &r) { return !std::isnan(r.table); });
     S o = S("Line\tat.%\t") + (tab ? "at.% in your table\t" : "") + "Note\n";
-    for (const TotalRow &r : a.totals) o += r.line + "\t" + num(r.at) + "\t" + (tab ? num(r.table) + "\t" : S()) + loud(r.text) + "\n";
+    for (const TotalRow &r : a.totals) o += r.line + "\t" + atText(r) + "\t" + (tab ? num(r.table) + "\t" : S()) + loud(r.text) + "\n";
     return o;
 }
 }  // namespace
@@ -847,8 +954,11 @@ QJsonObject toJson(const Assessment &a) {
         ms << QJsonObject{{"place", m.place}, {"level", lev(m.level)}, {"line", m.line}, {"component", m.component}, {"partner", m.partner}, {"distance", n(m.distance)},
                           {"from", n(m.from)}, {"to", n(m.to)}, {"element", m.element}, {"text", m.text}, {"details", m.details}, {"topic", m.topic},
                           {"other", m.other}, {"share", m.share}, {"basis", m.basis}, {"todo", m.todo}};
-    for (const TotalRow &r : a.totals)
-        ts << QJsonObject{{"line", r.line}, {"at", n(r.at)}, {"table", n(r.table)}, {"level", lev(r.level)}, {"text", r.text}, {"details", r.details}, {"topic", r.topic}};
+    for (const TotalRow &r : a.totals) {
+        QJsonObject o{{"line", r.line}, {"at", n(r.at)}, {"table", n(r.table)}, {"level", lev(r.level)}, {"text", r.text}, {"details", r.details}, {"topic", r.topic}};
+        if (!std::isnan(r.alone)) o["at_alone"] = r.alone, o["counted_from"] = r.counted;   // a second line of an element, not in the 100 at.%
+        ts << o;
+    }
     QJsonArray over;
     for (const auto &q : a.correctedFor) over << QJsonObject{{"line", q.line}, {"shares", QJsonArray{q.low, q.high}}, {"times", QJsonArray{q.timesLow, q.timesHigh}}, {"whole", q.whole}};
     QJsonObject ends;

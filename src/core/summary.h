@@ -22,7 +22,12 @@ void speciesChecks(const QString &name, const TableEntry &t, const Sample &s, QV
 void compareQuant(const QString &name, const TableEntry &t, const Sample &s, QVector<Finding> &out, double tol = 0.25);
 TableEntry tableFromAreas(const Sample &s);
 QMap<QString, double> tableAt(const TableEntry &t);              // at.% per line (rows summed)
-QMap<QString, double> quantify(const QMap<QString, double> &areas);   // at.% from areas ÷ the factors in use
+// An element measured with two lines that both have a factor is in the 100 at.% once. element -> the line that counts, only
+// for such elements: the one in the user's table, else the one reported best, with the smaller noise, the stronger (assess.cpp)
+QMap<QString, QString> countedLines(const Sample &s, const TableEntry *t = nullptr);
+bool isCounted(const QMap<QString, QString> &counted, const QString &line);
+// at.% from areas ÷ the factors in use; the counted lines add to 100, the others are on the same scale
+QMap<QString, double> quantify(const QMap<QString, double> &areas, const QMap<QString, QString> &counted = {});
 // the list of all findings (acrossToo: the part across files even with fewer than two samples given)
 QString reportText(const QVector<Sample> &samples, const QVector<Finding> &across, bool acrossToo = false);
 

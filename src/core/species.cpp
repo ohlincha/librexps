@@ -135,7 +135,7 @@ QVector<Assigned> assignSample(const Sample &s) {
         }
         return v;
     };
-    const QMap<QString, double> areas = lineAreas(s), at = quantify(areas);
+    const QMap<QString, double> areas = lineAreas(s), at = quantify(areas, countedLines(s));   // ratios: both lines of an element on one scale
     QVector<Assigned> out;
     for (const Region &r : s.regions) {
         const auto cs = r.components();

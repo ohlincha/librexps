@@ -163,6 +163,11 @@ the oxides named, the oxide or its amount is probably wrong, or a metal is missi
 factors, the table used other areas, factors or corrections, and the composition may be off by about the difference.</p>
 <p>The factors in use are the facility's for its Kratos AXIS, in the window and on the command line. Quantify can use a file of
 your own factors, or factors estimated from the open files.</p>
+<p><b>Two lines of one element</b> (K 2p and K 2s, both with a factor): only one is in the 100 at.%, so that the element is
+counted once. It is the line in your table of at.%, if it has only one of them; else the one without an overlap or another problem, then the
+one with less counting noise, then the stronger. The other is shown in brackets, with the at.% the element would have if that line
+were counted instead. When the two differ by more than the counting noise and 10 % for each factor allow, a factor is wrong, another
+element's line lies under one of them, or a layer on top weakens the line at the higher binding energy more.</p>
 
 <h3 id="species"><a name="species"></a>Species: what each component most likely is</h3>
 <p><b>What the program does.</b> Every element in a compound has its own binding energy, set by its chemical

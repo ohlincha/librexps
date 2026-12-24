@@ -18,6 +18,17 @@ within 1 % (without it the factors scatter by 5-25 %), so the instrument softwar
 The .xlsx fit exports tested reproduce their tables without a transmission column: their areas are taken as
 already corrected.
 
+## Two lines of one element
+
+When two lines of an element have a factor and a fitted area (K 2p and K 2s, Al 2p and Al 2s, Cu 2p and Cu 3p), one of them counts in the
+100 at.%. It is the line in the user's table of at.%, if the table has only one of them; otherwise the line without a mark ("Check" for an
+overlap or another problem, "Do not use"), then the one with the smaller counting noise, then the stronger. The other line is shown in
+brackets, with the at.% the element would have if that line counted instead; in the JSON output its `at` is null, and `at_alone` and
+`counted_from` hold the value and the line that counts. The two are compared: twice the root of the sum of
+squares of both counting noises and 10 % for each factor (an assumption) is allowed, a ratio of at least 0.75 to 1.33. A larger difference is marked "Check", unless the
+second line is marked already. A layer on top is named as a cause only when the kinetic energies differ by more than 20 % and the line at
+the higher binding energy gives less.
+
 ## Built in: this facility's spectrometer (the default)
 
 The window, the command line and librexps.py quantify with the facility's own factors by default: the published Kratos library (which the facility's

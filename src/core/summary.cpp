@@ -296,7 +296,21 @@ void compareSummary(const QString &name, const TableEntry &t, const Sample &s, Q
     }
 }
 
+// of an element's lines (line -> at.%) the one that stands for it: the counted one, one with a factor, the largest
+static QString oneLine(const QMap<QString, double> &v, const QMap<QString, QString> &counted) {
+    if (v.size() < 2) return v.isEmpty() ? QString() : v.firstKey();
+    const QString c = counted.value(v.firstKey().section(' ', 0, 0));
+    if (v.contains(c)) return c;
+    QString best;
+    for (auto it = v.cbegin(); it != v.cend(); ++it) {
+        const bool f = rsf().contains(it.key()), g = rsf().contains(best);
+        if (best.isEmpty() || (f != g ? f : it.value() > v[best])) best = it.key();
+    }
+    return best;
+}
+
 void speciesChecks(const QString &name, const TableEntry &t, const Sample &s, QVector<Finding> &out) {
+    const auto counted = countedLines(s, &t);
     struct Sp { const char *name, *rx; QVector<QPair<QString, double>> need; };   // 0: needed, ratio varies
     static const QVector<Sp> species{
         {"LiF", "\\bLiF\\b|Li-F|F-Li", {{"Li", 1}, {"F", 1}}}, {"CaF2", "CaF2", {{"Ca", 1}, {"F", 2}}},
@@ -324,15 +338,17 @@ void speciesChecks(const QString &name, const TableEntry &t, const Sample &s, QV
                 QStringLiteral("Keep the assignment only if %1 is measured; otherwise name it by what the data show.").arg(n.first), QStringLiteral("A species is named that needs an element that is not measured (e.g. LiF without F). Without that element nothing here supports the assignment."), QStringLiteral("unsupported"));
         }
         QMap<QString, double> amount;
+        QMap<QString, QMap<QString, double>> byLine;   // an element labelled in two of its lines is counted from one
         bool mixed = false;
         for (const auto &n : sp.need)
             for (auto it = t.lines.cbegin(); it != t.lines.cend(); ++it)
                 if (it.key().section(' ', 0, 0) == n.first)
                     for (const TableRow &row : it.value())
                         if (!row.label.isEmpty() && std::isfinite(row.at) && row.at > 0 && rx.match(row.label).hasMatch()) {
-                            amount[n.first] += row.at;
+                            byLine[n.first][lineOrb(it.key())] += row.at;
                             mixed |= row.label.contains('/') || row.label.contains(" or ") || row.label.contains(',') || row.label.contains(" and ");
                         }
+        for (auto it = byLine.cbegin(); it != byLine.cend(); ++it) amount[it.key()] = it.value()[oneLine(it.value(), counted)];
         bool ratioKnown = true;
         for (const auto &n : sp.need) if (amount.contains(n.first) && n.second == 0) ratioKnown = false;
         if (amount.size() < 2 || !ratioKnown) continue;
@@ -352,6 +368,9 @@ void speciesChecks(const QString &name, const TableEntry &t, const Sample &s, QV
     struct Ox { const char *rx, *el; double o; };
     static const QVector<Ox> oxides{{"Nb2O5", "Nb", 2.5}, {"NbO2", "Nb", 2.0}, {"\\bNbO\\b", "Nb", 1.0}, {"WO3", "W", 3.0}, {"W18O49", "W", 49.0 / 18},
                                     {"WO2", "W", 2.0}, {"TiO2", "Ti", 2.0}, {"V2O5", "V", 2.5}, {"VO2", "V", 2.0}, {"MoO3", "Mo", 3.0}};
+    QMap<QString, QMap<QString, double>> metals;
+    for (auto it = t.lines.cbegin(); it != t.lines.cend(); ++it)
+        for (const TableRow &row : it.value()) if (std::isfinite(row.at) && row.at > 0) metals[it.key().section(' ', 0, 0)][lineOrb(it.key())] += row.at;
     double oLat = 0, needO = 0;
     bool unassigned = false;
     for (auto it = t.lines.cbegin(); it != t.lines.cend(); ++it) {
@@ -361,7 +380,7 @@ void speciesChecks(const QString &name, const TableEntry &t, const Sample &s, QV
             if (it.key().startsWith(QLatin1String("O 1s")) && row.be >= 529 && row.be <= 531) oLat += row.at;
             bool metal = false;
             for (const Ox &o : oxides) metal |= el == QLatin1String(o.el);
-            if (!metal) continue;
+            if (!metal || lineOrb(it.key()) != oneLine(metals[el], counted)) continue;
             double f = NAN;
             for (const Ox &o : oxides)
                 if (el == QLatin1String(o.el) && !row.label.isEmpty() && QRegularExpression(QLatin1String(o.rx)).match(row.label).hasMatch()) { f = o.o; break; }
@@ -446,11 +465,19 @@ QMap<QString, double> tableAt(const TableEntry &t) {
             if (std::isfinite(r.at)) out[lineOrb(it.key())] += r.at;
     return out;
 }
-QMap<QString, double> quantify(const QMap<QString, double> &areas) {
+bool isCounted(const QMap<QString, QString> &counted, const QString &line) {
+    const auto it = counted.constFind(line.section(QLatin1Char(' '), 0, 0));
+    return it == counted.cend() || *it == line;
+}
+
+QMap<QString, double> quantify(const QMap<QString, double> &areas, const QMap<QString, QString> &counted) {
     QMap<QString, double> x;
     double tot = 0;
     for (auto it = areas.cbegin(); it != areas.cend(); ++it)
-        if (rsf().contains(it.key()) && it.value() > 0) x[it.key()] = it.value() / rsf()[it.key()], tot += x[it.key()];
+        if (rsf().contains(it.key()) && it.value() > 0) {
+            x[it.key()] = it.value() / rsf()[it.key()];
+            if (isCounted(counted, it.key())) tot += x[it.key()];
+        }
     for (double &v : x) v = tot > 0 ? 100 * v / tot : 0;
     return x;
 }
@@ -484,12 +511,14 @@ void compareQuant(const QString &name, const TableEntry &t, const Sample &s, QVe
     QMap<QString, double> areas;
     const auto all = lineAreas(s);
     for (auto it = all.cbegin(); it != all.cend(); ++it) if (have.contains(it.key())) areas[it.key()] = it.value();
-    const QMap<QString, double> calc = quantify(areas);
+    const auto counted = countedLines(s, &t);
+    const QMap<QString, double> calc = quantify(areas, counted);
     QStringList common;
     for (auto it = calc.cbegin(); it != calc.cend(); ++it) if (have.value(it.key()) > 0) common << it.key();
     if (common.size() < 2) return;
     double tt = 0, tc = 0;
-    for (const QString &l : common) tt += have[l], tc += calc[l];
+    for (const QString &l : common)   // an element with two lines in the table is in both sums once
+        if (isCounted(counted, l) || !common.contains(counted[l.section(QLatin1Char(' '), 0, 0)])) tt += have[l], tc += calc[l];
     QStringList bad, missing;
     for (const QString &l : common) {   // a doublet quantified with the main peak's factor for the whole doublet comes out
         const double a = 100 * have[l] / tt, b = 100 * calc[l] / tc;   // too high by total/main (2p 3/2, 3d 5/3, 4f 7/4)
@@ -524,7 +553,7 @@ void compareQuant(const QString &name, const TableEntry &t, const Sample &s, QVe
 
 TableEntry tableFromAreas(const Sample &s) {
     TableEntry t;
-    const QMap<QString, double> areas = lineAreas(s), at = quantify(areas);
+    const QMap<QString, double> areas = lineAreas(s), at = quantify(areas, countedLines(s));
     for (const Region &r : s.regions) {
         if (r.name != base(r.name)) continue;
         const auto cs = r.components();

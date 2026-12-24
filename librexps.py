@@ -878,7 +878,7 @@ OXIDES = [(r"Nb2O5", "Nb", 2.5), (r"NbO2", "Nb", 2.0), (r"\bNbO\b", "Nb", 1.0), 
           (r"WO2", "W", 2.0), (r"TiO2", "Ti", 2.0), (r"V2O5", "V", 2.5), (r"VO2", "V", 2.0), (r"MoO3", "Mo", 3.0)]
 
 
-def species_checks(sample, s, regions, out):
+def species_checks(sample, s, regions, out, counted={}):
     import re
     lines = s["lines"]
     have = {l.split()[0] for l in lines} | {r.name.split()[0] for r in regions if r.has_fit}
@@ -897,9 +897,14 @@ def species_checks(sample, s, regions, out):
         # stoichiometry from the table's at.% of the components labelled with this species
         amount = {}
         for el in need:
-            v = [ac for l, rows in lines.items() if l.split()[0] == el for be, ac, lab in rows if lab and ac and re.search(rx, lab)]
+            v = {}   # an element labelled in two of its lines is counted from one
+            for l, rows in lines.items():
+                for be, ac, lab in rows:
+                    if l.split()[0] == el and lab and ac and re.search(rx, lab):
+                        orb = " ".join(l.split()[:2])
+                        v[orb] = v.get(orb, 0) + ac
             if v:
-                amount[el] = sum(v)
+                amount[el] = v[one_line(v, counted)]
         if len(amount) >= 2 and all(need[e] for e in amount):
             for a, b in combinations(sorted(amount), 2):   # every pair: LiFePO4 checks Fe, Li and P
                 got, want = amount[b] / amount[a], need[b] / need[a]
@@ -911,10 +916,15 @@ def species_checks(sample, s, regions, out):
                             f"Either part of one line is another species or the assignment is wrong; split or rename by evidence."))
     # oxides: lattice oxygen against the metals labelled as oxides
     o_lat = sum(ac for l, rows in lines.items() if l.startswith("O 1s") for be, ac, _ in rows if ac and 529.0 <= be <= 531.0)
-    need_o, unassigned = 0.0, False
+    need_o, unassigned, metals = 0.0, False, {}
+    for l, rows in lines.items():
+        for be, ac, lab in rows:
+            if ac:
+                m, orb = metals.setdefault(l.split()[0], {}), " ".join(l.split()[:2])
+                m[orb] = m.get(orb, 0) + ac
     for l, rows in lines.items():   # only metal components assigned to an oxide, at that oxide's O/metal
         for be, ac, lab in rows:
-            if not ac or l.split()[0] not in {el for _, el, _ in OXIDES}:
+            if not ac or l.split()[0] not in {el for _, el, _ in OXIDES} or " ".join(l.split()[:2]) != one_line(metals[l.split()[0]], counted):
                 continue
             f = next((o for rx, el, o in OXIDES if el == l.split()[0] and lab and re.search(rx, lab)), None)
             if f is None and lab and re.search(r"metal|\(0\)", lab, re.I):   # metallic: needs no oxygen
@@ -980,23 +990,71 @@ def table_atpct(s):
     return out
 
 
-def quantify(areas, rsf):
-    """at.% from line areas and sensitivity factors; lines without a factor are left out"""
+def is_counted(counted, line):
+    return counted.get(line.split()[0], line) == line
+
+
+def line_noise(regions, fit, line):
+    """counting noise of a line's area, relative to it (one standard deviation); the same estimate as for a weak signal"""
+    var = area = 0.0
+    for r in regions:
+        own = sum(c["area"] for c in fit.get(r.name, []) if orbital(c["name"], r.name) == line) if r.name == base(r.name) else 0.0
+        if own > 0:
+            area += own
+            var += sum((r.sigma(i) * r.step) ** 2 for i in r.fitted)
+    return math.sqrt(var) / area if area > 0 else math.inf
+
+
+def counted_lines(regions, fit, out, labels=(), survey=(), table=None):
+    """{element: the line that counts}, only for an element measured with two lines that both have a factor: it is in the
+    100 at.% once. The one in the user's table, else the one reported best, with the smaller noise, the stronger."""
+    lines = {}
+    areas = line_areas(regions, fit)
+    for l in sorted(areas):
+        if areas[l] > 0 and l in RSF:
+            lines.setdefault(l.split()[0], []).append(l)
+    lines = {el: v for el, v in lines.items() if len(v) > 1}
+    if not lines:
+        return {}
+    import librexps_assess
+    rank = librexps_assess.line_ranks(regions, fit, out, labels, survey)
+    have = table_atpct(table) if table else {}
+    counted = {}
+    for el, v in lines.items():
+        noise = {l: line_noise(regions, fit, l) for l in v}
+        best = None
+        for l in [q for q in v if have.get(q, 0) > 0] or v:   # the user's own choice first
+            if best is None or (rank[l] < rank[best] if rank[l] != rank[best] else noise[l] < noise[best] if abs(noise[l] - noise[best]) > 1e-9 else areas[l] > areas[best]):
+                best = l
+        counted[el] = best
+    return counted
+
+
+def one_line(v, counted):
+    """of an element's lines {line: at.%} the one that stands for it: the counted one, one with a factor, the largest"""
+    c = counted.get(next(iter(v)).split()[0])
+    return c if c in v else min(v, key=lambda l: (l not in RSF, -v[l], l))
+
+
+def quantify(areas, rsf, counted={}):
+    """at.% from line areas and sensitivity factors; lines without a factor are left out.
+    The counted lines add to 100, the others are on the same scale"""
     x = {l: a / rsf[l] for l, a in areas.items() if l in rsf and a > 0}
-    tot = sum(x.values())
+    tot = sum(v for l, v in x.items() if is_counted(counted, l))
     return {l: 100 * v / tot for l, v in x.items()} if tot else {}
 
 
-def compare_quant(sample, s, regions, fit, out, tol=0.25):
+def compare_quant(sample, s, regions, fit, out, tol=0.25, counted={}):
     """the table's at.% against the fit areas divided by the sensitivity factors in use"""
     have = table_atpct(s)
     areas = {l: a for l, a in line_areas(regions, fit).items() if l in have}
-    calc = quantify(areas, RSF)
+    calc = quantify(areas, RSF, counted)
     common = sorted(l for l in calc if have.get(l))
     if len(common) < 2:
         return
-    tt = sum(have[l] for l in common)
-    tc = sum(calc[l] for l in common)
+    once = [l for l in common if is_counted(counted, l) or counted[l.split()[0]] not in common]   # an element with two lines in the table is in both sums once
+    tt = sum(have[l] for l in once)
+    tc = sum(calc[l] for l in once)
     bad = []
     for l in common:
         a, b = 100 * have[l] / tt, 100 * calc[l] / tc
@@ -1206,12 +1264,13 @@ def run(paths, keep=None):
         cands = [k for k in summaries if matches(k[1], p)]
         near = [k for k in cands if here == k[0] or here.startswith(k[0] + os.sep)]   # a table in the same folder tree first
         match = max(near or cands, key=lambda k: (len(k[0]) if near else 0, len(norm(k[1]))), default=None)   # the closest folder
+        counted = counted_lines(regions, every, out, labels, survey, summaries[match] if match else None)
         if match:
             compare_summary(match[1], summaries[match], regions, fit, out)
-            species_checks(match[1], summaries[match], regions, out)
-            compare_quant(match[1], summaries[match], regions, fit, out)
+            species_checks(match[1], summaries[match], regions, out, counted)
+            compare_quant(match[1], summaries[match], regions, fit, out, counted=counted)
         else:   # no table: stoichiometry from the fit areas and the sensitivity factors
-            at = quantify(line_areas(regions, fit), RSF)
+            at = quantify(line_areas(regions, fit), RSF, counted)
             fake = {"lines": {}, "absent": set(), "traces": set(), "shift": None}
             areas = line_areas(regions, fit)   # a line may span regions: share it by the sample's total
             for r in regions:
@@ -1230,9 +1289,9 @@ def run(paths, keep=None):
                         area = c["area_t"] + (m["area_t"] if m else 0)
                         label = tag(c["name"], orb) or (tag(m["name"], orb) if m else "")
                         fake["lines"].setdefault(orb, []).append((c["centre"], at[orb] * area / tot, label))
-            species_checks("fit areas", fake, regions, out)
+            species_checks("fit areas", fake, regions, out, counted)
         import librexps_assess
-        out.assessment = librexps_assess.assess(stem(p), regions, fit, every, out, labels, survey, summaries[match] if match else None)
+        out.assessment = librexps_assess.assess(stem(p), regions, fit, every, out, labels, survey, summaries[match] if match else None, counted)
         if keep is not None:
             keep.append((p, regions, fit, summaries[match] if match else None))
         results.append((p, out))

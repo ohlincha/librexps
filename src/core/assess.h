@@ -22,7 +22,9 @@ struct Mark {
 };
 struct TotalRow {
     QString line;
-    double at = NAN, table = NAN;    // NaN: not measured / not in the table
+    double at = NAN, table = NAN;    // NaN: not measured, or not in the 100 at.% / not in the table
+    double alone = NAN;              // a second line of an element: the at.% if this line counted in place of the other one
+    QString counted;                 // the line that counts for it
     Level level = Level::Ok;
     QString text, details, topic;
     double effect = 0;               // at.% by which the other elements are affected
@@ -46,6 +48,7 @@ struct Assessment {
 bool fitAbove(const Region &r);   // a misfit that no missing signal explains
 Assessment assess(const Sample &s, const TableMatch &table = TableMatch());   // after checkSample and applyTables
 QString answerWords(Level l);                // Can be reported / Check first / Do not report
+QString atText(const TotalRow &r);             // at.% for a table; in brackets when it is not in the 100 at.%
 QString amountsTable(const Assessment &a);   // the copied table: the answer, then every row with its mark in words (tabs)
 QString answersText(const Assessment &a);    // the report as text
 QJsonObject toJson(const Assessment &a);

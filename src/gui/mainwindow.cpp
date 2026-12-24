@@ -788,11 +788,13 @@ void MainWindow::fillQuant() {
     columns(grid_, own ? QStringList{QStringLiteral("Line"), QStringLiteral("at.%"), QStringLiteral("at.% in your table"), QString()} : QStringList{QStringLiteral("Line"), QStringLiteral("at.%"), QString()}, last, {1, 2 - (own ? 0 : 1)});
     for (int j = 0; j < last; ++j) grid_->horizontalHeader()->setSectionResizeMode(j, QHeaderView::Fixed), grid_->setColumnWidth(j, j == 2 ? 170 : 105);
     grid_->setRowCount(int(tot.size()));
+    if (std::any_of(tot.cbegin(), tot.cend(), [](const xps::TotalRow &r) { return std::isfinite(r.alone); }))
+        gridNote_->setHtml(muted(QStringLiteral("In brackets: a second line of an element that is already counted. It is not in the 100 at.%; the value is what the element would have if this line were counted in place of the other.")));
     for (int i = 0; i < tot.size(); ++i) {
         const auto &t = tot[i];
         const QColor c = t.level == xps::Level::Ok ? Theme::current().text : marks::colour(t.level);
         cell(grid_, i, 0, t.line);
-        QVector<QTableWidgetItem *> it{cell(grid_, i, 1, std::isfinite(t.at) ? num(t.at, 1) : QStringLiteral("–"), true)};
+        QVector<QTableWidgetItem *> it{cell(grid_, i, 1, xps::atText(t), true)};
         if (own) it << cell(grid_, i, 2, num(t.table, 1), true);
         for (auto *q : it) {
             q->setForeground(c);
@@ -876,7 +878,12 @@ void MainWindow::fillCompare() {
             it->setForeground(!t ? Theme::current().muted : t->level == xps::Level::Ok ? Theme::current().text : marks::colour(t->level));
         }
     }
-    gridNote_->setHtml(across_.isEmpty() ? muted(QStringLiteral("Nothing else differs between the samples.")) : findingsHtml(across_));
+    QString twice;
+    for (const auto &a : assessed_)
+        for (const auto &t : a.totals)
+            if (std::isfinite(t.alone)) twice = QStringLiteral("In brackets: a second line of an element that is already counted. It is not in the 100 at.%.");
+    if (!twice.isEmpty()) twice = QStringLiteral("<p>") + muted(twice) + QStringLiteral("</p>");
+    gridNote_->setHtml(twice + (across_.isEmpty() ? muted(QStringLiteral("Nothing else differs between the samples.")) : findingsHtml(across_)));
 }
 
 void MainWindow::fillRsf() {

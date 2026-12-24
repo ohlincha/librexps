@@ -82,6 +82,8 @@ int main(int argc, char **argv) {
     CHECK(marks::amountCell(&q) == "do not use");
     q.level = xps::Level::Change;
     CHECK(marks::amountCell(&q) == "12.3, will change");
+    q.at = NAN, q.alone = 2.14, q.level = xps::Level::Ok;   // a second line of an element: not in the 100 at.%
+    CHECK(marks::amountCell(&q) == "(2.1)");
 
     MainWindow w;
     w.resize(1536, 864);
