@@ -179,7 +179,7 @@ QMap<QString, TableEntry> loadSummary(const QString &path) {
                 continue;
             }
             const QVariant lcv = cell(r, bl.lc);
-            if (elements().contains(first(lcv))) line = lcv.toString().simplified();
+            if (isText(lcv) && elements().contains(first(spaced(lcv.toString())))) line = spaced(lcv.toString()).simplified();
             else if (isText(lcv) && !lcv.toString().trimmed().isEmpty()) { line.clear(); continue; }
             if (line.isEmpty()) continue;
             const QString el = line.section(QLatin1Char(' '), 0, 0);
@@ -432,7 +432,7 @@ bool readRsf(const QString &path, QMap<QString, double> *out, QString *error) {
         const QStringList p = in.readLine().split(QLatin1Char(','));
         bool ok = false;
         const double v = p.value(1).toDouble(&ok);
-        if (p.size() >= 2 && ok && std::isfinite(v) && v > 0 && isLine(p[0])) m[lineOrb(p[0])] = v;
+        if (p.size() >= 2 && ok && std::isfinite(v) && v > 0 && isLine(spaced(p[0]))) m[lineOrb(spaced(p[0]))] = v;
     }
     if (m.isEmpty()) {
         if (error) *error = QStringLiteral("no line,rsf rows");

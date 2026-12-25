@@ -231,6 +231,11 @@ enum How { None, Seen, Maybe, Label };
 struct Found { QString line; How how = None; QStringList rival; };
 }
 
+static S lineCounted(const QMap<S, double> &at, const S &el) {   // the line an element's at.% comes from
+    for (auto it = at.cbegin(); it != at.cend(); ++it) if (el0(it.key()) == el) return it.key();
+    return S();
+}
+
 static Assessment assessWith(const Sample &smp, const TableMatch &table, const QMap<S, S> &counted) {
     Assessment A;
     A.sample = smp.name;
@@ -738,6 +743,8 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
         const S main = el0(l) + " 2p";
         if (std::isnan(r.at) && areas.value(l) > 0 && l.endsWith(" 3p") && sigmas().contains(el0(l)) && at.value(main) > 0) {   // fitted under another line, as asked
             if (r.level == Level::Ok) r.text = "Not in the percentages: " + el0(l) + " is counted from " + main + ".";
+        } else if (const S other = lineCounted(at, el0(l)); std::isnan(r.at) && areas.value(l) > 0 && !other.isEmpty()) {
+            if (r.level == Level::Ok) r.text = l + " has no sensitivity factor; " + el0(l) + " is counted from " + other + ".";
         } else if (std::isnan(r.at) && areas.value(l) > 0)
             row(l, C, "Not in the percentages: no sensitivity factor for this line.", "Give a factor for this line in the table of sensitivity factors.", "quant", 1,
                 l + " has no sensitivity factor and is not in the percentages.", "give the missing sensitivity factor");

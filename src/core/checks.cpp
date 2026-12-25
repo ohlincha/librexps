@@ -36,11 +36,20 @@ void add(QVector<Finding> &out, Finding::Level l, const QString &where, const QS
 
 }  // namespace
 
+// a line written 'K2p', 'K2p3/2' or 'K 2p3/2' at the start of a name -> 'K 2p', 'K 2p 3/2'; other names as they are
+QString spaced(const QString &name) {
+    static const QRegularExpression re(QStringLiteral("^\\s*([A-Z][a-z]?)(\\s*)([0-9][spdf])([0-9]/2)?(?=\\s|$)"));
+    const auto m = re.match(name);
+    if (!m.hasMatch() || !elements().contains(m.captured(1)) || (!m.captured(2).isEmpty() && m.captured(4).isEmpty())) return name;
+    return m.captured(1) + QLatin1Char(' ') + m.captured(3) + (m.captured(4).isEmpty() ? QString() : QLatin1Char(' ') + m.captured(4)) + name.mid(m.capturedEnd(0));
+}
+
 QString orbitalOf(const QString &comp, const QString &region) {
     static const QRegularExpression re(QStringLiteral("^([A-Z][a-z]?\\s+\\d[spdf])(\\s|$)"));
-    const auto m = re.match(comp);
+    static const QRegularExpression half(QStringLiteral("^([A-Z][a-z]? [0-9][spdf]) [0-9]/2$"));
+    const auto m = re.match(spaced(comp));
     return m.hasMatch() && elements().contains(m.captured(1).section(QLatin1Char(' '), 0, 0).trimmed())
-               ? m.captured(1).simplified() : base(region);
+               ? m.captured(1).simplified() : base(region).replace(half, QStringLiteral("\\1"));
 }
 
 QMap<QString, DoubletPairs> doubletPairs(const QVector<Component> &cs, const QString &region) {

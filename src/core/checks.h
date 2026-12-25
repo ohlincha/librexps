@@ -24,6 +24,7 @@ struct Ladder {   // equal spacings that recur in three or more lines
     QMap<QString, QVector<int>> main;   // per hit line: components that are not the second peak of a doublet
 };
 Ladder ladderTest(const QMap<QString, QVector<Component>> &fit);
+QString spaced(const QString &name);   // 'K2p', 'K2p3/2', 'K 2p3/2' -> 'K 2p', 'K 2p 3/2'
 QString orbitalOf(const QString &comp, const QString &region);   // 'K 2p 3/2' in a C 1s window -> K 2p
 
 }  // namespace xps

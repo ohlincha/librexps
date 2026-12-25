@@ -88,6 +88,10 @@ def spectrum(lo, hi, true, fitted=None, seed=1, scale=1.0):
     return be, spec, [BG] * n, comps
 
 
+def peak_row(e, c, h):
+    return [peak(v, c, 1.5, h) for v in e]
+
+
 def write_xlsx(path, regions):
     """regions: {sheet: (be, spec, bg, comps)}; components include the background, as the facility writes them"""
     wb = openpyxl.Workbook()
@@ -782,6 +786,90 @@ class Sensitivity(Base):
         self.has(texts(x.run(bad))["S2"], "F:Ca", "CaF2")
 
 
+class CountedOnce(Base):
+    """random samples: the counted at.% add to 100, each element is in them once, both engines agree"""
+    LINES = {"C 1s": 284.8, "O 1s": 531.0, "F 1s": 685.0, "N 1s": 399.0, "K 2p": 292.8, "K 2s": 377.0, "K 3p": 17.0, "Al 2p": 74.5, "Al 2s": 119.0,
+             "Cu 2p": 933.0, "Cu 3p": 76.0, "Si 2p": 102.0, "Si 2s": 153.0, "Cl 2p": 199.0, "Cl 2s": 270.0, "Na 1s": 1071.0, "Na 2s": 63.0, "S 2p": 168.0}
+    OWN = {"K 2s": 0.45, "K 3p": 0.2, "Al 2s": 0.25, "Cu 3p": 0.8, "Si 2s": 0.3, "Cl 2s": 0.4, "Na 2s": 0.1, "Al 2p": 0.19, "K 2p": 1.4}
+
+    def write(self, rnd, name):
+        """one sample -> ({line: area sign}, {line: name in the table})"""
+        els = {}
+        for l in self.LINES:
+            els.setdefault(l.split()[0], []).append(l)
+        sheets, sign, wide = {}, {}, [k * 0.5 - 3 for k in range(13)]
+        for el in rnd.sample(sorted(els), rnd.randint(3, 8)):
+            for l in rnd.sample(els[el], rnd.randint(1, len(els[el]))):
+                close, e0 = l.replace(" ", ""), self.LINES[l]
+                for sheet in [rnd.choice([l, close])] + [l + " (2)"] * (rnd.random() < 0.2):
+                    h = rnd.choice([0.0, -1.0]) if rnd.random() < 0.1 else rnd.uniform(0.2, 20)
+                    if sheet[-1] != ")":
+                        sign[l] = h
+                    one = peak_row([e0 + d for d in wide], e0, 1000 * h)
+                    comp = rnd.choice([l, close] + ([l + "3/2", close + "3/2"] if l[-1] == "p" else [])) + rnd.choice(["", " A"])
+                    sheets[sheet] = ([e0 + d for d in wide], [500 + v + rnd.gauss(0, 5) for v in one], [500.0] * len(wide), {comp: one})
+        write_xlsx(self.path(name + ".xlsx"), sheets)
+        return sign, {l: rnd.choice([l, l.replace(" ", "")] + ([l + "3/2"] if l[-1] == "p" else [])) for l in sign if rnd.random() < 0.6}
+
+    def test_random_samples(self):
+        rnd, old, many, chosen = random.Random(17), dict(x.RSF), 0, 0
+        for batch in range(50):   # small ones: files are compared in pairs
+            files, truth, blocks, csv = [], {}, {}, self.path("own.csv")
+            own = {l: v * rnd.uniform(0.7, 1.4) for l, v in self.OWN.items() if rnd.random() < 0.7}
+            with open(csv, "w") as f:
+                f.writelines(f"{rnd.choice([l, l.replace(' ', '')])},{v}\n" for l, v in own.items())
+                f.write("Cu 2p,0\n")   # no factor: the table's own stays
+            for k in range(10):
+                name = f"q{batch:02d}{k}x"
+                truth[name] = self.write(rnd, name)
+                files.append(self.path(name + ".xlsx"))
+                if len(truth[name][1]) and rnd.random() < 0.5:
+                    blocks[name] = {"lines": [(n, self.LINES[l], 100 / len(truth[name][1]), "") for l, n in truth[name][1].items()]}
+            write_summary(self.path("table.xlsx"), blocks)
+            files.append(self.path("table.xlsx"))
+            try:
+                x.RSF.update(x.load_rsf(csv))
+                keep = []
+                found = {o.assessment["sample"]: o.assessment for _, o in x.run(files, keep) if getattr(o, "assessment", None)}
+                rsf = dict(x.RSF)
+            finally:
+                x.RSF.clear()
+                x.RSF.update(old)
+            area = {os.path.basename(p)[:-5]: x.line_areas(r, fit) for p, r, fit, _ in keep}
+            self.assertEqual(set(found), set(truth))
+            for name, (sign, listed) in truth.items():
+                rows = {r["line"]: r for r in found[name]["totals"] if r["at"] is not None}
+                want = {l for l, h in sign.items() if h > 0 and l in rsf}
+                self.assertEqual(sorted(l.split()[0] for l in rows), sorted({l.split()[0] for l in want}), name)
+                self.assertLessEqual(set(rows), want, name)
+                if rows:
+                    self.assertAlmostEqual(sum(r["at"] for r in rows.values()), 100, delta=1e-9)
+                total = sum(area[name][l] / rsf[l] for l in rows)
+                for l, r in rows.items():
+                    self.assertAlmostEqual(r["at"], 100 * area[name][l] / rsf[l] / total, delta=1e-9, msg=name)
+                    mine = {q for q in want if q.split()[0] == l.split()[0]}
+                    many += len(mine) > 1
+                    if name in blocks and mine & set(listed):   # the line in the user's table counts
+                        chosen += len(mine) > 1
+                        self.assertIn(l, listed, name)
+            if CLI:
+                r = subprocess.run([CLI, "--rsf", csv, "--json", *files], capture_output=True, encoding="utf-8")
+                cpp = {a["sample"]: a for a in json.loads(r.stdout)}
+                self.assertEqual(set(cpp), set(found))
+                for name in found:
+                    a, b = ({q["line"]: q for q in v[name]["totals"]} for v in (found, cpp))
+                    self.assertEqual(set(a), set(b), name)
+                    for l in a:
+                        self.assertEqual(a[l]["text"], b[l]["text"], name)
+                        for key in ("at", "at_alone", "table"):
+                            u, v = a[l].get(key), b[l].get(key)
+                            self.assertEqual(u is None, v is None, (name, l, key))
+                            if u is not None:
+                                self.assertAlmostEqual(u, v, delta=1e-9, msg=(name, l, key))
+        self.assertGreater(many, 300)
+        self.assertGreater(chosen, 50)
+
+
 class TwoLines(Base):
     """factors for two lines of one element: it is in the 100 at.% once, the other line is a check"""
     CENTRE = {"C 1s": 284.8, "O 1s": 531.0, "F 1s": 685.0, "K 2p": 292.8, "K 2s": 377.0, "Al 2p": 74.5, "Al 2s": 119.0, "Cu 2p": 933.0, "Cu 3p": 76.0}
@@ -832,6 +920,26 @@ class TwoLines(Base):
         self.assertEqual((k["counted_from"], k["level"], k["text"]), ("K 2p", "ok", "Not counted again: K is counted from K 2p. The two lines agree."))
         self.assertEqual(a["amounts"]["level"], "ok")
         self.assertIn("K 2s\t(2", xa.table_text(a))
+
+    def test_no_factor_for_the_second_line(self):
+        a = self.ask(self.regions(self.KF), {"C 1s": x.RSF["C 1s"]})
+        self.assertEqual((a["rows"]["K 2s"]["level"], a["rows"]["K 2s"]["text"]), ("ok", "K 2s has no sensitivity factor; K is counted from K 2p."))
+        self.assertAlmostEqual(a["rows"]["K 2p"]["at"], 20, delta=0.5)
+        self.assertEqual(a["amounts"]["level"], "ok")
+
+    def test_factors_that_are_not_positive_are_not_used(self):
+        a = self.ask(self.regions(self.KF), {"K 2s": 0.0, "C 1s": -1.0, "K 2p": x.RSF["K 2p"]})
+        self.assertAlmostEqual(a["rows"]["C 1s"]["at"], 60, delta=0.5)
+
+    def test_line_names_without_a_space(self):
+        for name in ("K 2p3/2", "K2p", "K2p3/2"):
+            r = self.regions({"C 1s": 80.0, "K 2p": 20.0, "K 2s": 40.0})
+            write_summary(self.path("t.xlsx"), {"s": {"lines": [("C 1s", 284.8, 80.0, ""), (name, 292.8, 20.0, "")]}})
+            self.assertEqual(x.table_atpct(x.load_summary(self.path("t.xlsx"))["s"]), {"C 1s": 80.0, "K 2p": 20.0})
+            self.CENTRE = {**self.CENTRE, name: 292.8}
+            a = self.ask(r, table={"C 1s": 80.0, name: 20.0})
+            self.assertAlmostEqual(a["rows"]["K 2p"]["at"], 20, delta=0.5)
+            self.assertIsNone(a["rows"]["K 2s"]["at"])
 
     def test_no_second_factor_changes_nothing(self):
         r = self.regions({l: v for l, v in self.KF.items() if l != "K 2s"})

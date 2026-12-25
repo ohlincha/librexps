@@ -660,6 +660,9 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
         if rows[l]["at"] is None and areas.get(l, 0) > 0 and l.endswith(" 3p") and el in SIGMA and (at.get(main) or 0) > 0:   # fitted under another line, as asked
             if rows[l]["level"] == "ok":
                 rows[l]["text"] = f"Not in the percentages: {el} is counted from {main}."
+        elif rows[l]["at"] is None and areas.get(l, 0) > 0 and (other := next((q for q in sorted(at) if q.split()[0] == el), None)):
+            if rows[l]["level"] == "ok":
+                rows[l]["text"] = f"{l} has no sensitivity factor; {el} is counted from {other}."
         elif rows[l]["at"] is None and areas.get(l, 0) > 0:
             row(l, "check", "Not in the percentages: no sensitivity factor for this line.", "Give a factor for this line in the table of sensitivity factors.", "quant", 1.0,
                 f"{l} has no sensitivity factor and is not in the percentages.", "give the missing sensitivity factor")

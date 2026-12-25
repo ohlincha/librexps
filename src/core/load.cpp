@@ -1,3 +1,4 @@
+#include "core/checks.h"
 #include "core/load.h"
 #include "core/xlsx.h"
 
@@ -392,6 +393,7 @@ QString sampleKey(const QFileInfo &fi) {
 void uniqueNames(QVector<Region> &rs) {   // two exports of one region (or two sheets of one name) stay apart
     QMap<QString, int> seen;
     for (Region &r : rs) {
+        r.name = spaced(r.name);
         const int k = ++seen[r.name];
         if (k > 1) r.name = QStringLiteral("%1 (%2)").arg(r.name).arg(k);
     }

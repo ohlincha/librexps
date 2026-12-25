@@ -394,12 +394,21 @@ def base(region):
     return re.sub(r"\s\(\d+\)$", "", region)
 
 
+def spaced(name):
+    """a line written 'K2p', 'K2p3/2' or 'K 2p3/2' at the start of a name -> 'K 2p', 'K 2p 3/2'; other names as they are"""
+    import re
+    m = re.match(r"\s*([A-Z][a-z]?)(\s*)([0-9][spdf])([0-9]/2)?(?=\s|$)", name)
+    if not m or m.group(1) not in ELEMENTS or m.group(2) and not m.group(4):
+        return name
+    return f"{m.group(1)} {m.group(3)}" + (f" {m.group(4)}" if m.group(4) else "") + name[m.end():]
+
+
 def orbital(comp, region):
     """the line a component belongs to: from its name when it starts with one ('K 2p 3/2' in a C 1s window,
     'Fe 3p A' in Li 1s), else the region"""
     import re
-    m = re.match(r"([A-Z][a-z]?\s+\d[spdf])(\s|$)", comp)
-    return m.group(1) if m and m.group(1).split()[0] in ELEMENTS else base(region)
+    m = re.match(r"([A-Z][a-z]?\s+\d[spdf])(\s|$)", spaced(comp))
+    return m.group(1) if m and m.group(1).split()[0] in ELEMENTS else re.sub(r"^([A-Z][a-z]? [0-9][spdf]) [0-9]/2$", r"\1", base(region))
 
 
 def doublets(comps, region):
@@ -732,7 +741,7 @@ def load_summary(path):
                 d["traces"] |= {t.strip(" ?().") for t in text.replace(",", " ").replace(":", " ").split()} & ELEMENTS
                 line = None
                 continue
-            cell = r[lc]
+            cell = spaced(r[lc]) if isinstance(r[lc], str) else r[lc]
             if first(cell) in ELEMENTS:
                 line = cell.strip()
             elif isinstance(cell, str) and cell.strip():
@@ -962,8 +971,8 @@ def load_rsf(path):
     out = {}
     with open(path, newline="") as f:
         for row in csv.reader(f):
-            if len(row) >= 2 and finite(row[1]) and is_line(row[0]):
-                out[" ".join(row[0].split()[:2])] = float(row[1])
+            if len(row) >= 2 and finite(row[1]) and float(row[1]) > 0 and is_line(spaced(row[0])):
+                out[" ".join(spaced(row[0]).split()[:2])] = float(row[1])
     return out
 
 
@@ -1217,6 +1226,7 @@ def run(paths, keep=None):
             out.append(("Stop", os.path.basename(members[0]), "Not read: a survey without the measured lines.", "Open it together with the sample's regions."))
         seen = {}
         for r in regions:   # two exports of one region (or two sheets of one name) stay apart
+            r.name = spaced(r.name)
             seen[r.name] = seen.get(r.name, 0) + 1
             if seen[r.name] > 1:
                 r.name = f"{r.name} ({seen[r.name]})"
