@@ -58,7 +58,9 @@ C++17 and Qt 6:
 
 `librexps.py` is the original Python engine. It is kept as the reference for the tests.
 
-Latest release: [v0.1.6](https://github.com/ohlincha/librexps/releases/tag/v0.1.6) (2026-12-23): installers for Windows, macOS and Linux (.deb; also in the APT repository).
+Latest release: [v0.1.7](https://github.com/ohlincha/librexps/releases/tag/v0.1.7): installers for Windows, macOS and Linux (.deb; also in the APT repository).
+
+New in 0.1.7: an element with sensitivity factors for two of its lines (K 2p and K 2s) is in the 100 at.% once; the second line is shown in brackets as a check. This changes at.% only with factors of your own (a file, or estimated from samples). Line names written as K2p or K 2p3/2 are read as K 2p.
 
 New in 0.1.6: the charge correction of a text export is found to a hundredth of an eV (one per sample), so a good fit of a strong line no longer looks like a misfit; weak lines of other elements in the survey are no longer taken for Li.
 
