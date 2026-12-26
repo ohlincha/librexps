@@ -1,5 +1,7 @@
 #include "core/checks.h"
 #include "core/load.h"
+
+#include "core/fit.h"
 #include "core/xlsx.h"
 
 #include <QDirIterator>
@@ -291,6 +293,11 @@ bool loadText(const QString &path, Region *r, QString *error, int hint) {
     r->correction = any && r->alignProblem.isEmpty() ? corr : NAN;
     r->path = path;
     r->fromText = true;
+    if (const int ike = cols.indexOf(QLatin1String("Kinetic Energy")); ike >= 0) {
+        QVector<double> e;
+        for (const auto &row : data) if (std::isfinite(row[ike])) e << row[ike] + row[cols.indexOf(QLatin1String("Binding Energy"))];
+        if (!e.isEmpty()) r->photon = e[e.size() / 2];
+    }
     if (cols.contains(QLatin1String("Transmission Value"))) {
         r->trans = col(cols.indexOf(QLatin1String("Transmission Value")));   // a point without one is left uncorrected
         r->transMissing = int(std::count_if(r->trans.cbegin(), r->trans.cend(), [](double v) { return !(v > 0); }));
@@ -371,6 +378,7 @@ QStringList expandPaths(const QStringList &paths, QStringList *left) {
             if (n.startsWith(QLatin1String("~$"))) continue;
             if (n.endsWith(QLatin1String(".xlsx"), Qt::CaseInsensitive)) found << f;
             else if ((n.endsWith(QLatin1String(".txt"), Qt::CaseInsensitive) || !n.contains('.')) && isTextExport(f)) found << f;
+            else if (fit::isFitFile(f)) found << f;
             else if (left) *left << f;
         }
         found.sort();
@@ -407,6 +415,11 @@ QVector<Sample> loadSamples(const QStringList &paths, QStringList *errors) {
     QStringList order;
     for (const QString &p : paths) {
         const QFileInfo fi(p);
+        if (fit::isFitFile(p)) {   // our own fit
+            QString e;
+            if (!fit::loadFits(p, &out, &e)) errors->append(QStringLiteral("%1: %2").arg(fi.fileName(), e));
+            continue;
+        }
         if (fi.suffix().compare(QLatin1String("xlsx"), Qt::CaseInsensitive) == 0) {
             if (isSummaryTable(p)) continue;   // tables are read by the summary check
             Sample s;

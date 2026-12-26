@@ -21,7 +21,9 @@ import openpyxl
 DOUBLETS = {"P 2p": (0.84, 0.5), "Al 2p": (0.44, 0.5), "Si 2p": (0.61, 0.5), "S 2p": (1.18, 0.5),
             "Cu 2p": (19.8, 0.5), "Fe 2p": (13.1, 0.5), "Ni 2p": (17.3, 0.5), "Co 2p": (15.0, 0.5),
             "Mn 2p": (11.6, 0.5), "V 2p": (7.4, 0.5), "Ti 2p": (5.7, 0.5), "Nb 3d": (2.78, 0.667),
-            "W 4f": (2.17, 0.75), "Bi 4f": (5.3, 0.75), "Cd 3d": (6.8, 0.667), "K 2p": (2.8, 0.5)}
+            "W 4f": (2.17, 0.75), "Bi 4f": (5.3, 0.75), "Cd 3d": (6.8, 0.667), "K 2p": (2.8, 0.5),
+            "Cl 2p": (1.6, 0.5), "Ca 2p": (3.5, 0.5), "Zn 2p": (23.0, 0.5), "Br 3d": (1.04, 0.667), "I 3d": (11.5, 0.667),
+            "Zr 3d": (2.4, 0.667), "Mo 3d": (3.15, 0.667)}
 # V 2p 1/2 is much broader than 2p 3/2 (Coster-Kronig): its area ratio is not 1:2 unless fitted with O 1s
 LOOSE_RATIO = {"V 2p"}
 # lines that fall in another region's window (element that causes it, region it lands in, what to do)
@@ -30,7 +32,11 @@ OVERLAPS = [("Fe", "Li 1s", "Fe 3p (~53-56 eV) lies under Li 1s: fit Fe 3p with 
             ("Co", "Li 1s", "Co 3p (~60-61 eV) lies near Li 1s"),
             ("Ni", "Li 1s", "Ni 3p (~67-68 eV) lies near Li 1s"),
             ("F", "Ni 2p", "F KLL (Al Kα, ~830-870 eV BE) lies on Ni 2p"),
-            ("Cu", "Al 2p", "Cu 3p (~75-77 eV) lies under Al 2p: fit Cu 3p with its area fixed from Cu 2p")]
+            ("Cu", "Al 2p", "Cu 3p (~75-77 eV) lies under Al 2p: fit Cu 3p with its area fixed from Cu 2p"),
+            ("Ni", "Mn 2p", "Ni LMM (Al Kα, ~634-650 eV BE) lies under Mn 2p"),
+            ("Ni", "Al 2p", "Ni 3p (~67-71 eV) lies near Al 2p"),
+            ("Ni", "Fe 2p", "Ni LMM (Al Kα, ~703-722 eV BE) lies under Fe 2p"),
+            ("Co", "Fe 2p", "Co LMM (Al Kα, ~713 eV BE) lies under Fe 2p")]
 # 2+ states that need shake-up satellites when claimed
 SATELLITE_REGIONS = {"Cu 2p": (940.0, 946.0), "Ni 2p": (860.0, 866.0), "Co 2p": (785.0, 790.0)}
 
@@ -47,6 +53,9 @@ class Region:
         self.guess = False   # placed with the other regions' correction
         self.between = False   # the fit was moved by a part of a step
         self.from_text, self.path = False, None
+        self.others = {}   # our own fit only: 3p and Auger lines of other elements fitted here: line -> (area ÷ transmission, 1 sigma); in bg, not in comps
+        self.doubt = False   # these describe the signal without this region's own line about as well
+        self.photon = None   # kinetic + binding energy (eV): which X-rays were used; None: the file does not say
         self.trans = None   # analyser transmission per point (text exports), for quantification
         self.exposure = None   # s per point (dwell × sweeps) when the file gives it; else cps is taken as counts
                                # and the noise is only an estimate
@@ -319,6 +328,9 @@ def load_text(path, hint=None):
     r.correction = corr if any(env) and problem is None else None   # no fit: unknown (taken from the other regions)
     r.align = problem
     r.path, r.from_text, r.raw = path, True, raw
+    if "Kinetic Energy" in cols:
+        ke = [(a, b) for a, b in zip(col("Kinetic Energy"), col("Binding Energy")) if a is not None]
+        r.photon = sum(ke[len(ke) // 2]) if ke else None
     if "Transmission Value" in cols:
         t = col("Transmission Value")
         r.trans = [v if v and v > 0 else None for v in t]   # per point; a missing value leaves that point uncorrected
@@ -407,7 +419,7 @@ def orbital(comp, region):
     """the line a component belongs to: from its name when it starts with one ('K 2p 3/2' in a C 1s window,
     'Fe 3p A' in Li 1s), else the region"""
     import re
-    m = re.match(r"([A-Z][a-z]?\s+\d[spdf])(\s|$)", spaced(comp))
+    m = re.match(r"([A-Z][a-z]?\s+\d[spdf]|(?:Ni|Co) LMM|F KLL)(\s|$)", spaced(comp))   # the Auger lines that overlap a measured line
     return m.group(1) if m and m.group(1).split()[0] in ELEMENTS else re.sub(r"^([A-Z][a-z]? [0-9][spdf]) [0-9]/2$", r"\1", base(region))
 
 
@@ -464,13 +476,13 @@ def check_region(r, out, measured=()):
     empty = [n for n in r.comps if not r.component(n)]
     if empty:
         out.append(("Warning", r.name, f"No intensity above the background in {', '.join(empty)}.",
-                    "Remove the empty components or fit them again; they carry no area."))
+                    "Remove the empty components or fit them again."))
     net = sum(r.spec[i] - r.bg[i] for i in r.fitted) * r.step
     found = r.lumps()
-    auger = [l for l in found if NA_KLL[0] <= l[0] <= NA_KLL[1]] if base(r.name) == "O 1s" and "Na" in measured and r.has_fit else []
+    auger = [l for l in found if NA_KLL[0] <= l[0] <= NA_KLL[1]] if base(r.name) == "O 1s" and "Na" in measured and r.has_fit and xrays([r]) in ("", "Al") else []
     if auger and net > 0 and sum(a for _, a, _ in auger) / net > 0.02:
-        out.append(("Note", r.name, f"The peak near {max(auger, key=lambda l: l[1])[0]:.1f} eV is probably Na KLL (Auger), not O. Leaving it out of the O amount is right.",
-                    "Compare it with the Na 1s signal, or fit it as Na KLL; do not name it as an O species."))
+        out.append(("Note", r.name, f"The peak near {max(auger, key=lambda l: l[1])[0]:.1f} eV is probably Na KLL (Auger), not O. Do not count it as O.",
+                    "Compare with Na 1s, or fit as Na KLL. Do not name it an O species."))
         found = [l for l in found if l not in auger]
         net -= sum(a for _, a, _ in auger)
     else:
@@ -479,42 +491,45 @@ def check_region(r, out, measured=()):
     where = ", ".join(f"{b:.1f} eV ({z:.0f}σ)" for b, _, z in sorted(found, key=lambda x: -x[1])[:3])
     if not r.has_fit:
         if found:
-            out.append(("Warning", r.name, f"Measured but not fitted, and it holds a peak above the noise: {where}.",
-                        "Fit it or say what it is; 'below detection limit' does not apply to a peak this clear."))
+            out.append(("Warning", r.name, f"Not fitted, but a peak above the noise: {where}.",
+                        "Fit it or name it. Do not report it as below detection limit."))
         else:
             out.append(("Note", r.name, "Measured, not fitted; no peak above the noise.", "Report as below detection limit."))
         return comps
     if net > 0 and left / net > 0.08:
         out.append(("Warning", r.name, f"{100 * left / net:.0f} % of the signal above background is not fitted (at {where}).",
-                    "Add the missing component or explain why it is left out; the quantification misses it."))
+                    "Add the missing component, or state why it is left out."))
     if r.exposure and comps:
         i = max(r.fitted, key=lambda q: r.env[q] - r.bg[q])
         snr = (r.env[i] - r.bg[i]) / r.sigma(i)
         err = sum(r.sigma(q) ** 2 for q in r.fitted) ** 0.5 * r.step / net if net > 0 else 1
         if snr < 10:
-            out.append(("Warning", r.name, f"Weak signal: the main peak is {snr:.0f}× the counting noise per point; the area is "
-                        f"±{100 * err:.0f} % and the fit follows the noise" + (f" with {len(comps)} components." if len(comps) > 2 else "."),
-                        "Count longer (more sweeps) before fitting; otherwise report it as a trace: one peak (or one doublet) of fixed width."))
+            out.append(("Warning", r.name, f"Weak signal: main peak {snr:.0f}× the noise per point, area "
+                        f"±{100 * err:.0f} %. Fit follows the noise" + (f" with {len(comps)} components." if len(comps) > 2 else "."),
+                        "Count longer, or report a trace: one peak or doublet of fixed width."))
     # reduced χ² with the fit's degrees of freedom (about 3 parameters per component); the residual is reported
     # as a multiple of the counting noise, i.e. sqrt(χ²)
     pts = [i for i in r.fitted if not auger or not NA_KLL[0] <= r.be[i] <= NA_KLL[1]]
     dof = max(1, len(pts) - 3 * len(comps))
     chi = sum((r.spec[i] - r.env[i]) ** 2 / r.sigma(i) ** 2 for i in pts) / dof
     if chi > 4:
-        est = "" if r.exposure else "; noise estimated from cps, the file gives no counting time"
+        est = "" if r.exposure else "; noise estimated from cps, no counting time in the file"
         # strong lines count so well that the shape of a good fit's peaks already shows: only a deviation that matters is a warning
         high = max(r.env[i] - r.bg[i] for i in r.fitted)
         res = [r.spec[i] - r.env[i] for i in pts]
         dev = max(((sum(q * q for q in res[j - 1:j + 2]) / 3) ** 0.5 for j in range(1, len(res) - 1)), default=0.0) / high if high > 0 else 1.0
         small = dev < 0.05
+        run = [0.0]   # the largest area of the residual over neighbouring points
+        for q in res:
+            run.append(run[-1] + q * r.step)
+        left = f"{100 * (max(run) - min(run)) / net:.1f}" if net > 0 else "?"
         out.append(("Note" if small else "Warning", r.name, f"Residual {chi ** 0.5:.1f}× the counting noise (reduced χ² {chi:.1f}{est})."
-                    + (f" The largest deviation is {100 * dev:.0f} % of the peak height, too small to matter for the amounts." if small else ""),
-                    "Look at the residual: a missing or misplaced component, or a wrong background."))
+                    + (f" Largest deviation: {100 * dev:.0f} % of the peak height, up to {left} % of the area in one place." if small else ""),
+                    "Look at the residual. Correct the components or the background."))
     lo, hi = min(r.be[i] for i in r.fitted), max(r.be[i] for i in r.fitted)
     for c in comps:
-        if c["centre"] <= lo + 2 * r.step or c["centre"] >= hi - 2 * r.step:
-            out.append(("Stop", r.name, f"Component {c['name']} peaks at the edge of the fitted window ({c['centre']:.1f} eV): "
-                        "its position and area are set by the window, not by the data.",
+        if c["centre"] <= lo + 2.001 * r.step or c["centre"] >= hi - 2.001 * r.step:   # two steps, whatever the rounding
+            out.append(("Stop", r.name, f"Component {c['name']} peaks at the edge of the fitted window ({c['centre']:.1f} eV). Position and area unreliable.",
                         "Remove it or widen the measured window."))
     why, many = [], len(comps) > 6
     orbs, alone = set(), False   # the lines whose doublets are wrong (K 2p in a C 1s window)
@@ -525,30 +540,27 @@ def check_region(r, out, measured=()):
             loose = orb in LOOSE_RATIO
             if abs(gap - d[0]) > max(0.15, 0.05 * d[0]) or (abs(ratio - d[1]) > 0.15 and not (loose and 0.35 < ratio < 0.8)):
                 orbs.add(orb)
-                why.append(f"doublet {a['name']}/{b['name']} has splitting {gap:.2f} eV (expected {d[0]:.2f}) and "
-                           f"area ratio {ratio:.2f} (second to first, expected {d[1]:.2f})")
+                why.append(f"{a['name']}/{b['name']} splitting {gap:.2f} eV (expected {d[0]:.2f}), area ratio {ratio:.2f} (second to first, expected {d[1]:.2f})")
         for a in lone:
             if lo + r.step <= a["centre"] + d[0] <= hi - r.step:
                 orbs.add(orb)
                 alone = True
-                why.append(f"{a['name']} has no spin-orbit partner, though {a['centre'] + d[0]:.1f} eV is in the window")
+                why.append(f"{a['name']} without spin-orbit partner at {a['centre'] + d[0]:.1f} eV")
     if many or why:
         line = next(iter(orbs)) if len(comps) <= 6 and len(orbs) == 1 else base(r.name)
         states = line in ("Cu 2p", "Fe 2p", "Ni 2p", "Mn 2p", "Co 2p", "V 2p", "Ti 2p", "Nb 3d")
         off = alone or any(w == r.name and level != "Note" and ("is not fitted (at" in what or "at the edge of the fitted window" in what)
                            for level, w, what, _ in out)
-        total = ("The total of this line may be off too, if a partner was left out of the fit or a peak lies at the edge; t" if off
-                 else "T")
+        total = " The total may be off too: partner missing or peak at the edge." if off else ""
         # the cause first, in the Help section's words
         head = ("Doublets fitted wrongly." if not many else f"Too many components ({len(comps)})."
-                if not why else f"Too many components ({len(comps)}), and doublets fitted wrongly.")
-        split = f"split of {line} into species is not reliable. "
+                if not why else f"Too many components ({len(comps)}), doublets fitted wrongly.")
         out.append(("Warning", r.name, head + "\n"
-                    + (f"Many different fits match equally well, so the {split}" if many else f"The {split}")
-                    + f"{total}he species and their shares{', and so the oxidation states,' if states else ''} "
-                    f"are likely to be incorrect." + (f"\nDoublets: {'; '.join(why)}." if why else ""),
-                    "Refit: give every doublet its fixed spacing and area ratio, and use the fewest components the residual needs."
-                    if orbs else "Refit with the fewest components the residual needs."))
+                    + (f"Many different fits match {line} equally well. " if many else "")
+                    + f"The species and their shares{', and the oxidation states,' if states else ''} "
+                    f"are likely to be incorrect.{total}" + (f"\nDoublets: {'; '.join(why)}." if why else ""),
+                    "Fix the spacing and area ratio of every doublet. Use as few components as the residual allows."
+                    if orbs else "Fit again with as few components as the residual allows."))
     if base(r.name) in SATELLITE_REGIONS:
         s0, s1 = SATELLITE_REGIONS[base(r.name)]
         win = [i for i in r.fitted if s0 <= r.be[i] <= s1]
@@ -556,7 +568,7 @@ def check_region(r, out, measured=()):
         sat = sum(r.spec[i] - r.bg[i] for i in win)
         noise = sum(r.sigma(i) ** 2 for i in win) ** 0.5
         if covered and any(950 > c["centre"] > 933.5 for c in comps) and base(r.name) == "Cu 2p" and sat <= 3 * noise:
-            out.append(("Warning", r.name, "A Cu²⁺ component without shake-up satellites (940-946 eV).",
+            out.append(("Warning", r.name, "Cu²⁺ component without shake-up satellites (940-946 eV).",
                         "Do not name it Cu²⁺ without satellites."))
     return comps
 
@@ -600,34 +612,37 @@ def ladders(fit, out):
             continue
         if sure:
             if many:
-                what = what.replace("\n", " Laddering is the likely cause: the fit needs extra components to follow the extra peaks.\n", 1)
-            todo = ("Remeasure with the charge neutraliser first (see the laddering finding). "
-                    "Refitting this spectrum will not make the species reliable.")
+                what = what.replace("\n", " Laddering is the likely cause.\n", 1)
+            todo = ("Measure again with the charge neutraliser. Do not refit this spectrum.")
         else:
-            todo += " If the spectrum really needs them all, laddering may be the cause (see the finding on it)."
+            todo += " Laddering possible: see its finding."
         out[i] = (level, where, what, todo)
     if sure:   # equal steps are common chemistry in C 1s and O 1s (C-C, C-O, C=O)
-        out.append(("Stop", ", ".join(sorted(hit)), f"Laddering due to charging detected. The distance between the rungs is about {mean:.1f} eV.\n"
-                    "Laddering leads to extra peaks that are likely to be misinterpreted in terms of species. "
-                    "Please look up differential charging in XPS (Baer et al., J. Vac. Sci. Technol. A 38 (2020) "
-                    "031204)."
-                    "\nThe species and their shares are likely to be incorrect.",
-                    "This sample needs to be remeasured with the charge neutraliser (flood gun) on and adjusted, and the sample mounted so that all of it charges equally: fully insulated from the holder, or well grounded if it conducts (ask the operator). If the distance between two peaks then changes, at least one of them was shifted by charging. Until then, do not report species."))
+        out.append(("Stop", ", ".join(sorted(hit)), f"Laddering due to charging detected. Rungs about {mean:.1f} eV apart.\nDo not name species from the extra peaks.\nThe species and their shares are likely to be incorrect.",
+                    "Measure again. Turn on and adjust the charge neutraliser. Insulate the whole sample from the holder, or ground it."))
     else:
         out.append(("Warning" if nl >= 2 else "Note", ", ".join(sorted(hit)),
-                    f"Possible laddering due to charging: the distance between the rungs is about {mean:.1f} eV, in {nh} regions. "
-                    "Ordinary chemistry can do this too.",
-                    "Before naming a compound from one of these peaks only, look for its other elements at the "
-                    "matching energies and amounts. If they are missing, remeasure with the charge neutraliser "
-                    "adjusted: real peaks keep their distances."))
+                    f"Possible laddering due to charging: rungs about {mean:.1f} eV apart in {nh} regions. Ordinary chemistry also possible.",
+                    "Look for the compound's other elements. None found: adjust the charge neutraliser, measure again."))
+
+
+def xrays(regions):
+    """"Al", "Mg" (Auger lines then lie 233 eV lower), "other", or "" when no file says it; charging moves the sum little"""
+    e = next((r.photon for r in regions if r.photon), None)
+    return "" if e is None else "Al" if abs(e - 1486.6) < 30 else "Mg" if abs(e - 1253.6) < 30 else "other"
 
 
 def overlaps(regions, labels, out):
     names = {base(r.name) for r in regions}
     present = {r.name.split()[0] for r in regions} | {l.split()[0] for l in labels if l}
+    fitted = {(base(r.name), orbital(c, r.name)) for r in regions for c in r.comps}
     for el, region, why in OVERLAPS:
-        if region in names and (el in present or any(l.startswith(el + " ") for l in labels)):
-            out.append(("Note", region, why + ".", "Check the fit allows for it."))
+        other = " ".join(why.split()[:2])
+        if el in ("Ni", "Co") and (region, other) in fitted or "Kα" in why and xrays(regions) in ("Mg", "other"):
+            continue   # the fit has it; the Auger line is elsewhere
+        done = all(other in r.others for r in regions if base(r.name) == region and (r.has_fit or r.name == region))   # in our own fit
+        if region in names and (el in present or any(l.startswith(el + " ") for l in labels)) and not done:
+            out.append(("Note", region, why + ".", "Check that the fit includes it."))
 
 
 def rigid(files, out):
@@ -653,19 +668,17 @@ def rigid(files, out):
             moves = ", ".join(f"{m} {shifts[m][0]:+.1f}" for m in group)
             gap = f"{shifts[group[1]][1] - shifts[group[0]][1]:.1f}"
             if not rest:
-                out.append(("Warning", ", ".join(group), f"{fa} → {fb}: every common region moves the same ({moves} eV); the gaps "
-                            f"between them stay (e.g. {group[0]}–{group[1]} {gap} eV): a rigid shift (charge referencing), not a new species.",
-                            "Reference both samples the same way before assigning a shift to chemistry."))
+                out.append(("Warning", ", ".join(group), f"{fa} → {fb}: all common regions moved by {moves} eV, gaps unchanged (e.g. {group[0]}–{group[1]} {gap} eV). Rigid shift (charge referencing), no new species.",
+                            "Reference both samples the same way first."))
             else:
-                out.append(("Warning", ", ".join(group), f"{fa} → {fb}: {moves} eV move together (gap {group[0]}–{group[1]} {gap} eV stays) "
-                            f"while " + ", ".join(f"{m} {shifts[m][0]:+.1f}" for m in rest) + " eV do not: probably part of the sample shifted as a whole "
-                            "(differential charging or referencing), not new species.",
-                            "Check with neutraliser settings and a common reference before assigning these shifts to chemistry."))
+                out.append(("Warning", ", ".join(group), f"{fa} → {fb}: {moves} eV moved together (gap {group[0]}–{group[1]} {gap} eV unchanged), "
+                            f"while " + ", ".join(f"{m} {shifts[m][0]:+.1f}" for m in rest) + " eV did not. Probably differential charging or referencing, no new species.",
+                            "Vary the neutraliser settings. Reference both samples the same way."))
         for n1, n2 in combinations(shifts, 2):
             s1, s2 = shifts[n1][0], shifts[n2][0]
             if abs(s1 - s2) > 0.3 and min(abs(s1), abs(s2)) < 0.1:
-                out.append(("Note", f"{n1}, {n2}", f"{fa} → {fb}: {n1} moves {s1:+.1f} eV, {n2} {s2:+.1f} eV.",
-                            "One line moving while another stays can be differential charging; check with neutraliser settings."))
+                out.append(("Note", f"{n1}, {n2}", f"{fa} → {fb}: {n1} moved by {s1:+.1f} eV, {n2} by {s2:+.1f} eV.",
+                            "Measure with other neutraliser settings."))
 
 
 # --- the analyst's summary table: blocks of BE, FWHM, at.% per sample, a label after each block -------------
@@ -838,11 +851,11 @@ def compare_summary(sample, s, regions, fit, out):
                 missing.append(be)
         if missing:
             out.append(("Warning", f"{sample} {line}", "In the table but not in the fit: " + ", ".join(f"{b:.1f}" for b in missing) + " eV.",
-                        "Use one fit for the table and the figures; check the table's positions."))
+                        "Use one fit for table and figures. Check the table's positions."))
         extra = [c for c in mains if all(c is not p[3] for p in pairs)]
         if extra and pairs:
             out.append(("Note", f"{sample} {line}", "In the fit but not in the table: " + ", ".join(f"{c['name']} {c['centre']:.1f}" for c in extra) + " eV.",
-                        "Report every fitted component or remove it from the fit."))
+                        "Report every component or remove it from the fit."))
         # labels: compare where both name a species
         pairs.sort(key=lambda p: p[0])
         bad, shifted = [], 0
@@ -853,8 +866,8 @@ def compare_summary(sample, s, regions, fit, out):
                 shifted += any(same_label(tag(pairs[j][3]["name"], line), label) for j in (k - 1, k + 1) if 0 <= j < len(pairs))
         if bad:
             out.append(("Warning", f"{sample} {line}", "Labels differ: " + "; ".join(bad) + "."
-                        + (" The table's labels sit one row off the fit's." if shifted else ""),
-                        "Decide which assignment is meant and correct the other place."))
+                        + (" Table labels one row off." if shifted else ""),
+                        "Decide which label is right. Correct the other."))
         # shares within the line: table at.% against fitted areas (same region, so no sensitivity factors needed)
         tot_t = sum(p[1] for p in pairs if p[1])
         def area(c):
@@ -866,13 +879,12 @@ def compare_summary(sample, s, regions, fit, out):
             if off:
                 out.append(("Warning", f"{sample} {line}", "Shares of the line differ: " + "; ".join(
                     f"{be:.1f} eV table {a:.0f} %, fit {b:.0f} %" for be, a, b in off) + ".",
-                    "Recompute the table from the final fit."))
+                    "Recalculate the table from the final fit."))
     corr = sorted(r.correction for r in regions if r.correction is not None and not r.guess)
     if s["shift"] is not None and corr:
         mid = statistics.median(corr)
         if abs(s["shift"] - mid) > (0.05 if all(r.between for r in regions if r.correction is not None and not r.guess) else 0.12):
-            out.append(("Warning", f"{sample} charge correction", f"The table states a BE shift of {s['shift']:+.2f} eV; "
-                        f"the fit files are shifted by {mid:+.2f} eV.", "Check which correction the reported positions carry."))
+            out.append(("Warning", f"{sample} charge correction", f"BE shift: {s['shift']:+.2f} eV in the table, {mid:+.2f} eV in the fit files.", "Check which correction the table uses."))
 
 
 # species named in labels and the elements they need, with the atoms per formula unit (stoichiometry)
@@ -899,10 +911,10 @@ def species_checks(sample, s, regions, out, counted={}):
         for el in need:
             if el in have:
                 continue
-            state = "are only traces of" if el in s["traces"] else "is no fitted"
-            out.append(("Warning" if state == "is no fitted" else "Note", f"{sample} {name}",
-                        f"{name} is named ({where}) but there {state} {el} signal.",
-                        f"Keep the assignment only if {el} is measured; otherwise name it by what the data show."))
+            state = "only a trace of" if el in s["traces"] else "no fitted"
+            out.append(("Warning" if state == "no fitted" else "Note", f"{sample} {name}",
+                        f"{name} named ({where}), but {state} {el} signal.",
+                        f"Measure {el} or rename the component."))
         # stoichiometry from the table's at.% of the components labelled with this species
         amount = {}
         for el in need:
@@ -920,9 +932,9 @@ def species_checks(sample, s, regions, out, counted={}):
                 if 0.67 < got / want < 1.5:
                     continue
                 mixed = any(any(w in lab for w in ("/", " or ", ",", " and ")) for rows in lines.values() for _, _, lab in rows if lab and re.search(rx, lab))
-                out.append(("Warning", f"{sample} {name}", f"{b}:{a} in the components labelled {name} is {got:.2f} (expected {want:.2f}"
-                            + ("; the label names a mixture" if mixed else "") + ").",
-                            f"Either part of one line is another species or the assignment is wrong; split or rename by evidence."))
+                out.append(("Warning", f"{sample} {name}", f"{name}: {b}:{a} is {got:.2f}, expected {want:.2f}"
+                            + (". Label names a mixture" if mixed else "") + ".",
+                            f"Split the peak or rename it."))
     # oxides: lattice oxygen against the metals labelled as oxides
     o_lat = sum(ac for l, rows in lines.items() if l.startswith("O 1s") for be, ac, _ in rows if ac and 529.0 <= be <= 531.0)
     need_o, unassigned, metals = 0.0, False, {}
@@ -943,9 +955,8 @@ def species_checks(sample, s, regions, out, counted={}):
     if unassigned:   # a metal component with no oxide named: its O demand is unknown, so no comparison
         need_o = 0.0
     if o_lat and need_o and not 0.67 < o_lat / need_o < 1.5:
-        out.append(("Note", f"{sample} oxide O", f"Lattice O (529-531 eV) is {o_lat:.1f} at.%; the oxides named need about {need_o:.1f} at.%"
-                    f" (O/metal {o_lat / need_o:.2f} of the formula).",
-                    "Check the oxide assignment, a missing metal, or O from another phase in that window."))
+        out.append(("Note", f"{sample} oxide O", f"Lattice O (529-531 eV): {o_lat:.1f} at.%. The named oxides need about {need_o:.1f} at.% (O/metal {o_lat / need_o:.2f} of the formula).",
+                    "Check the oxide name. Look for a missing metal or other O in this window."))
 
 
 # --- relative sensitivity factors (Kratos AXIS library scale, F 1s = 1.000; whole doublets for 2p/3d/4f) -------------
@@ -976,14 +987,31 @@ def load_rsf(path):
     return out
 
 
+def own_scans(regions, fit):
+    """{line: fitted range of its own scan, where it was found}"""
+    own = {}
+    for r in regions:   # fitted range of each line's own scan in which the line was found
+        if r.name == base(r.name) and r.fitted and any(orbital(c["name"], r.name) == r.name and c["area"] > 0 for c in fit.get(r.name, [])):
+            own[r.name] = min(r.be[i] for i in r.fitted), max(r.be[i] for i in r.fitted)
+    return own
+
+
+def elsewhere(own, region, c):
+    """the same peak is in the line's own scan (K 2p beside C 1s): counted there"""
+    orb = orbital(c["name"], region)
+    return orb != region and orb in own and own[orb][0] <= c["centre"] <= own[orb][1]
+
+
 def line_areas(regions, fit, use_t=True):
     """{orbital: summed component area (÷ transmission where known)} over a sample's first scan of each region"""
-    out = {}
+    out, own = {}, own_scans(regions, fit)
     for r in regions:
         if r.name != base(r.name):
             continue
         for c in fit.get(r.name, []):
             orb = orbital(c["name"], r.name)
+            if elsewhere(own, r.name, c):
+                continue
             out[orb] = out.get(orb, 0.0) + (c["area_t"] if use_t else c["area"])
     return out
 
@@ -1079,19 +1107,20 @@ def compare_quant(sample, s, regions, fit, out, tol=0.25, counted={}):
         if near and abs(a - b) > 0.5:
             peak = l.split()[-1] + ("3/2" if l.endswith("p") else "5/2" if l.endswith("d") else "7/2")
             out.append(("Warning", f"{sample} quantification",
-f"{l}: against the other lines, the table has {rel:.2f}× what the fit areas give (table {a:.1f} %, areas {b:.1f} %). "
-                        f"Probably the factor of the main peak alone ({peak}) was used for the whole doublet.",
-                        "Use the factor for the whole line with the whole doublet's area (or the main peak's factor with the "
-                        "main peak's area only)."))
+f"{l}: table has {rel:.2f}× the amount from the fit areas (table {a:.1f} %, areas {b:.1f} %). Factor of the main peak alone ({peak}) probably used for the whole doublet.",
+                        "Use the whole line's factor with the whole doublet's area."))
             continue
         if abs(a - b) > 0.5 and abs(a - b) > tol * max(a, b):
-            bad.append(f"{l} table {a:.1f} %, areas/RSF {b:.1f} %")
+            own = f"{have[l]:.1f}"
+            bad.append(f"{l} table {own} %{'' if own == f'{a:.1f}' else f' ({a:.1f} % scaled to 100)'}, areas/RSF {b:.1f} %")
     if bad:
+        total = sum(v for l, v in have.items() if v and (counted.get(l.split()[0], l) == l or counted[l.split()[0]] not in have))   # an element with two lines once
         missing = sorted(set(areas) - set(RSF))
-        out.append(("Warning", f"{sample} quantification", "At.% differs from the fit areas over the sensitivity factors "
-                    f"(by more than {100 * tol:.0f} %): " + "; ".join(bad) + "."
-                    + (f" No factor for {', '.join(missing)}: left out." if missing else ""),
-                    "Check which areas, factors and transmission correction the table used; recompute from the final fit."))
+        out.append(("Warning", f"{sample} quantification", "At.% differs from fit areas / sensitivity factors "
+                    f"by more than {100 * tol:.0f} %: " + "; ".join(bad) + "."
+                    + (f" No factor for {', '.join(missing)}: left out." if missing else "")
+                    + ("" if 99 <= total <= 101 else f" Your table adds up to {total:.0f} %. Check it."),
+                    "Recalculate from the final fit. Check factors and transmission correction."))
 
 
 def estimate_rsf(samples, ref="F 1s", use_t=True):
@@ -1173,11 +1202,50 @@ def expand(paths):
         for d, _, names in sorted(os.walk(p)):
             for n in sorted(names):
                 f = os.path.join(d, n)
-                if n.lower().endswith((".xlsx", ".xlsm")) and not n.startswith("~$"):
+                if n.lower().endswith((".xlsx", ".xlsm")) and not n.startswith("~$") or is_fit_file(f):
                     out.append(f)
                 elif "." not in n or n.lower().endswith(".txt"):
                     if text_head(f):
                         out.append(f)
+    return out
+
+
+def is_fit_file(path):
+    """our own fit (docs/fitting.md)"""
+    import json
+    if not path.lower().endswith(".json"):
+        return False
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+            return isinstance(d, dict) and "librexps_fit" in d
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def load_fits(path):
+    """our own fit: [(sample, regions, survey labels, survey, skipped regions)]"""
+    import json
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    if data["librexps_fit"] > 1:
+        raise ValueError("written by a newer LibreXPS")
+    out = []
+    for s in data["samples"]:
+        regions, skipped, sv = [], [], s.get("survey", {})
+        for q in s["regions"]:
+            d, c = q["data"], q.get("curves")
+            if len(d["binding_energy"]) < 5 or len(d["cps"]) != len(d["binding_energy"]):
+                skipped.append((q["region"], "no data in the file"))
+                continue
+            none = [None] * len(d["cps"])
+            r = Region(q["region"], d["binding_energy"], d["cps"], c["background"] if c else none, {k["name"]: k["cps"] for k in c["components"]} if c else {}, c["envelope"] if c else none)
+            r.trans, r.exposure, r.correction, r.path = d["transmission"] or None, d["counts_per_cps"], d["charge_correction"], path
+            r.photon = d.get("photon_energy")
+            r.others = {k["line"]: (k["area_by_transmission"] or 0.0, k["uncertainty"]) for k in q.get("other_lines_fitted", [])}
+            r.doubt = bool(q.get("others_describe_signal_alone")) and bool(r.others)
+            regions.append(r)
+        out.append((s["sample"], regions, sv.get("labels", []), list(zip(sv.get("binding_energy", []), sv.get("cps_by_transmission", []))), skipped))
     return out
 
 
@@ -1207,11 +1275,26 @@ def run(paths, keep=None):
                 summaries.update({(os.path.dirname(os.path.abspath(p)), k): v for k, v in table.items()})
             else:
                 results.append((p, [("Stop", "file", f"Not read: {why}.", "Give the facility's fit export or the summary table.")]))
+    fits, fit_names = {}, {}   # our own fits: a path of the sample's own -> its content
+    for p in [p for p in paths if is_fit_file(p)]:
+        paths.remove(p)
+        try:
+            for s in load_fits(p):
+                key = os.path.join(os.path.dirname(p), s[0])
+                while key in fits or key in groups:   # the same name in another file
+                    key += " "
+                fits[key], fit_names[key] = s[1:], s[0]
+                groups[key] = []
+        except Exception as e:   # noqa: BLE001
+            results.append((p, [("Stop", "file", f"Not read: {type(e).__name__}: {e}.", "Check the file is a complete export.")]))
     for p in paths:   # text exports come one region per file: a sample's files make one report
         key = p if p.lower().endswith((".xlsx", ".xlsm")) else sample_key(p)
         groups.setdefault(key, []).append(p)
     for p, members in groups.items():
         regions, labels, out, survey = [], [], Findings(), []
+        if p in fits:
+            regions, labels, survey, left = fits[p]
+            out += [("Stop", n, f"Not checked: {why}.", "Export the region again with Spectrum, Background, components and Envelope.") for n, why in left]
         for m in members:
             try:
                 left = []
@@ -1221,7 +1304,7 @@ def run(paths, keep=None):
                 continue
             regions += rr
             labels += ll
-            out += [("Stop", n, f"Not checked: {why}.", "Export the region again with Spectrum, Background, the components and the Envelope.") for n, why in left]
+            out += [("Stop", n, f"Not checked: {why}.", "Export the region again with Spectrum, Background, components and Envelope.") for n, why in left]
         if survey and not regions and not out:
             out.append(("Stop", os.path.basename(members[0]), "Not read: a survey without the measured lines.", "Open it together with the sample's regions."))
         seen = {}
@@ -1239,8 +1322,7 @@ def run(paths, keep=None):
                     r2.name = r.name
                     r2.guess = True
                     regions[j] = r2
-                    out.append(("Note", r.name, "Fit lined up with the data using the other regions' charge correction "
-                                "(the region alone gives no clear offset).", "Check this region's fit by eye."))
+                    out.append(("Note", r.name, "Offset between fit and data taken from the other regions.", "Check this region's fit by eye."))
         own = refine_sample([r for r in regions if not r.guess])
         known = sorted(r.correction for r in regions if r.correction is not None and not r.guess)
         for r in regions:
@@ -1252,8 +1334,8 @@ def run(paths, keep=None):
             if not r.has_fit and known and r.from_text:
                 r.be = [x + statistics.median(known) for x in r.be]
             if r.align:
-                out.append(("Warning", r.name, f"Fit and data could not be lined up ({r.align}); positions are on the measured scale.",
-                            "Check the export: the envelope may be flat or the charge correction larger than the window allows."))
+                out.append(("Warning", r.name, f"Fit and data not lined up ({r.align}). Positions as measured.",
+                            "Check the export: flat envelope or charge correction too large."))
         fit = {}
         every = {}
         for r in regions:
@@ -1264,8 +1346,8 @@ def run(paths, keep=None):
         fine = any(r.between for r in regions)
         if len(corr) > 1 and (own or max(corr.values()) - min(corr.values()) > 0.25):
             listing = ", ".join(f"{k} {v:+.{2 if own else 1}f}" for k, v in sorted(corr.items(), key=lambda x: (x[1], x[0])))
-            out.append(("Warning", "charge correction", f"The regions of one sample are corrected by different amounts ({listing} eV).",
-                        "One sample takes one correction; different shifts mean differential charging or a region referenced on its own."))
+            out.append(("Warning", "charge correction", f"Regions of one sample corrected differently ({listing} eV).",
+                        "Use one correction for the whole sample. Check for differential charging."))
         elif corr:
             out.append(("Note", "charge correction", f"All regions corrected by {sum(corr.values()) / len(corr):+.{2 if fine else 1}f} eV.", "Report the reference used (e.g. C 1s 284.8 eV)."))
         ladders(fit, out)
@@ -1282,15 +1364,16 @@ def run(paths, keep=None):
         else:   # no table: stoichiometry from the fit areas and the sensitivity factors
             at = quantify(line_areas(regions, fit), RSF, counted)
             fake = {"lines": {}, "absent": set(), "traces": set(), "shift": None}
-            areas = line_areas(regions, fit)   # a line may span regions: share it by the sample's total
+            areas, own = line_areas(regions, fit), own_scans(regions, fit)   # a line may span regions: share it by the sample's total
             for r in regions:
                 if r.name != base(r.name):
                     continue
                 cs = fit.get(r.name, [])
-                mate = {id(a): b for pairs, _ in doublets(cs, r.name).values() for a, b in pairs}
+                mate = {id(a): b for pairs, _ in doublets(cs, r.name).values() for a, b in pairs
+                        if elsewhere(own, r.name, a) == elsewhere(own, r.name, b)}   # else one of the two is counted in its own scan
                 taken = {id(b) for b in mate.values()}   # a doublet is one species: one row, both areas
                 for c in cs:
-                    if id(c) in taken:
+                    if id(c) in taken or elsewhere(own, r.name, c):
                         continue
                     orb = orbital(c["name"], r.name)
                     tot = areas.get(orb, 0.0)
@@ -1301,7 +1384,7 @@ def run(paths, keep=None):
                         fake["lines"].setdefault(orb, []).append((c["centre"], at[orb] * area / tot, label))
             species_checks("fit areas", fake, regions, out, counted)
         import librexps_assess
-        out.assessment = librexps_assess.assess(stem(p), regions, fit, every, out, labels, survey, summaries[match] if match else None, counted)
+        out.assessment = librexps_assess.assess(fit_names.get(p, stem(p)), regions, fit, every, out, labels, survey, summaries[match] if match else None, counted)
         if keep is not None:
             keep.append((p, regions, fit, summaries[match] if match else None))
         results.append((p, out))

@@ -1,6 +1,7 @@
 // LibreXPS: the window.  LibreXPS [FILE|FOLDER...];  LIBREXPS_SHOT=out.png[,SECONDS[,TAB]] saves a screenshot and quits
 #include "app/theme.h"
 #include "gui/mainwindow.h"
+#include "gui/remote.h"
 
 #include <QApplication>
 #include "app/plot.h"
@@ -8,7 +9,9 @@
 #include <QDialog>
 #include <QIcon>
 #include <QMouseEvent>
+#include <QLabel>
 #include <QListWidget>
+#include <QStatusBar>
 #include <QTabBar>
 #include <QTimer>
 
@@ -23,6 +26,7 @@ int main(int argc, char **argv) {
     const QStringList size = qEnvironmentVariable("LIBREXPS_SIZE", "1536x864").split(QLatin1Char('x'));
     w.resize(size.value(0).toInt(), size.value(1).toInt());
     w.show();
+    if (QString why; !w.remote()->listen(&why)) w.statusBar()->addPermanentWidget(new QLabel(why, &w));   // librexps-cli --remote
     if (app.arguments().size() > 1) w.openFiles(app.arguments().mid(1));
     if (qEnvironmentVariableIsSet("LIBREXPS_MODE"))
         if (auto *m = w.findChild<QListWidget *>()) m->setCurrentRow(qEnvironmentVariableIntValue("LIBREXPS_MODE"));
@@ -42,7 +46,7 @@ int main(int argc, char **argv) {
     const QString shot = qEnvironmentVariable("LIBREXPS_SHOT");
     if (!shot.isEmpty()) {
         const int tab = shot.section(',', 2, 2).isEmpty() ? -1 : shot.section(',', 2, 2).toInt();
-        if (tab >= 0) QTimer::singleShot(500, &w, [&w, tab] { if (auto *t = w.findChild<QTabBar *>()) t->setCurrentIndex(tab); });
+        if (tab >= 0) QTimer::singleShot(500, &w, [&w, tab] { if (auto *t = w.findChild<QTabBar *>(QStringLiteral("lineTabs"))) t->setCurrentIndex(tab); });
         QTimer::singleShot(int(1000 * (shot.section(',', 1, 1).isEmpty() ? 2 : shot.section(',', 1, 1).toDouble())), &w, [&w, shot] {
             QWidget *top = &w;   // LIBREXPS_DETAILS=PLACE: the Details page instead
             if (qEnvironmentVariableIsSet("LIBREXPS_DETAILS")) {

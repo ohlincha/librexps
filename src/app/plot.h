@@ -34,6 +34,21 @@ public:
         QColor color;
         QString title, text, id;   // the arrow's text (its distance) stands at its top
     };
+    // something to drag with the left button: a dashed line over the whole height (Line) or a ring at a point (Spot)
+    struct Grip {
+        enum Kind { Line, Spot } kind = Line;
+        QPointF at;
+        QColor color;
+        QString id, tip;
+        int decimals = 1;        // of the energy beside the line
+    };
+    struct Tip { QPointF at; QString text; };   // shown when the mouse is near this point
+    void setTips(const QVector<Tip> &t) { m_tips = t; }
+    QVector<Tip> tips() const { return m_tips; }
+    void setGrips(const QVector<Grip> &g) { m_grips = g, m_grip = -1; update(); }
+    QVector<Grip> grips() const { return m_grips; }
+    void setGripsOn(bool on) { m_gripsOn = on, m_grip = -1; }   // off: drawn, but every click is one in the plot
+    QPointF pixel(QPointF at) const { return {px(at.x()), py(at.y())}; }   // where a point is drawn
     void setNotes(const QVector<Note> &n) { m_notes = n; update(); }
     QVector<QPair<QRectF, QString>> noteRects() const { return m_noteRects; }   // the labels as drawn, with their text (tests)
     explicit Plot(QWidget *parent = nullptr);
@@ -41,11 +56,13 @@ public:
     void setRightLabel(const QString &label);
     void setInteractionEnabled(bool enabled) { m_interactive = enabled; }
     void resetView();
+    void showX(double lo, double hi);   // these x values, the y range as it is
     bool zoomed() const { return m_view.has_value(); }
     void zoomTo(double x0, double x1, double y0, double y1);   // axis units as drawn (remote control)
     void setLabels(const QString &x, const QString &y);
     void setLog(bool x, bool y);
     void lockX(double lo, double hi) { m_xLock = std::make_pair(lo, hi); update(); }   // x axis as another plot's
+    void setYFrom(double lo, double hi) { m_yLo = lo, m_yHi = hi; update(); }   // the y axis follows the points with x in [lo, hi]; the others may run out of the plot
     void unlockX() { m_xLock.reset(); update(); }
     void setFixedLeftMargin(int px) { m_fixedLeft = px; update(); }   // > 0: plots stacked on one x axis line up
     void setReverseX(bool on) { m_reverseX = on; update(); }   // x grows to the left (XPS binding energy)
@@ -69,6 +86,9 @@ public:
 
 signals:
     void noteClicked(const QString &id);
+    void gripMoved(const QString &id, QPointF to);   // let go at another place (data units); the axis along which it hardly moved keeps its value
+    void gripReset(const QString &id);          // double click on it
+    void clicked(QPointF at);                   // in data units, where no label is
     void xRangeChanged(double lo, double hi);   // the x axis as drawn (data units)
 
 protected:
@@ -100,6 +120,15 @@ private:
     void anchorView();
     void drawNotes(QPainter &p, const QRectF &r, const QRectF &legend);
     QString noteAt(const QPointF &p) const;
+    QPointF valueAt(const QPointF &pixel) const;   // linear axes
+    int gripAt(const QPointF &p) const;            // -1: none
+    QPointF gripPixel(int k) const;                // the middle of its handle, while dragged the mouse
+    void drawGrips(QPainter &p, const QRectF &r, const QRectF &legend);
+    QVector<Tip> m_tips;
+    QVector<Grip> m_grips;
+    QVector<QRectF> m_gripTexts;                   // no label is written there
+    int m_grip = -1;                               // the one being dragged
+    bool m_gripsOn = true, m_overGrip = false;
     QVector<Series> m_s;
     QVector<Note> m_notes;
     QVector<QPair<QRectF, QString>> m_noteRects;
@@ -118,6 +147,7 @@ private:
     QPointF m_boxFrom;
     QRectF m_resetRect;         // the "Auto scale" button, shown while zoomed
     std::optional<std::pair<double, double>> m_xLock;
+    double m_yLo = -INFINITY, m_yHi = INFINITY;
     double m_lastX0 = NAN, m_lastX1 = NAN;
     std::optional<ViewBounds> m_view;   // axis units (log-transformed when applicable), y increasing upwards
     QPointF m_mouse{-1, -1};

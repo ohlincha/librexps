@@ -20,18 +20,36 @@ S el0(const S &line) { return line.section(' ', 0, 0); }
 S full(const Finding &f) { return f.what + "\nWhat to do: " + f.todo; }
 S notEmpty(const S &a, const S &b) { return a.isEmpty() ? b : b.isEmpty() ? a : a + "\n\n" + b; }
 
-// photoionisation cross-sections at 1487 eV (C 1s = 1): J. H. Scofield, J. Electron Spectrosc. Relat. Phenom. 8 (1976)
-// 129-137, Table 2, p1/2 + p3/2; and the binding energies (eV) used for the electrons' escape depth
-struct Sigma { double s2, s3, e2, e3; };
-const QMap<S, Sigma> &sigmas() {
-    static const QMap<S, Sigma> m{{"Mn", {4.74 + 9.17, 0.485 + 0.938, 641.0, 49.0}}, {"Fe", {5.60 + 10.82, 0.569 + 1.10, 711.0, 55.0}},
-                                  {"Co", {6.54 + 12.62, 0.660 + 1.27, 780.0, 60.5}}, {"Ni", {7.57 + 14.61, 0.757 + 1.46, 855.0, 67.5}},
-                                  {"Cu", {8.66 + 16.73, 0.848 + 1.63, 933.0, 75.0}}};
+struct Band { const char *el, *line, *other; double b0, b1; };
+constexpr double Apart = 1.5;   // a fitted 3p area this far outside the range its 2p line gives is wrong (an assumption: a thin layer on top changes the ratio)
+const Band bands[] = {{"Fe", "Li 1s", "Fe 3p", 53, 56}, {"Mn", "Li 1s", "Mn 3p", 48, 50}, {"Co", "Li 1s", "Co 3p", 60, 61},
+                      {"Ni", "Li 1s", "Ni 3p", 67, 71}, {"F", "Ni 2p", "F KLL", 830, 870}, {"Cu", "Al 2p", "Cu 3p", 75, 77},
+                      {"Ni", "Mn 2p", "Ni LMM", 634, 650}, {"Ni", "Al 2p", "Ni 3p", 67, 71}, {"Ni", "Fe 2p", "Ni LMM", 703, 722},
+                      {"Co", "Fe 2p", "Co LMM", 711, 715}};
+// Ni LMM under Mn 2p relative to the whole Ni 2p, Al Kα: from published spectra of NiO and NMC (docs/rsf.md)
+constexpr double LmmLow = 0.24, LmmHigh = 0.56;
+// the Auger lines under Fe 2p have no ratio to report; they are at most about this part of the element's 2p (docs/rsf.md), and
+// are not mentioned when even that is under 5 % of Fe 2p
+constexpr double LmmFe = 0.25;
+// 2p1/2 and 2p3/2 cross-sections (Scofield), an energy between the two peaks, and the distance below which only one was fitted:
+// the two are 20, 17 and 15 eV apart, a satellite at most 13 eV from its peak
+struct Halves { double low, high, middle, apart; };
+const QMap<S, Halves> &halves() {
+    static const QMap<S, Halves> m{{"Cu", {8.66, 16.73, 947, 15}}, {"Ni", {7.57, 14.61, 867, 15}}, {"Co", {6.54, 12.62, 787.5, 14}}};
     return m;
 }
-struct Band { const char *el, *line, *other; double b0, b1; };
-const Band bands[] = {{"Fe", "Li 1s", "Fe 3p", 53, 56}, {"Mn", "Li 1s", "Mn 3p", 48, 50}, {"Co", "Li 1s", "Co 3p", 60, 61},
-                      {"Ni", "Li 1s", "Ni 3p", 67, 68}, {"F", "Ni 2p", "F KLL", 830, 870}, {"Cu", "Al 2p", "Cu 3p", 75, 77}};
+// the part of Ni 3p on one side of an energy: without and with its satellites. Peak 67.6 eV, 3.0 eV wide, 62 % of the area;
+// satellites 70.4 eV, 5.3 eV wide (NMC: R. T. Haasch, Surf. Sci. Spectra 26 (2019), docs/rsf.md)
+QPair<double, double> ni3p(double cut, bool above) {
+    auto side = [&](double c, double w) { return 0.5 * std::erfc((above ? cut - c : c - cut) / (w / 2.3548 * std::sqrt(2.0))); };
+    const double main = 0.62 * side(67.6, 3.0);
+    return {main, main + 0.38 * side(70.4, 5.3)};
+}
+// how the overlapping line is held in the fit
+S withWhat(const S &other, const S &line) {
+    const S el = el0(other);
+    return other.endsWith("LMM") ? " with its shape from a " + el + " oxide without " + el0(line) : " with its area fixed from " + el + " 2p";
+}
 // main lines looked for in the survey: line, range of the (2p3/2, 3d5/2) peak, width of the whole line above it, and the
 // elements whose Auger, core or energy-loss lines lie there too (then the signal alone does not prove the element)
 struct Look { const char *line; double lo, hi, wide; const char *rivals; };
@@ -203,8 +221,8 @@ bool fitAbove(const Region &r) {   // where the fit lies above the data: farther
     return n >= 5 && sum / n > 4;
 }
 
-// counting noise of a line's area, relative to it (one standard deviation); the same estimate as for a weak signal
-static double lineNoise(const Sample &s, const QString &line) {
+// the same estimate as for a weak signal
+double lineNoise(const Sample &s, const QString &line) {
     double var = 0, area = 0;
     for (const Region &r : s.regions) {
         if (r.name != base(r.name)) continue;
@@ -259,7 +277,7 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
         if (r.name == base(r.name)) first << r;
         fit[r.name] = r.components();
         regs[r.name] = &r;
-        for (const Component &c : fit[r.name]) measured << el0(orbitalOf(c.name, r.name));
+        for (const Component &c : fit[r.name]) if (const S o = orbitalOf(c.name, r.name); S("spdf").contains(o.back())) measured << el0(o);   // Auger lines measure nothing
     }
     QMap<S, QVector<Component>> fit1;   // first scans only (ladder test)
     for (const Region &r : first) fit1[r.name] = fit[r.name];
@@ -348,7 +366,8 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
             if (clear) a.first = std::max(0.0, a.first - (under0 + under1) / 2);
             if (clear && !labelled.contains(el) && !rival.isEmpty()) {
                 // the rivals explain it; it matters only where it could hide under Li 1s
-                if ((el != "Fe" && el != "Mn" && el != "Co") || !areas.contains("Li 1s")) continue;
+                // or Ni LMM under Mn 2p
+                if (((el != "Fe" && el != "Mn" && el != "Co") || !areas.contains("Li 1s")) && (el != "Ni" || !areas.contains("Mn 2p"))) continue;
                 seen[el] = Found{l, Maybe, rival};
             } else if (clear) {
                 const double v = total > 0 && rough.contains(l) ? a.first / rough[l] / total * 100 : 0.0;   // atoms per 100 measured
@@ -375,48 +394,117 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
     for (const Finding &f : found) if (f.topic == "detection") none << el0(f.where);
     for (const Region &r : smp.regions) for (const Component &c : fit.value(r.name)) none.remove(el0(orbitalOf(c.name, r.name)));
     present.subtract(none);
-    struct Taken { S el, other, main, line; double s[2], t[2], whole; bool counts; };
+    struct Taken { S el, other, main, line; double s[2], t[2], whole, times; bool counts; };
     QVector<Taken> taken;   // the shares of the line's signal at the two ends, the 3p signal per atom relative to the line's at each, and the line's whole signal relative to the fitted
-    QMap<S, QPair<const Band *, double>> under;   // line -> the 3p line in it and its largest area: signal missing there is explained by it
+    QMap<S, QVector<QPair<Band, double>>> under;   // line -> the other lines in it and their largest areas: signal missing there is explained by it
     for (const S &el : labelled.keys()) present << el;
     for (auto it = seen.cbegin(); it != seen.cend(); ++it) if (it.value().how != Label) present << it.key();
+    for (const S &el : {S("Ni"), S("Co")})   // a scan of its 2p in which the fit found only other lines (F KLL)
+        if (!fit.value(el + " 2p").isEmpty() && !(areas.value(el + " 2p") > 0) && !labelled.contains(el) && !seen.contains(el)) present.remove(el);
+    const S rays = xrays(smp.regions);
+    const S raysSaid = rays == "Al" ? S() : S("Place for Al Kα X-rays. X-ray source not given in the file. ");
+    auto look = [](const S &l) { return *std::find_if(std::begin(looks), std::end(looks), [&](const Look &q) { return l == QLatin1String(q.line); }); };
+    bool niOpen = areas.value("Ni 2p") > 0 && present.contains("Ni") && present.contains("F") && rays != "Mg" && rays != "other";   // part of Ni 2p may be F KLL: no corrected at.% for any element
+    if (const Region *q = regs.value("Ni 2p")) {   // unless this scan has a component for it or lies beside its energies; a scan elsewhere says nothing about this one
+        for (const Component &c : fit.value(q->name)) niOpen &= orbitalOf(c.name, q->name) != "F KLL";
+        double lo = INFINITY, hi = -INFINITY;
+        for (int i : q->fitted()) lo = std::min(lo, q->be[i]), hi = std::max(hi, q->be[i]);
+        for (const Band &b : bands) if (S(b.other) == "F KLL") niOpen &= !(b.b1 < lo || b.b0 > hi);
+        niOpen &= !q->other("F KLL");
+    }
+    QSet<S> doubted;   // lines of which that has been said
     for (const Band &b : bands) {
         const S el = b.el, line = b.line, other = b.other, main = el + " 2p";
         const Region *r = regs.value(line);
         if (!r || r->fitted().isEmpty() || fit[line].isEmpty() || !present.contains(el)) continue;
         double lo = INFINITY, hi = -INFINITY;
         for (int i : r->fitted()) lo = std::min(lo, r->be[i]), hi = std::max(hi, r->be[i]);
-        if (b.b1 < lo || b.b0 > hi) continue;
+        if (b.b1 + (other == "Ni 3p" && line == "Al 2p" ? 2 : 0) < lo || b.b0 > hi) continue;
         bool fitted = false;   // the fit has a component for it
         for (const Component &c : fit[line]) fitted |= orbitalOf(c.name, line) == other;
-        if (fitted) continue;
+        if (fitted && !r->other(other)) continue;
+        const Region::Other *own = r->other(other);   // our own fit: this line was fitted and is in the background
+        const bool lmm = other.endsWith("LMM");
+        if ((lmm || other.endsWith("KLL")) && (rays == "Mg" || rays == "other")) continue;   // the Auger line lies elsewhere
         const Found sf = seen.value(el);
-        const bool hasMain = areas.value(main) > 0, known = sigmas().contains(el);
-        const bool al = line == "Al 2p";   // here the other line lies beside the peak, where a fit leaves it out
-        const Gap gap = al ? gapOf(*r, fit[line], b) : Gap();
-        bool share = false, half = false;
-        double s0 = 0, s1 = 0, r0 = 0, r1 = 0, full = areas.value(main);
-        if (el == "Cu") {   // a scan or fit of one peak of the doublet only: the other from the cross-sections (about 932-935 and 952-955 eV)
+        const bool hasMain = areas.value(main) > 0, known = sigmas().contains(el) && !(lmm && line != "Mn 2p");   // known: its share can be calculated from 2p
+        bool half = false;
+        double full = areas.value(main), times = 1;
+        if (halves().contains(el) && hasMain) {   // a scan or fit of one peak of the doublet only: the other from the cross-sections
+            const Halves h = halves()[el];
             double a = INFINITY, z = -INFINITY;
             for (const Region &q : first) for (const Component &c : fit.value(q.name)) if (orbitalOf(c.name, q.name) == main && c.area > 0) a = std::min(a, c.centre), z = std::max(z, c.centre);
-            half = z - a < 15;   // the two peaks are 20 eV apart, a satellite at most 10 eV from its peak
-            if (half) full *= (8.66 + 16.73) / (a < 947 ? 16.73 : 8.66);
+            half = z - a < h.apart;
+            if (half) times = (h.low + h.high) / (a < h.middle ? h.high : h.low), full *= times;
+        }
+        if (own && r->doubt && !doubted.contains(line) && areas.value(line) > 0) {   // said once for all of them
+            doubted << line;
+            QStringList who;
+            for (const Band &q : bands) if (S(q.line) == line && r->other(q.other)) who << q.other;   // those that lie under this line, in one order
+            const S text = join(who) + " alone " + (who.size() > 1 ? "fit" : "fits") + " the signal about as well. There may be no " + el0(line) + ".", details = text + "\nWhat to do: Do not report " + el0(line) + " from this line.";
+            Mark &m = mark("band", Level::Check, line, text, details, "overlap");
+            m.element = el, m.from = b.b0, m.to = b.b1, m.other = other, m.todo = "Do not report " + el0(line) + " from this line.";
+            row(line, Level::Check, "Check: " + text, details, "overlap", at.value(line), text, "leave out " + el0(line));
+        }
+        if (own && (!known || !(areas.value(line) > 0))) continue;   // nothing to compare
+        if (lmm && !known) {
+            const Look m = look(main), l = look(line);
+            if (hasMain ? LmmFe * full < 0.05 * areas.value(line)
+                        : sv && LmmFe * survey->area(m.lo - 4, m.hi + m.wide).first < 0.05 * survey->area(l.lo - 4, l.hi + l.wide).first) continue;
+        }
+        const bool al = line == "Al 2p" || line == "Mn 2p";   // here the other line lies beside the peak, where a fit leaves it out
+        const bool far = other == "Ni 3p";   // beside the line, not under it: only its tail counts
+        Band place = b;   // where signal missing from the fit can be this line
+        if (far) place.b1 -= 1.5;
+        Gap gap = al || far ? gapOf(*r, fit[line], place) : Gap();
+        if (other == "Cu 3p" && present.contains("Ni")) gap.whole -= gapOf(*r, fit[line], Band{"Ni", "Al 2p", "Ni 3p", 67, 69.5}).here;   // that is Ni 3p, not Al
+        QPair<double, double> fraction{1, 1};
+        if (far) {
+            gap.whole -= gap.here;   // Ni 3p left out of the fit does no harm
+            double a = INFINITY, z = -INFINITY;
+            for (const Component &c : fit[line]) if (orbitalOf(c.name, line) == line && c.area > 0) a = std::min(a, c.centre), z = std::max(z, c.centre);
+            if (std::isfinite(a)) fraction = al ? ni3p(a - 1, true) : ni3p(z + 1, false);
+        }
+        bool share = false, soft = false;
+        double s0 = 0, s1 = 0, r0 = 0, r1 = 0;
+        if (el == "Ni" && niOpen) soft = true;
+        double done = 0;   // what of it the fit has
+        if (own) {
+            const double err = std::isfinite(own->err) ? std::min(2 * own->err, own->areaT) : 0;
+            const Sigma g = sigmas().value(el);
+            const double q0 = lmm ? LmmLow : g.low(), q1 = lmm ? LmmHigh : g.high();
+            if (!hasMain || (own->areaT + err >= q0 * full / Apart && own->areaT - err <= (far ? 3 : Apart) * q1 * full)) continue;   // as the 2p line says (Ni 3p up to 3 times, see below), or nothing to compare
+            if (own->areaT > q1 * full) {   // too much: signal of this line may be counted there
+                const S text = other + " in the fit is larger than " + main + " allows. Part of it may be " + el0(line) + ".", todo = "fit " + other + " in " + line + withWhat(other, line);
+                const S details = text + "\nWhat to do: " + cap(todo) + ".";
+                Mark &m = mark("band", Level::Check, line, text, details, "overlap");
+                m.element = el, m.from = b.b0, m.to = b.b1, m.other = other, m.basis = "Estimated from the measured " + main + ".", m.todo = cap(todo) + ".";
+                row(line, Level::Check, "Check: " + text, details, "overlap", at.value(line) * std::min(1.0, (own->areaT - q1 * full) / areas[line]), text, todo);
+                continue;
+            }
+            done = own->areaT;   // too little: the rest may be in this line
         }
         S how;
         if (known && areas.value(line) > 0) {
             const Sigma g = sigmas()[el];
-            r0 = g.s3 / g.s2, r1 = r0 * std::pow((1486.6 - g.e3) / (1486.6 - g.e2), 0.75);
-            if (hasMain) share = true, s0 = r0 * full / (areas[line] * gap.whole), s1 = r1 * full / (areas[line] * gap.whole), how = "the measured " + main + (half ? " (one peak of the doublet, completed to both)" : "");
+            r0 = g.low(), r1 = g.high();
+            if (lmm) r0 = LmmLow, r1 = LmmHigh;
+            if (hasMain) share = true, s0 = std::max(0.0, r0 * full - done) / (areas[line] * gap.whole), s1 = (r1 * full - done) / (areas[line] * gap.whole), how = "the measured " + main + (half ? " (one peak of the doublet, completed to both)" : "");
             else if (sv && (sf.how == Seen || sf.how == Maybe)) {
-                const Look *k = std::find_if(std::begin(looks), std::end(looks), [&](const Look &q) { return main == QLatin1String(q.line); });
-                const double a = survey->area(k->lo - 4, k->hi + k->wide).first;
-                const auto own = al ? survey->area(68, 82) : survey->area(48, 62);
+                const Look k = look(main);
+                const double a = survey->area(k.lo - 4, k.hi + k.wide).first;
+                const auto own = lmm ? survey->area(630, 661) : al ? survey->area(far ? 71 : 68, 82) : survey->area(48, 62);
                 if (own.first > 5 * own.second && a > 0) {
                     const double surePart = sf.how == Maybe ? 0 : edges[el] * 1.06 * 2.5 * 1.5;
                     share = true, s0 = r0 * std::min(a, surePart) / own.first, s1 = r1 * a / own.first, how = main + " in the survey";
                 }
             }
         }
+        if (far) {   // signal left out of the fit below 71.5 eV is Ni 3p, up to 3 times the upper value: a layer on top weakens Ni 2p more
+            if (share && (hasMain || sf.how == Seen)) under[line] << qMakePair(place, 3 * s1 * areas[line] * gap.whole + 2 * done);   // docs/rsf.md; less what the fit has
+            if (fraction.second < 0.02) continue;   // the line's own peaks are too far from it
+        }
+        if (share && (far || soft)) s0 = soft ? 0 : s0 * fraction.first, s1 *= fraction.second;
         S rng, size, details, basis;
         Level level;
         const S where = other + " lies at " + f0(b.b0) + "–" + f0(b.b1) + " eV. ";
@@ -425,29 +513,36 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
             rng = percentRange(s0, s1);
             const double scale = factors[main] / factors[line];
             const auto e = tens(s0, s1);
-            taken << Taken{el, other, main, line, {e.first >= 10 ? e.first / 100.0 : 0.0, e.second >= 10 ? e.second / 100.0 : 0.0}, {r0 * scale, r1 * scale}, gap.whole, s1 > 0.05};
-            details = where + "From " + how + ", " + el + " can make up " + rng + " of the " + line + " signal. This is an estimate: " + other + " is " + f0(100 * r0) + "–" + f0(100 * r1)
-                + " % as strong as " + main + " (Scofield, J. Electron Spectrosc. Relat. Phenom. 8 (1976) 129; the upper value allows for the greater escape depth), and a thin layer on top would raise the share. "
-                + (sf.rival.isEmpty() ? S() : "Lines of " + join(sf.rival) + " lie under " + main + " in the survey, which makes the highest value too high. ")
-                + (gap.here > 0 && s1 > 0.05 ? "The signal that is not in the fit near " + f1(gap.beHere) + " eV can be " + other + ". " : S())
-                + "\nWhat to do: " + (hasMain ? S("Fit ") : "Measure " + main + ", then fit ") + other + " in " + line + " with its area fixed from " + main + "." + shape;
-            basis = "Estimated from " + how + "." + (sf.rival.isEmpty() ? S() : " Lines of " + join(sf.rival) + " lie under " + main + " there too, which makes the highest value too high.");
+            if (!soft && (!far || hasMain))   // with F KLL in Ni 2p the amount of Ni is open too; the tail of Ni 3p alone says little about it
+                taken << Taken{el, other, main, line, {e.first >= 10 ? e.first / 100.0 : 0.0, e.second >= 10 ? e.second / 100.0 : 0.0}, {r0 * scale * fraction.first, r1 * scale * fraction.second}, gap.whole, el == "Ni" ? times : 1, s1 > 0.05};
+            // where, how much and, of the reasons to doubt the numbers, the first
+            details = where + cap(rng) + " of the " + line + " signal may be " + el + ", estimated from " + how + " (" + other + " is " + f0(100 * r0) + "–" + f0(100 * r1) + " % as strong as " + main + "). "
+                + (!sf.rival.isEmpty() ? "Lines of " + join(sf.rival) + " lie under " + main + " in the survey: highest value too high."
+                   : soft ? S("Ni 2p may contain F KLL: share possibly lower.")
+                   : own ? other + " in the fit is smaller than " + main + " gives."
+                   : lmm && !raysSaid.isEmpty() ? S("Place for Al Kα X-rays; source not given in the file.")
+                   : gap.here > 0 && s1 > 0.05 ? "Unfitted signal near " + f1(gap.beHere) + " eV can be " + other + "."
+                   : far ? S("Only the ") + (al ? "high" : "low") + "-energy side of " + other + " reaches " + line + "."
+                   : S("A thin layer on top raises the share."))
+                + "\nWhat to do: " + (hasMain ? S("Fit ") : "Measure " + main + ", then fit ") + other + " in " + line + withWhat(other, line) + "." + shape;
+            basis = "Estimated from " + how + "." + (soft ? S(" Ni 2p may contain F KLL: share possibly lower.") : S()) + (sf.rival.isEmpty() ? S() : " Lines of " + join(sf.rival) + " lie under " + main + " there too: highest value too high.");
             level = s1 > 0.25 ? Level::No : s1 > 0.05 ? Level::Check : Level::Ok;
             if (level == Level::No && sf.how == Maybe) level = Level::Check;
-            if (al && level != Level::Ok && (hasMain || sf.how == Seen)) under[line] = {&b, s1 * areas[line] * gap.whole};
+            if (al && !far && level != Level::Ok && (hasMain || sf.how == Seen)) under[line] << qMakePair(place, s1 * areas[line] * gap.whole);
             size = rng + " of the " + line + " signal may be " + el;
         } else {
             level = other == "Fe 3p" ? Level::No : Level::Check;
             size = "an unknown share of the " + line + " signal may be " + el;
-            details = where + "Its share of the " + line + " signal is unknown" + (known ? ": no usable " + main + " signal" : ": it cannot be calculated from another line of " + el)
-                + ".\nWhat to do: " + (known ? "Measure " + main + ", then fit " : S("Fit ")) + other + " in " + line + ".";
-            basis = known ? "Unknown: no usable " + main + " signal." : "Unknown: it cannot be calculated from another line of " + el + ".";
+            details = where + "Share of the " + line + " signal unknown" + (known ? ": no usable " + main + " signal" : lmm ? ": no ratio to another line of " + el + " is known" : ": not calculable from another line of " + el)
+                + "." + (lmm && !raysSaid.isEmpty() ? " " + raysSaid.trimmed() : S())
+                + "\nWhat to do: " + (known ? "Measure " + main + ", then fit " : S("Fit ")) + other + " in " + line + (lmm ? withWhat(other, line) : S()) + ".";
+            basis = known ? "Unknown: no usable " + main + " signal." : lmm ? "Unknown: no ratio to another line of " + el + " is known." : "Unknown: not calculable from another line of " + el + ".";
             unknownOverlap << "how much of " + line + " is " + other;
         }
         if (level == Level::Ok) { row(line, level, S(), details, "overlap"); continue; }
         Mark &m = mark("band", level, line, other + " falls here: " + (rng.isEmpty() ? S("its share is unknown.") : rng + " of the signal."), details, "overlap");
         m.element = el, m.from = b.b0, m.to = b.b1, m.other = other, m.share = rng, m.basis = basis;
-        m.todo = (hasMain || !known ? S("Fit ") : "Measure " + main + ", then fit ") + other + " in " + line + (known ? " with its area fixed from " + main : S()) + "." + shape;
+        m.todo = (hasMain || !known ? S("Fit ") : "Measure " + main + ", then fit ") + other + " in " + line + (known || lmm ? withWhat(other, line) : S()) + "." + shape;
         for (const Component &c : fit[line])
             if (b.b0 - 0.5 <= c.centre && c.centre <= b.b1 + 0.5) {
                 Mark &k = mark("component", level, line, el0(line) + ", " + el + " or both.", details, "overlap");
@@ -455,12 +550,12 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
             }
         row(line, level, (level == Level::No ? "Do not use: " : "Check: ") + size + ".", details, "overlap", at.value(line) * (share ? std::min(1.0, s1) : 0.5),
             el + " " + (measured.contains(el) ? "is" : sf.how == Maybe || sf.how == Label ? "may be" : "is probably") + " present and overlaps " + line + ": " + size + ".",
-            !hasMain && known ? "measure " + main + " too" : "fit " + other + " in " + line + (al && known ? " with its area fixed from " + main : S()));
+            !hasMain && known ? "measure " + main + " too" : "fit " + other + " in " + line + (al || lmm ? withWhat(other, line) : S()));
         if (!measured.contains(el)) causesMissing << el;
     }
     // the composition with the overlapping 3p lines taken out of Li 1s and Al 2p, at the two ends of the shares: each end adds to 100
     QMap<S, QPair<double, double>> ends;
-    taken.removeIf([&](const Taken &q) { return !q.counts || !(at.value(q.line) > 0); });
+    taken.removeIf([&](const Taken &q) { return niOpen || !q.counts || !(at.value(q.line) > 0); });
     QMap<S, QPair<double, double>> much;   // the shares of one line together: no more than the whole line
     for (const Taken &q : taken) much[q.line].first += q.s[0], much[q.line].second += q.s[1];
     auto part = [&](const Taken &q, int k) { return q.s[k] / std::max(1.0, k ? much[q.line].second : much[q.line].first); };
@@ -477,6 +572,7 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
                 bool there = areas.value(q.main) > 0;   // or counted from another of its lines
                 for (auto it = at.cbegin(); it != at.cend(); ++it) there |= el0(it.key()) == q.el;
                 if (!there) comp[q.main] = part(q, k) * at[q.line] * q.whole / q.t[k];   // not acquired: its atoms, from the share and the signal per atom
+                else if (areas.value(q.main) > 0 && q.times > 1) comp[q.main] = at[q.main] * q.times;   // one peak of the doublet: all of Ni
             }
             for (double v : comp) whole += v;
             for (auto it = comp.cbegin(); it != comp.cend(); ++it) (k ? out[it.key()].second : out[it.key()].first) = whole > 0 ? 100 * it.value() / whole : 0;
@@ -485,17 +581,19 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
     };
     if (!taken.isEmpty()) ends = compose(S());
     A.corrected = ends;
-    for (const Taken &q : taken) {
-        A.correctedFor << Assessment::Overlap{q.other, part(q, 0), part(q, 1), q.t[0], q.t[1], q.whole};
-        if (q.line != "Al 2p") continue;
-        const auto range = compose(q.line)[q.line];
-        const S left = "With " + q.other + " taken out and all other signal counted as " + el0(q.line) + ", " + el0(q.line) + " is " + amountRange(range.first, range.second) + ".", todo = "\nWhat to do: ";
+    for (const Taken &q : taken) A.correctedFor << Assessment::Overlap{q.other, part(q, 0), part(q, 1), q.t[0], q.t[1], q.whole};
+    for (const S &line : {S("Al 2p"), S("Mn 2p")}) {
+        QStringList others;
+        for (const Taken &q : taken) if (q.line == line) others << q.other;
+        if (others.isEmpty()) continue;
+        const auto range = compose(line)[line];
+        const S left = "Without " + join(others) + ", " + el0(line) + " is " + amountRange(range.first, range.second) + " (all other signal counted as " + el0(line) + ").", todo = "\nWhat to do: ";
         for (Mark &m : marks)
-            if (m.line == q.line && m.topic == "overlap") {
-                m.details.replace(todo, left + todo);
+            if (m.line == line && m.topic == "overlap") {
+                m.details.replace(todo, " " + left + todo);
                 if (m.place == "band") m.basis += " " + left;
             }
-        if (rows.contains(q.line)) rows[q.line].details.replace(todo, left + todo);   // only the overlap's text is there yet
+        if (rows.contains(line)) rows[line].details.replace(todo, " " + left + todo);   // only the overlap's text is there yet
     }
     for (auto it = seen.cbegin(); it != seen.cend(); ++it) {
         const S el = it.key(), l = it.value().line;
@@ -505,14 +603,14 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
         const double e = est.value(el);
         S enough;   // the amount from the same estimate as the share of the overlapped line, both ends in the corrected composition
         if (ends.contains(l))
-            for (const Mark &m : marks) if (m.place == "band" && m.element == el) { enough = " That is enough to explain " + (m.share.startsWith("about ") ? m.share.mid(6) : m.share) + " of the " + m.line + " signal."; break; }
+            for (const Mark &m : marks) if (m.place == "band" && m.element == el && !m.share.isEmpty()) { enough = " Enough to explain " + (m.share.startsWith("about ") ? m.share.mid(6) : m.share) + " of the " + m.line + " signal."; break; }
         const S amount = ends.contains(l) ? amountRange(ends[l].first, ends[l].second) : !hasE ? S() : e < 1 ? S("less than 1 at.%") : "roughly " + (e < 10 ? f0(e) : f0(10 * std::floor(e / 10 + 0.5))) + " at.%";
-        const S words = how == Seen ? el + " is seen in the survey but was not measured." : how == Maybe
-            ? el + " may be in the survey" + (rival.isEmpty() ? S(".") : ", but lines of " + join(rival) + " lie there too.") : el + " is labelled in the survey, but its signal is not clear.";
+        const S words = how == Seen ? el + " seen in the survey, not measured." : how == Maybe
+            ? el + " may be in the survey" + (rival.isEmpty() ? S(".") : ". Lines of " + join(rival) + " lie there too.") : el + " labelled in the survey, signal not clear.";
         const S details = words + (labelled.contains(el) ? " Label: \"" + labelled[el] + "\"." : S())
-            + (hasE ? " Estimated amount: " + amount + ", from the peak sizes in the survey (could be wrong by a factor of two or more)." + enough : crowded.contains(el) ? S(" The other elements leave no room for as much as the peak would mean, so it may not all be Li.") : S(" The amount is unknown."))
-            + (!rival.isEmpty() && how == Seen ? " Lines of " + join(rival) + " lie there too, so it may be less." : S())
-            + (el == "Li" ? " Li gives a very weak signal, so even a small peak can be a lot of Li." : "") + "\nWhat to do: Measure " + l + ".";
+            + (hasE ? " Estimated amount: " + amount + " from the survey, uncertain by a factor of two or more." + enough : crowded.contains(el) ? S(" Peak too large for the other elements found. Part of it may not be Li.") : S(" The amount is unknown."))
+            + (!rival.isEmpty() && how == Seen ? " Lines of " + join(rival) + " lie there too: possibly less." : S())
+            + (el == "Li" ? " Li signal is weak: a small peak can be much Li." : "") + "\nWhat to do: Measure " + l + ".";
         const bool big = hasE ? e >= 2 : !labelled.value(el).contains("trace");
         Mark &m = mark("survey", Level::Check, l, words, details, causesMissing.contains(el) ? "overlap" : "survey");
         m.element = el;
@@ -540,7 +638,7 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
         const auto comps = fit.value(line);
         const double net = at.value(orb);
         if (t == "unfitted") {
-            if (f.what.startsWith("Measured but")) {
+            if (f.what.startsWith("Not fitted, but")) {
                 double e = 2, whole = 0;   // the size of the peak as this element, in the amounts of the others
                 for (auto it = areas.cbegin(); it != areas.cend(); ++it) if (factors.contains(it.key()) && it.value() > 0 && isCounted(counted, it.key())) whole += it.value() / factors[it.key()];
                 const Region *r = nullptr;
@@ -556,9 +654,9 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
                 }
                 S other;   // the element is counted from another line, so nothing is missing from the amounts
                 for (auto it = at.cbegin(); known && it != at.cend(); ++it) if (it.key() != orb && el0(it.key()) == el0(orb)) other = it.key();
-                if (!other.isEmpty()) row(orb, C, "Check: a clear peak that was not fitted. " + el0(orb) + " is counted from " + other + ".", d, t);
-                else row(orb, C, S("Not in the percentages: a clear peak that was not fitted") + (known && e < 1 ? ", less than 1 at.%." : "."), d, t, e, orb + " holds a clear peak that was not fitted.", "fit " + orb);
-                lines[line] << Q{2, C, "A clear peak here was not fitted.", d, t, "a peak was not fitted in {}"};
+                if (!other.isEmpty()) row(orb, C, "Check: clear peak not fitted. " + el0(orb) + " is counted from " + other + ".", d, t);
+                else row(orb, C, S("Not in the percentages: clear peak not fitted") + (known && e < 1 ? ", less than 1 at.%." : "."), d, t, e, orb + " holds a clear peak, not fitted.", "fit " + orb);
+                lines[line] << Q{2, C, "Clear peak not fitted.", d, t, "a peak was not fitted in {}"};
                 refit << qMakePair(0, f.where);
                 continue;
             }
@@ -566,23 +664,40 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
             S be = atRx.match(f.what).captured(1), d = full(f);
             const Region *r = nullptr;
             for (const Region &q : smp.regions) if (!r && q.name == line) r = &q;
-            if (r && under.contains(orb) && std::none_of(comps.cbegin(), comps.cend(), [&](const Component &c) { return orbitalOf(c.name, line) == QLatin1String(under[orb].first->other); })) {   // said by the overlap already; only what that line cannot explain is still missing
-                const auto [band, most] = under[orb];
-                const Gap g = gapOf(*r, comps, *band);
-                const double left = g.here - std::min(g.here, g.own > 0 ? most / g.own : 0);
-                if (g.here > 0) {
-                    const double u = g.all - g.here + left, rest = std::floor(100 * u / (1 + u) + 0.5);   // of the signal without that line
-                    if (rest <= 8) {
-                        A.explained[line] = S(band->other) + " can explain the signal that is not in the fit near " + f1(g.beHere) + " eV.";
-                        continue;
-                    }
-                    p = rest, be = f1(left > g.away ? g.beHere : g.beAway);
-                    A.explained[line] = S(band->other) + " can explain only part of the signal that is not in the fit: " + f0(p) + " % is still missing, near " + be + " eV.";
-                    d = "Without the part that " + S(band->other) + " can explain, " + f0(p) + " % of the signal is not in the fit.\n" + d;
+            // said by the overlap already; only what those lines cannot explain is still missing
+            QVector<QPair<Band, Gap>> there;
+            QVector<double> most;
+            if (r) for (const auto &q : under.value(orb)) {
+                const Gap g = gapOf(*r, comps, q.first);
+                if (g.here > 0 && std::none_of(comps.cbegin(), comps.cend(), [&](const Component &c) { return orbitalOf(c.name, line) == QLatin1String(q.first.other); }))
+                    there << qMakePair(q.first, g), most << q.second;
+            }
+            if (!there.isEmpty()) {
+                double u = there[0].second.all, worst = -1, worstBe = NAN, top = 0, near = NAN;
+                QStringList names;
+                for (int k = 0; k < there.size(); ++k) {
+                    const Gap &g = there[k].second;
+                    const double left = g.here - std::min(g.here, g.own > 0 ? most[k] / g.own : 0);
+                    u += left - g.here, names << there[k].first.other;
+                    if (left > worst) worst = left, worstBe = g.beHere;
+                    if (g.here > top) top = g.here, near = g.beHere;
                 }
+                for (const auto &q : there) {   // the largest piece that lies in none of them
+                    const Gap &g = q.second;
+                    if (g.away > worst && std::none_of(there.cbegin(), there.cend(), [&](const auto &o) { return o.first.b0 - 0.5 <= g.beAway && g.beAway <= o.first.b1 + 2; })) worst = g.away, worstBe = g.beAway;
+                }
+                const S other = join(names);
+                const double rest = std::floor(100 * u / (1 + u) + 0.5);   // of the signal without those lines
+                if (rest <= 8) {
+                    A.explained[line] = other + " can explain the unfitted signal near " + f1(near) + " eV.";
+                    continue;
+                }
+                p = rest, be = f1(worstBe);
+                A.explained[line] = other + " explains only part of the unfitted signal: " + f0(p) + " % still missing, near " + be + " eV.";
+                d = "Apart from " + other + ", " + f0(p) + " % of the signal is not in the fit.\n" + d;
             }
             const bool big = p >= 25;
-            row(orb, big ? N : C, (big ? "Do not use: " : "Check: ") + f0(p) + " % of the signal is not in the fit; too low if that is " + el0(orb) + ".", d, t, p < 100 ? net * p / (100 - p) : 100,
+            row(orb, big ? N : C, (big ? "Do not use: " : "Check: ") + f0(p) + " % of the signal is not in the fit. Too low if that is " + el0(orb) + ".", d, t, p < 100 ? net * p / (100 - p) : 100,
                 f0(p) + " % of the " + orb + " signal is not in the fit.", "refit " + orb + " near " + be + " eV");
             lines[line] << Q{2, C, f0(p) + " % of the signal is not in the fit, near " + be + " eV.", d, t, "signal is missing from the fit of {}"};
             refit << qMakePair(0, f.where + " near " + be + " eV");
@@ -602,8 +717,8 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
             row(orb, C, "Not checked: this line could not be read.", d, t, 1, orb + " could not be checked.", "export " + orb + " again");
             lines[line] << Q{0, C, "Not checked: this line could not be read.", d, t, "no check was possible in {}"};
         } else if (t == "alignment" && f.level != Finding::Note) {
-            row(orb, C, "Check: the fit could not be lined up with the data.", d, t, 1, "The " + orb + " fit could not be lined up with the data.", "export " + orb + " again");
-            lines[line] << Q{1, C, "The fit could not be lined up with the data.", d, t, "fit and data could not be lined up in {}"};
+            row(orb, C, "Check: fit not lined up with the data.", d, t, 1, "The " + orb + " fit could not be lined up with the data.", "export " + orb + " again");
+            lines[line] << Q{1, C, "Fit not lined up with the data.", d, t, "fit and data could not be lined up in {}"};
         } else if (t == "transmission")
             row(orb, C, "Check: not corrected for the analyser transmission.", d, t, 1, orb + " is not corrected for the analyser transmission.", "export " + orb + " again");
         else if (t == "weak") {
@@ -655,7 +770,7 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
     if (lad.found && !sure) {
         QStringList l = lad.hit;
         l.sort();
-        A.notes << "Some peaks in " + join(l) + " lie about " + f1(lad.mean) + " eV apart. Ordinary chemistry often gives equal distances; uneven charging can do it too.";
+        A.notes << "Some peaks in " + join(l) + " lie about " + f1(lad.mean) + " eV apart. Ordinary chemistry or uneven charging.";
     }
     for (const Finding &f : found) if (f.topic == "auger") A.notes << f.what;
     if (sure)
@@ -704,45 +819,46 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
         const double x = at.value(main) / 100 * tot, y = areas[l] / factors[l], nx = lineNoise(smp, main), ny = lineNoise(smp, l);
         const double may = 2 * std::sqrt(nx * nx + ny * ny + 2 * 0.1 * 0.1), off = std::abs(x - y) / ((x + y) / 2);
         const bool same = off <= may;
-        S d = both + " Only " + main + " is in the 100 at.%, so that " + el + " is counted once. Area ÷ factor of " + l + " is " + fixed(y / x, 2) + " times that of " + main + "; ideal is 1"
-            + (may < 1.8 ? ", and counting noise and 10 % for each factor allow " + fixed((2 - may) / (2 + may), 2) + " to " + fixed((2 + may) / (2 - may), 2) : S()) + ".";
+        S d = both + " Only " + main + " is in the 100 at.%. Area ÷ factor of " + l + ": " + fixed(y / x, 2) + " times that of " + main + ", ideal 1"
+            + (may < 1.8 ? " (" + fixed((2 - may) / (2 + may), 2) + " to " + fixed((2 + may) / (2 - may), 2) + " within counting noise and 10 % per factor)" : S()) + ".";
         S why;
         if (same) d += " They agree.";
         else {
             const double bx = lineEnergy(smp, main), by = lineEnergy(smp, l);
-            const S deep = bx > by ? main : l, shallow = bx > by ? l : main;   // deep: slower electrons, weakened more by a layer
+            // a layer weakens the line of the slower electrons more
             const bool differ = (1486.6 - std::min(bx, by)) / (1486.6 - std::max(bx, by)) > 1.2, less = (bx > by) == (x < y);
             why = differ && less ? ", another element's line under " + (x > y ? main : l) + ", or a layer on top." : ", or another element's line under " + (x > y ? main : l) + ".";
             d += " Possible causes: a wrong factor for " + main + " or " + l + (differ && less ? ", another" : ", or another") + S(" element's line under ") + (x > y ? main : l)
-                + (differ && less ? ", or a layer on top, which weakens " + deep + " more than " + shallow : S()) + "."
-                + (!differ ? " A layer on top is no explanation: it weakens both lines about equally." : !less ? " A layer on top is no explanation: it would weaken " + deep + " more than " + shallow + "." : S())
-                + "\nWhat to do: Check the factors of " + main + " and " + l + ", and look for another element's line under " + (x > y ? main : l) + ".";
+                + (differ && less ? S(", or a layer on top.") : S(". A layer on top does not explain it."))
+                + "\nWhat to do: Check the factors of " + main + " and " + l + ". Look for another element's line under " + (x > y ? main : l) + ".";
         }
-        if (good && !mainGood) r.text = "Not counted again: " + el + " is counted from " + main + ", the line in your table. " + l + " has no problem of its own.", r.details = d, r.topic = "quant";
+        if (good && !mainGood) r.text = "Not counted again: " + el + " is counted from " + main + ", the line in your table. " + l + " itself has no problem.", r.details = d, r.topic = "quant";
         else if (good && same) r.text = "Not counted again: " + el + " is counted from " + main + ". The two lines agree.", r.details = d, r.topic = "quant";
-        else if (good) row(l, C, "Check: " + el + " is counted from " + main + ". Possible causes of the difference: a wrong factor" + why, d, "quant");
+        else if (good) row(l, C, "Check: " + el + " is counted from " + main + ". Difference from a wrong factor" + why, d, "quant");
         else r.text += " Not counted: " + el + " is counted from " + main + ".", r.details = notEmpty(r.details, d);
         TotalRow &m = rows[main];
         if (good && same) m.details = notEmpty(m.details, d);
         else if (good) {
             const bool first = m.level == Level::Ok;
             row(main, C, "Check: " + l + " gives " + f1(alone[l]) + " at.%, more than the uncertainties allow.", d, "quant", std::abs(alone[l] - at.value(main)),
-                both.chopped(1) + ": further apart than counting noise and 10 % for each factor allow.", "check the factors of " + main + " and " + l + " and look for another element's line under " + (x > y ? main : l));
+                both.chopped(1) + ": difference larger than counting noise and 10 % per factor.", "check the factors of " + main + " and " + l + " and look for another element's line under " + (x > y ? main : l));
             if (!first) m.text += " " + l + " gives " + f1(alone[l]) + " at.%.";
         }
         double sum = 0;
         for (double v : have) sum += v;
         if (have.value(l) > 0 && have.value(main) > 0 && std::abs(sum - 100) < 1)
-            row(main, C, "Check: your table counts " + el + " twice, from " + main + " and " + l + ".", "Your table has " + main + " and " + l + " in its 100 at.%: its amount of " + el + " is too high and all its others are too low.\nWhat to do: Leave one of the two lines out of your table and scale it to 100 at.% again.",
-                "quant", 0, "Your table counts " + el + " twice, from " + main + " and " + l + ".", "leave one of the two lines out of your table and scale it to 100 at.% again");
+            row(main, C, "Check: your table counts " + el + " twice, from " + main + " and " + l + ".", "Your table has " + main + " and " + l + " in its 100 at.%. " + el + " too high, all others too low.\nWhat to do: Leave one of the two lines out. Scale to 100 at.% again.",
+                "quant", 0, "Your table counts " + el + " twice, from " + main + " and " + l + ".", "leave one of the two lines out of your table, scale to 100 at.% again");
     }
     // lines without a factor cannot be in the percentages
     for (const S &l : rows.keys()) {
         if (alone.contains(l)) continue;
         TotalRow &r = rows[l];
-        const S main = el0(l) + " 2p";
-        if (std::isnan(r.at) && areas.value(l) > 0 && l.endsWith(" 3p") && sigmas().contains(el0(l)) && at.value(main) > 0) {   // fitted under another line, as asked
+        const S main = l == "F KLL" ? S("F 1s") : el0(l) + " 2p";
+        if (std::isnan(r.at) && areas.value(l) > 0 && (l.endsWith(" 3p") || l.endsWith(" LMM") || l.endsWith(" KLL")) && (sigmas().contains(el0(l)) || el0(l) == "F") && at.value(main) > 0) {   // fitted under another line, as asked
             if (r.level == Level::Ok) r.text = "Not in the percentages: " + el0(l) + " is counted from " + main + ".";
+        } else if (std::isnan(r.at) && areas.value(l) > 0 && (l.endsWith(" LMM") || l.endsWith(" KLL"))) {   // an Auger line has no factor to give
+            if (r.level == Level::Ok) r.text = "Not in the percentages: " + el0(l) + " can only be counted from " + main + ".";
         } else if (const S other = lineCounted(at, el0(l)); std::isnan(r.at) && areas.value(l) > 0 && !other.isEmpty()) {
             if (r.level == Level::Ok) r.text = l + " has no sensitivity factor; " + el0(l) + " is counted from " + other + ".";
         } else if (std::isnan(r.at) && areas.value(l) > 0)
@@ -771,12 +887,13 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
             r.level = Level::Change, r.text = "Will change when " + join(others) + (others.size() > 1 ? " are" : " is") + " known.", r.topic = strong.isEmpty() ? S("overlap") : strong[0].topic;
     }
 
+    auto recorded = [&](const Mark &m) { return m.share.isEmpty() && regs.value(m.line) && regs[m.line]->other(m.other); };   // about a 3p line our own fit has: its own text
     // answers
     for (const TotalRow &r : rows) if (r.level >= C && !r.answer.isEmpty()) bad << r;
     std::sort(bad.begin(), bad.end(), worse);
     if (bad.isEmpty()) {
-        A.amounts = {Level::Ok, sv ? S("No problem found.") : S("No problem found in the lines measured. No survey here, so other elements could be missed.")};
-        if (!sv && areas.contains("Li 1s") && !(areas.value("Fe 2p") > 0) && !none.contains("Fe")) A.amounts = {C, "Without a survey, Fe under Li 1s cannot be ruled out."};
+        A.amounts = {Level::Ok, sv ? S("No problem found.") : S("No problem found. No survey: other elements may be missed.")};
+        if (!sv && areas.contains("Li 1s") && !(areas.value("Fe 2p") > 0) && !none.contains("Fe")) A.amounts = {C, "No survey: Fe may lie under Li 1s."};
     } else {
         const TotalRow &w = bad[0];
         A.amounts = {w.level == N && w.effect >= 1 ? N : C, w.answer};
@@ -784,7 +901,7 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
         else if (!namesWrong.isEmpty()) A.amounts.text += " The percentages will change when " + join(namesWrong) + (namesWrong.size() > 1 ? " are" : " is") + " known.";
         else if (w.level == N || w.topic == "unfitted") A.amounts.text += " The other percentages hardly change.";
     }
-    if (sure) A.species = {N, "The sample probably charged unevenly: some peaks may be copies of others."};
+    if (sure) A.species = {N, "Sample probably charged unevenly. Some peaks may be copies of others."};
     else {
         struct P { int rank; S line, phrase; };
         QVector<P> ps;
@@ -804,7 +921,7 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
         ph << extra;
         if (ph.size() > 3) ph = ph.mid(0, 2) << S("more in Details");
         if (ph.isEmpty())
-            for (const Mark &m : marks) if (m.place == "band") { ph << "part of " + m.line + " may be " + m.element; break; }
+            for (const Mark &m : marks) if (m.place == "band") { ph << (recorded(m) ? m.text.chopped(1) : "part of " + m.line + " may be " + m.element); break; }
         A.species = ph.isEmpty() ? Answer{Level::Ok, "No problem found."} : Answer{C, cap(ph.join("; ")) + "."};
     }
 
@@ -857,7 +974,8 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
             else if (!peaks.isEmpty()) steps << "check the peaks marked in " + join(peaks);
             else if (const auto l = of({"empty"}); !l.isEmpty()) steps << "check the components of " + join(l);
             else if (!extra.isEmpty()) steps << "check the marked assignments";
-            else if (band) steps << (measured.contains(band->element) || !sigmas().contains(band->element) ? "fit " + band->other + " in " + band->line + (band->line == "Al 2p" && areas.value(band->element + " 2p") > 0 ? " with its area fixed from " + band->element + " 2p" : S()) : scans({band->element + " 2p"}));
+            else if (band && recorded(*band)) steps << band->todo.left(1).toLower() + band->todo.mid(1).chopped(1);
+            else if (band) steps << (measured.contains(band->element) || !sigmas().contains(band->element) ? "fit " + band->other + " in " + band->line + (band->other.endsWith("LMM") || (band->line == "Al 2p" && areas.value(band->element + " 2p") > 0) ? withWhat(band->other, band->line) : S()) : scans({band->element + " 2p"}));
         }
         A.species.todo = sentence(steps);
     }
@@ -887,6 +1005,16 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
     return A;
 }
 
+int countedLine(const QVector<LineSeen> &lines) {
+    const bool own = std::any_of(lines.cbegin(), lines.cend(), [](const LineSeen &l) { return l.own; });   // the user's own choice
+    const auto better = [](const LineSeen &a, const LineSeen &b) {
+        if (a.level != b.level) return a.level < b.level;
+        return std::abs(a.noise - b.noise) > 1e-9 ? a.noise < b.noise : a.area > b.area;
+    };
+    int best = -1;
+    for (int i = 0; i < lines.size(); ++i) if ((lines[i].own || !own) && (best < 0 || better(lines[i], lines[best]))) best = i;
+    return best;
+}
 QMap<QString, QString> countedLines(const Sample &s, const TableEntry *t) {
     QMap<S, S> out;
     QMap<S, QStringList> lines;
@@ -900,14 +1028,9 @@ QMap<QString, QString> countedLines(const Sample &s, const TableEntry *t) {
     QMap<S, int> rank;
     for (const TotalRow &r : assessWith(plain, TableMatch(), {}).totals) rank[r.line] = r.level == Level::No ? 2 : r.level == Level::Check ? 1 : 0;
     for (auto it = lines.cbegin(); it != lines.cend(); ++it) {
-        QStringList own;   // the user's own choice
-        for (const S &l : it.value()) if (have.value(l) > 0) own << l;
-        QMap<S, double> noise;
-        for (const S &l : it.value()) noise[l] = lineNoise(s, l);
-        S best;
-        for (const S &l : own.isEmpty() ? it.value() : own)
-            if (best.isEmpty() || (rank[l] != rank[best] ? rank[l] < rank[best] : std::abs(noise[l] - noise[best]) > 1e-9 ? noise[l] < noise[best] : areas[l] > areas[best])) best = l;
-        out[it.key()] = best;
+        QVector<LineSeen> seen;
+        for (const S &l : it.value()) seen << LineSeen{l, have.value(l) > 0, rank[l], lineNoise(s, l), areas[l]};
+        out[it.key()] = seen[countedLine(seen)].line;
     }
     return out;
 }

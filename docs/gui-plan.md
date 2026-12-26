@@ -32,5 +32,5 @@ Each mode's own settings sit under its name (e.g. tolerance for "table vs areas"
 - File ▸ Save report… (PDF/text) and Copy result, as in LibreEchem/LibreCycler.
 
 ## Empty state
-Centre: "Open fit files (xlsx or text exports) and, if you have it, the summary table." Buttons that need
+Centre: "Open fit files (xlsx or text exports) and the summary table." Buttons that need
 data are disabled.

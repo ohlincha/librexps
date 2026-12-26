@@ -1,6 +1,6 @@
 <html><body style="font-family: sans-serif">
 <h2>What the marks mean</h2>
-<p>LibreXPS checks an XPS peak fit the way an experienced reader would, and answers two questions per sample:</p>
+<p><i>Check fits</i> examines an existing XPS peak fit and answers two questions per sample. The verdicts of the <i>Fit</i> page are explained in <a href="#fitting">The Fit page</a>.</p>
 <table cellspacing="0" cellpadding="5">
 <tr><td><b>Amounts</b></td><td>Can the at.% be reported?</td></tr>
 <tr><td><b>Species</b></td><td>Can the compounds named in the fit be reported?</td></tr>
@@ -26,8 +26,8 @@ line, only charging is named.</p>
 too: LibreXPS opens the fits and lists the rest. An Origin project cannot be read; open the facility's Excel file with the same fits.</p>
 
 <h3 id="charging"><a name="charging"></a>Differential charging (ladders)</h3>
-<p><b>What it is.</b> XPS knocks electrons out of the sample, so a sample that does not conduct well becomes positively
-charged. The charge slows the outgoing electrons, and every peak appears at a higher binding energy than it should. A
+<p><b>What it is.</b> Photoemission leaves a sample that does not conduct well positively charged. The charge lowers the kinetic
+energy of the photoelectrons, so every peak appears at too high a binding energy. A
 charge neutraliser (flood gun) and a reference peak (usually C 1s at 284.8 eV) correct for this, <i>if the whole
 sample charges by the same amount</i>.</p>
 <p>In battery materials it often does not: the conducting carbon black and the insulating particles, a surface film and the
@@ -120,25 +120,31 @@ them is off.</p>
 before checking; when that is uncertain, the checks of that region rest on an estimate.</p>
 
 <h3 id="reference"><a name="reference"></a>Charge reference</h3>
-<p>Binding energies are only comparable when everyone corrects them to the same reference (usually adventitious C
-C 1s at 284.8 eV). Say which reference you used. When two samples differ only by a shift of every peak, the reference
+<p>Binding energies are only comparable when everyone corrects them to the same reference (usually adventitious carbon, C 1s
+at 284.8 eV). Say which reference you used. When two samples differ only by a shift of every peak, the reference
 differs, not the chemistry.</p>
 
 <h3 id="overlap"><a name="overlap"></a>Overlapping lines</h3>
 <p>Another element has a line inside this region's window (for example Fe 3p under Li 1s). If the fit does not include
 it, its signal is counted as the element of the region.</p>
 <p>For Mn, Fe, Co and Ni (3p) in the Li 1s window, LibreXPS estimates the share from the element's 2p
-line, measured or in the survey: 3p is about 10 % (Mn, Fe, Co, Ni) as strong as 2p by cross-section (Scofield, J. Electron
+line, measured or in the survey: the 3p cross-section is about 10 % of that of 2p (Scofield, J. Electron
 Spectrosc. Relat. Phenom. 8 (1976) 129), and up to 1.5 to 1.8 times more after the greater escape depth of the 3p
 electrons. A thin layer on top of the sample makes the share larger still. F KLL under Ni 2p cannot be estimated this way.</p>
 <p>Cu 3p (75–77 eV) lies beside Al 2p. Its share of the Al 2p signal is estimated in the same way from Cu 2p (up to 2 times
 more after the escape depth). A fit of Al 2p often leaves this signal out: missing signal there is put down to Cu 3p as far as Cu 2p
 allows, and only the rest is reported as missing. Fit Cu 3p in Al 2p, named Cu 3p, with its area fixed from Cu 2p; do
 not add an Al component for it.</p>
+<p>Ni in mixed oxides such as NMC: with Al Kα X-rays, Ni LMM (634–650 eV) lies under Mn 2p, and Mn comes out too high. Its share is estimated from Ni 2p:
+Ni LMM is about 24–56 % as strong, from published spectra of NiO and NMC. To correct it, fit Ni LMM in Mn 2p, named Ni LMM, with the shape measured on
+a Ni oxide without Mn. When the sample also holds F, part of Ni 2p may be F KLL, and the share may be lower. Mn 3p has no Auger line under it. Ni LMM (703–722 eV) and Co LMM (713 eV) also lie under
+Fe 2p; how much they add is not known. With Mg Kα X-rays these overlaps do not occur. Files in .xlsx do not name the X-rays; Al Kα is then assumed.</p>
+<p>Ni 3p (67–71 eV) lies beside Al 2p, and its high-energy side reaches under it. Only that part is counted. Fit Ni 3p in Al 2p, named Ni 3p, with
+its area fixed from Ni 2p. It is too far from Li 1s to matter, unless a peak near 67 eV was named Li.</p>
 
 <h3 id="survey"><a name="survey"></a>Seen in the survey, not measured</h3>
 <p>The survey shows an element (its label, or a clear peak at its energy) that has no measured region. It is missing from
-the percentages, so the others come out too high. The amount given is rough: it could be wrong by a factor of two or more. When the element also has a line under Li 1s (Fe, Mn, Co, Ni) or Al 2p (Cu), the amount is a range, from the same estimate as its share of that signal: the low amount usually goes with the low share ("about 0.6–2.2 at.%. That is enough to explain 20–90 % of the Li 1s signal"). It is always
+the percentages, so the others come out too high. The amount given is rough: it could be wrong by a factor of two or more. When the element also has a line under Li 1s (Fe, Mn, Co, Ni) or Al 2p (Cu), the amount is a range, from the same estimate as its share of that signal: the low amount usually goes with the low share ("about 0.6–2.2 at.%. Enough to explain 20–90 % of the Li 1s signal"). It is always
 calculated with the facility's sensitivity factors, whichever factors are in use. Measure the line named.</p>
 
 <h3 id="table"><a name="table"></a>Table and fit disagree</h3>
@@ -168,6 +174,32 @@ counted once. It is the line in your table of at.%, if it has only one of them; 
 one with less counting noise, then the stronger. The other is shown in brackets, with the at.% the element would have if that line
 were counted instead. When the two differ by more than the counting noise and 10 % for each factor allow, a factor is wrong, another
 element's line lies under one of them, or a layer on top weakens the line at the higher binding energy more.</p>
+<p><b>Al beside Cu.</b> Both Al lines overlap with Cu: Al 2p with Cu 3p, Al 2s with Cu 3s. Quantify has only the areas and does not recognise Cu 3s under Al 2s,
+so it may count Al 2s with the Cu signal in it. The Fit page separates Cu 3p from Al 2p, with the area expected from Cu 2p, and counts Al 2p. Use its at.% for Al when Cu is present.</p>
+
+<h3 id="fitting"><a name="fitting"></a>The Fit page</h3>
+<p>Fit proposes the peaks and the background of each line and fits them. "Proposed" is this model, "From the file" the fit stored in your file, "Edited" your own.
+What stands above an amount asks this of you:</p>
+<table border="0" cellpadding="4">
+<tr><td><b>Can be reported</b></td><td>Report the at.% with its ±. No problem was found.</td></tr>
+<tr><td><b>Report with range</b></td><td>Another background changes the amount, or ± is more than a fifth of it. Report the range given.</td></tr>
+<tr><td><b>Check first</b></td><td>The text names what may be wrong. Look at it, then report.</td></tr>
+<tr><td><b>Do not report</b></td><td>The fit bad, or the choice of background changes the amount too much. Improve the fit or measure again.</td></tr>
+<tr><td><b>Not detected</b></td><td>No signal above three standard deviations. Report the limit, not zero.</td></tr>
+<tr><td><b>Not determined</b></td><td>The scan does not give an amount. The text says why.</td></tr>
+</table>
+<p><b>± and range.</b> ± is one standard deviation: counting noise and the uncertainty of the peak shape. The range covers the backgrounds that were tried, with ±.
+Neither contains the error of the sensitivity factors, often 10 % or more, nor layers and gradients in depth: at.% assumes a homogeneous sample.
+An at.% is a share of the lines measured. An element without a scan is missing from it, and the others are then too high.</p>
+<p><b>K 2p</b> (near 293 and 296 eV) lies in the scan of C 1s but is potassium: its area is left out of C.
+<b>Third peak uncertain</b> or <b>Peak 3 uncertain</b>: the models with two and three peaks describe the data about equally well, so the additional peak is not proven.
+<b>Third peak possible</b>: two peaks suffice, but the noise could hide one of the size given.</p>
+<p><b>Two models.</b> When the data do not decide between two models, choose "Proposed" or "Also possible". All at.% follow the choice, and a line that takes its area from this one (Cu 3p in Al 2p, from Cu 2p) is fitted again. Another line may decide it: the text names it when there is one.</p>
+<p><b>Editing.</b> Add or remove a peak and change its values, then compare the residual. A lower residual alone does not prove another species.</p>
+<p><b>Saving.</b> "Save fit" writes the data, the models, the results and your choice of model. The file opens with the same positions, widths and areas. The ± of a proposed model also contains the choice between similar models; this part is not saved, so ± can be smaller after opening.</p>
+<p><b>What the program cannot know.</b> The names of species are suggestions from binding energies; several compounds can share one. Damage by the X-rays, contamination and the history of the sample are not in the spectrum.
+When about a quarter of the surface is charged and the peaks are drawn out over about 3 eV, the area comes out about 10 % low. Whether a weak tail in C 1s is graphite may stay undecided.</p>
+<p>On the command line: <code>librexps-cli --fit FILE</code>.</p>
 
 <h3 id="species"><a name="species"></a>Species: what each component most likely is</h3>
 <p><b>What the program does.</b> Every element in a compound has its own binding energy, set by its chemical
@@ -207,4 +239,5 @@ compound, and one inside may not be.</li>
 <li><b>Only what is in the library.</b> A compound that is not listed cannot be suggested. The analyst's names are
 never changed or hidden: the column sits next to them.</li>
 </ul>
+<p><b>Command line.</b> Everything in this window also has a command: <code>librexps-cli --remote help</code> lists them.</p>
 </body></html>

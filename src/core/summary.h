@@ -25,6 +25,11 @@ QMap<QString, double> tableAt(const TableEntry &t);              // at.% per lin
 // An element measured with two lines that both have a factor is in the 100 at.% once. element -> the line that counts, only
 // for such elements: the one in the user's table, else the one reported best, with the smaller noise, the stronger (assess.cpp)
 QMap<QString, QString> countedLines(const Sample &s, const TableEntry *t = nullptr);
+// The rule itself, for Quantify and for the Fit page: which of the lines of one element counts (index, -1: none). How good a line is
+// (level: 0 the best) is judged by who asks; noise is lineNoise()
+struct LineSeen { QString line; bool own = false; int level = 0; double noise = NAN, area = 0; };   // own: the one in the user's table
+int countedLine(const QVector<LineSeen> &lines);
+double lineNoise(const Sample &s, const QString &line);   // counting noise of a line's area, relative to it (one standard deviation)
 bool isCounted(const QMap<QString, QString> &counted, const QString &line);
 // at.% from areas ÷ the factors in use; the counted lines add to 100, the others are on the same scale
 QMap<QString, double> quantify(const QMap<QString, double> &areas, const QMap<QString, QString> &counted = {});
@@ -36,9 +41,19 @@ const QMap<QString, double> &publishedRsf();
 // the facility's spectrometer (Kratos AXIS): the published library, which its own analyses reproduce within 1.5 %, plus the
 // lines the library lacks, back-calculated from the facility's analyses (docs/rsf.md)
 const QMap<QString, double> &facilityRsf();
+QString &rsfName();                                   // what the set in use is called
 QMap<QString, double> &rsf();                         // the table in use (the facility's unless replaced)
 bool loadRsf(const QString &path, QString *error);    // CSV line,rsf[,...] into the table in use
 bool readRsf(const QString &path, QMap<QString, double> *out, QString *error);   // the same, into *out only
+// The scan of its own of each line that was found there. A peak of that line in another scan (K 2p beside C 1s) is the same signal: it is counted once, in its own scan
+class OwnScans {
+public:
+    explicit OwnScans(const Sample &s);
+    bool elsewhere(const Region &r, const Component &c) const;
+private:
+    struct Range { double lo = std::numeric_limits<double>::infinity(), hi = -std::numeric_limits<double>::infinity(); bool found = false; };
+    QMap<QString, Range> own;
+};
 QMap<QString, double> lineAreas(const Sample &s, bool transmission = true);
 struct RsfEstimate { QString line; double mean, sd; int n; double published; };
 QVector<RsfEstimate> estimateRsf(const QVector<QPair<Sample, TableEntry>> &data, const QString &ref = QStringLiteral("F 1s"));

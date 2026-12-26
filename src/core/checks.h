@@ -26,5 +26,16 @@ struct Ladder {   // equal spacings that recur in three or more lines
 Ladder ladderTest(const QMap<QString, QVector<Component>> &fit);
 QString spaced(const QString &name);   // 'K2p', 'K2p3/2', 'K 2p3/2' -> 'K 2p', 'K 2p 3/2'
 QString orbitalOf(const QString &comp, const QString &region);   // 'K 2p 3/2' in a C 1s window -> K 2p
+QString xrays(const QVector<Region> &regions);   // "Al", "Mg" (Auger lines then lie 233 eV lower), "other", or empty when no file says it
+
+// constants of the overlapping lines, the same for the checks and for the fits
+// photoionisation cross-sections at 1487 eV (C 1s = 1): J. H. Scofield, J. Electron Spectrosc. Relat. Phenom. 8 (1976)
+// 129-137, Table 2, p1/2 + p3/2; and the binding energies (eV) used for the electrons' escape depth
+struct Sigma {
+    double s2, s3, e2, e3;
+    double low() const { return s3 / s2; }   // 3p relative to 2p: cross-sections alone, and with the greater escape depth
+    double high() const { return low() * std::pow((1486.6 - e3) / (1486.6 - e2), 0.75); }
+};
+const QMap<QString, Sigma> &sigmas();
 
 }  // namespace xps

@@ -169,6 +169,15 @@ def texts(results):
     return {os.path.basename(t): [" ".join(f[:3]) for f in out] for t, out in results}
 
 
+class Doublets(unittest.TestCase):
+    def test_table(self):   # the two lines of one species are a pair, at the distances and ratios of the table
+        for line, be, split, ratio in (("Cl 2p", 198.6, 1.6, 0.5), ("Ca 2p", 347.3, 3.5, 0.5), ("Zn 2p", 1022.0, 23.0, 0.5),
+                                       ("Br 3d", 68.7, 1.04, 0.667), ("I 3d", 619.0, 11.5, 0.667)):
+            comps = [{"name": f"{line} 1", "centre": be, "area": 100.0}, {"name": f"{line} 2", "centre": be + split, "area": 100.0 * ratio}]
+            pairs, lone = x.doublets(comps, line)[line]
+            self.assertEqual((len(pairs), len(lone)), (1, 0), line)
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -221,7 +230,7 @@ class RegionChecks(Base):
         good = {"P 2p 3/2": (133.4, 1.1, 2000), "P 2p 1/2": (134.24, 1.1, 1000)}
         bad = {"P 2p 3/2": (133.4, 1.1, 2000), "P 2p 1/2": (134.8, 1.1, 2000)}
         self.lacks(self.run_xlsx({"P 2p": spectrum(128, 140, good)})["s.xlsx"], "doublet")
-        self.has(self.run_xlsx({"P 2p": spectrum(128, 140, bad)}, "b.xlsx")["b.xlsx"], "doublet", "expected 0.84")
+        self.has(self.run_xlsx({"P 2p": spectrum(128, 140, bad)}, "b.xlsx")["b.xlsx"], "splitting", "expected 0.84")
 
     def test_d_doublet_pairs_5_2_with_3_2(self):
         p = {"Nb 3d 5/2 1": (207.5, 1.0, 3000), "Nb 3d 3/2 1": (210.28, 1.0, 2000),
@@ -277,7 +286,7 @@ class Charging(Base):
         write_xlsx(self.path("a.xlsx"), a)
         write_xlsx(self.path("b.xlsx"), b)
         f = texts(x.run([self.path("a.xlsx"), self.path("b.xlsx")]))["Across files"]
-        self.has(f, "rigid shift", "610.5")
+        self.has(f, "Rigid shift", "610.5")
 
 
 class ReviewFixes(Base):
@@ -352,6 +361,13 @@ class TextExport(Base):
         self.has(texts([("T", f)])["T"], "probably Na KLL (Auger), not O")
         self.lacks(texts([("T", f)])["T"], "is not fitted (at")
         self.assertEqual(next(r for r in f.assessment["totals"] if r["line"] == "O 1s")["level"], "ok")
+        for p in (a, b):   # with Mg Kα there is no Na KLL here
+            with open(p) as g:
+                lines = g.read().splitlines()
+            with open(p, "w") as g:
+                g.write("\n".join(lines[:4] + ["\t".join([f"{float(l.split(chr(9))[0]) - 233:.6f}", *l.split("\t")[1:]]) for l in lines[4:]]) + "\n")
+        f = next(f for p, f in x.run([a, b]) if p.endswith("T"))
+        self.lacks(texts([("T", f)])["T"], "Na KLL")
 
     def test_small_unfitted_peak_changes_little(self):
         a = self.write("T", "O 1s", {"O 1s A": (529.5, 1.6, 30000)}, 2.5)
@@ -369,12 +385,12 @@ class TextExport(Base):
             f.write(b"CPYUA 4.3811 184\n")
         q = subprocess.run([CLI, "--table", p], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(q.returncode, 1)
-        self.assertIn("fit.opju: an Origin project, not read", q.stderr)
+        self.assertIn("fit.opju: Origin project, not read", q.stderr)
 
     def test_regions_corrected_differently(self):
         a = self.write("T", "C 1s", {"C 1s A": (282.3, 1.2, 3000)}, 2.5)
         b = self.write("T", "O 1s", {"O 1s A": (528.0, 1.4, 5000)}, 3.0)
-        self.has(texts(x.run([a, b]))["T"], "different amounts")
+        self.has(texts(x.run([a, b]))["T"], "corrected differently")
 
     def test_unfitted_region_with_a_peak(self):
         a = self.write("T", "C 1s", {"C 1s A": (282.3, 1.2, 3000)}, 2.5)
@@ -382,8 +398,8 @@ class TextExport(Base):
         b = self.path("T_Nb3d")
         write_text(b, "Nb 3d", be, spec, bg, {}, 0, sweeps=10)
         f = texts(x.run([a, b]))["T"]
-        self.has(f, "Measured but not fitted", " 201.")
-        self.lacks(f, "different amounts")
+        self.has(f, "Not fitted, but a peak", " 201.")
+        self.lacks(f, "corrected differently")
 
     def test_weak_signal(self):
         true = {"Nb 3d 5/2": (205.5, 1.2, 20), "Nb 3d 3/2": (208.28, 1.2, 13)}
@@ -427,13 +443,13 @@ class SummaryTable(Base):
         write_text(self.path("X_P1_C1s"), "C 1s", be, spec, bg, comps, 2.2, sweeps=10)
         write_summary(self.path("t.xlsx"), {"P1": {"lines": [("C 1s", 284.8, 50.0, "C-C")], "shift": 2.42}})
         f = texts(x.run([self.path("t.xlsx"), self.path("X_P1_C1s")]))["X_P1"]
-        self.has(f, "BE shift of +2.42", "+2.20")
+        self.has(f, "BE shift: +2.42", "+2.20")
 
     def test_species_without_its_element(self):
         f1s = {"F 1s": spectrum(680, 692, {"F 1s A": (684.6, 1.8, 2000)})}
         f = self.sample([("C 1s", 284.5, 60.0, "C-C"), (None, 286.3, 23.0, "C-O"), (None, 288.6, 12.0, "COO"),
                          ("F 1s", 684.6, 5.0, "CaF2"), ("Ca 2p 3/2", "not detected", None, None)], extra_regions=f1s)
-        self.has(f, "CaF2 is named", "no fitted Ca signal")
+        self.has(f, "CaF2 named", "no fitted Ca signal")
 
     def test_stoichiometry_lif(self):
         reg = {"F 1s": spectrum(680, 692, {"F 1s A": (685.0, 1.8, 2000)}), "Li 1s": spectrum(50, 62, {"Li 1s A": (56.0, 1.6, 300)})}
@@ -470,7 +486,7 @@ class ReviewFixes(Base):
         write_text(p, "C 1s", be, spec, bg, {"C 1s A": [5.0] * len(be)}, 0, sweeps=10)
         r = x.load_text(p)
         self.assertIsNone(r.correction)
-        self.has(texts(x.run([p]))["T"], "could not be lined up")
+        self.has(texts(x.run([p]))["T"], "not lined up")
 
     def test_3_points_outside_the_moved_fit_are_masked(self):
         p = self.text("T_C1s", "C 1s", {"C 1s A": (284.0, 1.2, 3000)}, 2.5)
@@ -543,7 +559,7 @@ class ReviewFixes(Base):
 
     def test_11_doublet_partner_missing_and_used_once(self):
         f = self.run_xlsx({"P 2p": spectrum(128, 140, {"P 2p 3/2": (133.4, 1.1, 2000)})})["s.xlsx"]
-        self.has(f, "no spin-orbit partner")
+        self.has(f, "without spin-orbit partner")
         comps = [{"name": "P 2p 3/2 A", "centre": 133.4, "area": 200}, {"name": "P 2p 3/2 B", "centre": 133.5, "area": 200},
                  {"name": "P 2p 1/2 A", "centre": 134.24, "area": 100}]
         pairs, lone = x.doublets(comps, "P 2p")["P 2p"]
@@ -659,7 +675,7 @@ class SecondReviewFixes(Base):
 
     def test_7_unnamed_doublet_with_bad_ratio_is_checked(self):
         p = {"Ti 2p A": (458.8, 1.2, 1000), "Ti 2p B": (464.5, 1.2, 1500)}
-        self.has(self.run_xlsx({"Ti 2p": spectrum(452, 472, p)})["s.xlsx"], "doublet", "area ratio")
+        self.has(self.run_xlsx({"Ti 2p": spectrum(452, 472, p)})["s.xlsx"], "splitting", "area ratio")
 
     def test_8_summary_samples_match_whole_names(self):
         self.assertTrue(x.matches("A@B", "/d/X_A_B.xlsx"))
@@ -682,7 +698,7 @@ class SecondReviewFixes(Base):
         write_text(self.path("T_Nb3d"), "Nb 3d", be, spec, bg, {}, 0, sweeps=10)
         body = open(self.path("T_Nb3d")).read().replace("Dwell Time (s)\t1.0", "Dwell Time (s)\tnan")
         open(self.path("T_Nb3d"), "w").write(body)
-        self.has(texts(x.run([self.path("T_C1s"), self.path("T_Nb3d")]))["T"], "Measured but not fitted", " 201.")
+        self.has(texts(x.run([self.path("T_C1s"), self.path("T_Nb3d")]))["T"], "Not fitted, but a peak", " 201.")
 
     def test_11_padded_header_and_unfitted_sheet(self):
         wb = openpyxl.Workbook()
@@ -693,7 +709,7 @@ class SecondReviewFixes(Base):
         for i in range(len(be)):
             ws.append([be[i], spec[i], bg[i]])
         wb.save(self.path("u.xlsx"))
-        self.has(texts(x.run([self.path("u.xlsx")]))["u.xlsx"], "Measured but not fitted")
+        self.has(texts(x.run([self.path("u.xlsx")]))["u.xlsx"], "Not fitted, but a peak")
 
     def test_12_orbitals_in_other_windows_and_second_scans(self):
         self.assertEqual(x.orbital("Fe 3p A", "Li 1s"), "Fe 3p")
@@ -954,14 +970,14 @@ class TwoLines(Base):
         self.assertEqual((k["level"], s["level"], a["amounts"]["level"]), ("check", "check", "check"))
         self.assertIn("more than the uncertainties allow", k["text"])
         self.assertIn("look for another element's line under K 2s", a["amounts"]["todo"])
-        self.assertIn("it weakens both lines about equally", s["details"])
+        self.assertIn("A layer on top does not explain it", s["details"])
 
     def test_a_layer_on_top(self):
         a = self.ask(self.regions({"C 1s": 40.0, "O 1s": 30.0, "Cu 2p": 10.0, "Cu 3p": 20.0}))
         self.assertIn("or a layer on top.", a["rows"]["Cu 3p"]["text"])
-        self.assertIn("a layer on top, which weakens Cu 2p more than Cu 3p", a["rows"]["Cu 3p"]["details"])
+        self.assertIn("a layer on top.", a["rows"]["Cu 3p"]["details"])
         a = self.ask(self.regions({"C 1s": 40.0, "O 1s": 30.0, "Cu 2p": 20.0, "Cu 3p": 10.0}))
-        self.assertIn("it would weaken Cu 2p more than Cu 3p", a["rows"]["Cu 3p"]["details"])
+        self.assertIn("A layer on top does not explain it", a["rows"]["Cu 3p"]["details"])
 
     def test_the_marked_line_does_not_count(self):
         r = self.regions({"C 1s": 50.0, "O 1s": 30.0, "K 2s": 20.0})
@@ -995,7 +1011,7 @@ class TwoLines(Base):
 
     def test_compounds_count_the_element_once(self):
         self.ask(self.regions({"F 1s": 60.0, "O 1s": 10.0, "Al 2p": 20.0, "Al 2s": 20.0}, labels={"F 1s": "AlF3", "Al 2p": "AlF3", "Al 2s": "AlF3"}))
-        self.assertNotIn("in the components labelled", self.found)
+        self.assertNotIn(", expected ", self.found)
 
 
 class Answers(Base):
@@ -1046,26 +1062,25 @@ class Answers(Base):
         self.assertIn("No survey", a["amounts"]["text"])
         self.assertIn("Not checked: other elements (no survey)", a["checked"])
         b = self.ask({**self.clean(), "Li 1s": spectrum(48, 62, {"Li 1s A": (55.0, 1.5, 300)})}, name="li.xlsx")
-        self.assertEqual(b["amounts"], {"level": "check", "text": "Without a survey, Fe under Li 1s cannot be ruled out.", "todo": "Measure a survey too."})
+        self.assertEqual(b["amounts"], {"level": "check", "text": "No survey: Fe may lie under Li 1s.", "todo": "Measure a survey too."})
 
     def test_a_possible_ladder_marks_nothing(self):
         """equal distances in ordinary chemistry: one sentence in the details, no mark, no word in the answers"""
         reg = {k: self.ladder(k, c, rungs=2, h=h) for k, c, h in (("C 1s", 284.8, 3000), ("O 1s", 531.0, 5000), ("F 1s", 685.0, 6000))}
         a = self.ask(reg, survey(self.COMMON, ["C 1s", "O 1s", "F 1s"]))
         self.assertEqual((a["species"], a["marks"]), ({"level": "ok", "text": "No problem found.", "todo": ""}, []))
-        self.assertEqual(a["notes"], ["Some peaks in C 1s, F 1s and O 1s lie about 1.7 eV apart. Ordinary chemistry often gives equal distances; "
-                                      "uneven charging can do it too."])
+        self.assertEqual(a["notes"], ["Some peaks in C 1s, F 1s and O 1s lie about 1.7 eV apart. Ordinary chemistry or uneven charging."])
         self.assertEqual(self.ask(self.laddered(), survey(self.COMMON, ["C 1s"]))["notes"], [])   # detected: marks, no note
 
     def test_ladder_with_fe_in_the_survey(self):
         a = self.ask(self.laddered(), survey(self.COMMON + self.FE + [(55.5, 3.0, 400)], ["C 1s", "Fe traces + Cu LMM"], steps=[(709, 300)]))
         self.assertEqual((a["amounts"]["level"], a["species"]["level"]), ("no", "no"))
         self.assertIn("Fe is probably present and overlaps Li 1s", a["amounts"]["text"])
-        self.assertEqual(a["species"]["text"], "The sample probably charged unevenly: some peaks may be copies of others.")
+        self.assertEqual(a["species"]["text"], "Sample probably charged unevenly. Some peaks may be copies of others.")
         self.assertEqual((a["amounts"]["todo"], a["species"]["todo"]), ("Add an Fe 2p scan.", "Measure with the charge neutraliser on."))
         band, = self.marks(a, "band")
         self.assertEqual((band["line"], band["from"], band["to"], band["element"]), ("Li 1s", 53, 56, "Fe"))
-        self.assertIn("Scofield", band["details"])
+        self.assertIn("Fe 3p is 10–16 % as strong as Fe 2p", band["details"])
         self.assertTrue(band["text"].startswith("Fe 3p falls here: "))
         self.assertEqual((band["other"], band["basis"].split(".")[0]), ("Fe 3p", "Estimated from Fe 2p in the survey"))
         self.assertIn(band["share"], band["text"])
@@ -1073,7 +1088,7 @@ class Answers(Base):
         self.assertNotRegex(xa.report_text(a) + str(a), r"(?i)\b(iron|lithium|fluorine|nickel|cobalt|manganese)\b")   # symbols, not names
         b = next(m for m in self.marks(a, "component", "Li 1s") if m["component"] == "Li 1s B")
         self.assertEqual((b["text"], b["partner"], b["distance"]), ("May be A, shifted 1.7 eV by charging.", "Li 1s A", 1.7))
-        self.assertIn("The distance between the rungs is about 1.7 eV", b["details"])
+        self.assertIn("Rungs about 1.7 eV", b["details"])
         self.assertTrue(self.row(a, "Li 1s")["text"].startswith("Do not use: "))
         self.assertTrue(self.row(a, "Fe 2p")["text"].startswith("Not measured: seen in the survey"))
         self.assertEqual(self.row(a, "C 1s")["text"], "Will change when Li and Fe are known.")
@@ -1137,7 +1152,7 @@ class Answers(Base):
             self.assertAlmostEqual(fe * q["times"][k] / li, q["shares"][k], 6)     # the Fe atoms give that share
         lo, hi = (f"{v:.1f}" for v in a["corrected"]["Fe 2p"])
         share = "–".join(f"{100 * v:.0f}" for v in q["shares"])
-        self.assertEqual(self.row(a, "Fe 2p")["text"], f"Not measured: seen in the survey, about {lo}–{hi} at.%. That is enough to explain {share} % of the Li 1s signal.")
+        self.assertEqual(self.row(a, "Fe 2p")["text"], f"Not measured: seen in the survey, about {lo}–{hi} at.%. Enough to explain {share} % of the Li 1s signal.")
         self.assertIn(f"about {share} % of the Li 1s signal may be Fe", self.row(a, "Li 1s")["text"])   # the same share in both rows
         b = self.ask(self.clean(), survey(self.COMMON), name="none.xlsx")
         self.assertEqual((b["corrected_for"], b["corrected"]), ([], {}))
@@ -1175,7 +1190,7 @@ class Answers(Base):
             self.assertAlmostEqual(end["Al 2p"] / end["Cu 2p"] * self.row(a, "Cu 2p")["at"] / al, q["whole"] * (1 - q["shares"][k]), 6)
         lo, hi = sorted(a["corrected"]["Al 2p"])
         f = "{:.0f}" if hi >= 9.95 else "{:.1f}"
-        said = f"With Cu 3p taken out and all other signal counted as Al, Al is about {f.format(lo)}–{f.format(hi)} at.%."
+        said = f"Without Cu 3p, Al is about {f.format(lo)}–{f.format(hi)} at.% (all other signal counted as Al)."
         self.assertIn(said, band["basis"])
         self.assertIn(said, self.row(a, "Al 2p")["details"])
 
@@ -1195,7 +1210,7 @@ class Answers(Base):
         a = self.ask({**reg, "Al 2p (2)": spectrum(66, 86, big, {"Al 2p A": big["Al 2p A"]})}, survey(self.COMMON))
         self.assertEqual(self.marks(a, "line", "Al 2p"), [])
         self.assertRegex(self.marks(a, "line", "Al 2p (2)")[0]["text"], "is not in the fit, near 7[67]")
-        self.assertIn("can explain only part", a["explained"]["Al 2p (2)"])
+        self.assertIn("explains only part", a["explained"]["Al 2p (2)"])
         half = spectrum(925, 945, {"Cu 2p 3/2 A": (932.7, 2.0, 6000)})   # 2p3/2 alone: two thirds of the line
         b = self.ask({**reg, "Cu 2p": half}, survey(self.COMMON), name="b.xlsx")
         self.assertEqual(self.marks(a, "band")[0]["share"], self.marks(b, "band")[0]["share"])
@@ -1209,7 +1224,7 @@ class Answers(Base):
             self.assertAlmostEqual(sum(v[k] for v in a["corrected"].values()), 100, 6)
         al, q = self.row(a, "Al 2p")["at"], a["corrected_for"][1]
         lo, hi = sorted(100 * v / (100 - al + v) for v in (al * q["whole"] * (1 - t) for t in q["shares"]))
-        self.assertIn(f"Al is about {lo:.1f}–{hi:.1f} at.%." if hi < 9.95 else f"Al is about {lo:.0f}–{hi:.0f} at.%.", self.marks(a, "band", "Al 2p")[0]["basis"])
+        self.assertIn(f"Al is about {lo:.1f}–{hi:.1f} at.%" if hi < 9.95 else f"Al is about {lo:.0f}–{hi:.0f} at.%", self.marks(a, "band", "Al 2p")[0]["basis"])
 
     def test_cu3p_keeps_a_misfit_of_its_own(self):
         reg = self.al_cu(6000, tail=1000)
@@ -1227,18 +1242,204 @@ class Answers(Base):
     def test_al2p_without_cu(self):   # the same missing signal is Al that was not fitted, as before
         a = self.ask(self.al_cu(0, tail=1000), survey(self.COMMON))
         self.assertEqual(self.marks(a, "band"), [])
-        self.assertRegex(self.row(a, "Al 2p")["text"], r"^Do not use: 4\d % of the signal is not in the fit; too low if that is Al\.$")
+        self.assertRegex(self.row(a, "Al 2p")["text"], r"^Do not use: 4\d % of the signal is not in the fit. Too low if that is Al\.$")
         self.assertRegex(a["amounts"]["todo"], r"^Refit Al 2p near 7[67]\.\d eV\.$")
 
     def test_trace_cu_under_al2p(self):   # Cu 3p under 5 % of the signal: no warning
         a = self.ask(self.al_cu(230), survey(self.COMMON))
         self.assertEqual((self.marks(a, "band"), a["corrected"], a["amounts"]["level"]), ([], {}, "ok"), a["amounts"])
         b = self.ask(self.al_cu(230, tail=1000), survey(self.COMMON), name="b.xlsx")   # and it explains no missing signal
-        self.assertRegex(self.row(b, "Al 2p")["text"], "too low if that is Al")
+        self.assertRegex(self.row(b, "Al 2p")["text"], "Too low if that is Al")
         c = self.ask(self.al_cu(0), survey(self.COMMON + [(74.4, 2, 1500), (932.7, 3, 9000), (952.5, 3, 4500)]), name="c.xlsx")   # Cu 2p only in the survey
         band, = self.marks(c, "band")
         self.assertEqual(band["todo"], "Measure Cu 2p, then fit Cu 3p in Al 2p with its area fixed from Cu 2p.")
         self.assertIn(" of the Al 2p signal.", self.row(c, "Cu 2p")["text"])
+
+    NI = {"Ni 2p 3/2 A": (854.9, 3.0, 3000), "Ni 2p 3/2 sat": (861.2, 4.5, 1200), "Ni 2p 1/2 A": (872.5, 3.0, 1500), "Ni 2p 1/2 sat": (878.5, 5.0, 600)}
+    LMM = {"Ni LMM A": (637.3, 4.0, 370), "Ni LMM B": (640.7, 6.4, 470), "Ni LMM C": (644.5, 8.0, 620)}
+    MN = {"Mn 2p 3/2 A": (642.2, 3.0, 2000), "Mn 2p 1/2 A": (653.9, 3.0, 1000)}
+
+    def nmc(self, ni=1.0, mn=True, comp=False, f=False, scale=1.0):
+        """a mixed Ni-Mn-Co oxide: Mn 2p with Ni LMM under it; comp: the fit has a component for it"""
+        lmm = {k: (c, w, max(h * ni, 1e-6)) for k, (c, w, h) in self.LMM.items()}
+        reg = {k: v for k, v in self.clean().items() if f or k != "F 1s"}
+        if mn:
+            reg["Mn 2p"] = spectrum(628, 664, {**self.MN, **lmm}, {**self.MN, **(lmm if comp else {})})
+        if ni:
+            reg["Ni 2p"] = spectrum(845, 890, {k: (c, w, h * ni * scale) for k, (c, w, h) in self.NI.items()})
+        return reg
+
+    PLAIN = [(284.8, 2.5, 3000), (531.0, 2.5, 5000)]
+
+    def test_ni_lmm_under_mn2p(self):
+        a = self.ask(self.nmc(), survey(self.PLAIN))
+        band, = self.marks(a, "band")
+        self.assertEqual((band["line"], band["other"], band["from"], band["to"], band["element"]), ("Mn 2p", "Ni LMM", 634, 650, "Ni"))
+        self.assertRegex(band["share"], r"^about \d0(–\d0 %| % or more)$")
+        self.assertEqual(self.row(a, "Mn 2p")["text"], f"Do not use: {band['share']} of the Mn 2p signal may be Ni.")
+        fix = "Fit Ni LMM in Mn 2p with its shape from a Ni oxide without Mn."
+        self.assertEqual((band["todo"], a["amounts"]["todo"], a["species"]["todo"]), (fix, fix, fix))
+        self.assertNotIn("too low", str(a))   # the hump the fit leaves out is Ni LMM, not missing Mn
+        self.assertIn("Without Ni LMM, Mn is ", band["basis"])
+        self.assertIn("Place for Al Kα X-rays; source not given in the file.", band["details"])
+        ni = sum(w * h for _, w, h in self.NI.values())
+        q, = a["corrected_for"]
+        whole = sum(w * h for _, w, h in self.MN.values()) * q["whole"]
+        self.assertEqual([round(10 * v) for v in q["shares"]], [math.floor(10 * 0.24 * ni / whole), min(10, math.ceil(10 * 0.56 * ni / whole))])
+        true = sum(w * h for _, w, h in self.LMM.values()) / whole
+        self.assertTrue(q["shares"][0] <= true <= q["shares"][1], (q, true))
+        for k in (0, 1):
+            self.assertAlmostEqual(sum(v[k] for v in a["corrected"].values()), 100, 6)
+
+    def test_ni_lmm_only_when_it_can_matter(self):
+        for name, reg in (("no Ni", self.nmc(ni=0)), ("no Mn", self.nmc(mn=False)), ("in the fit", self.nmc(comp=True)), ("trace", self.nmc(ni=0.02))):
+            a = self.ask(reg, survey(self.PLAIN), name=name + ".xlsx")
+            self.assertEqual((self.marks(a, "band"), a["corrected"], a["amounts"]["level"]), ([], {}, "ok"), (name, a["amounts"]))
+        c = self.ask(self.nmc(comp=True), survey(self.PLAIN), name="c.xlsx")
+        self.assertEqual(self.row(c, "Ni LMM")["text"], "Not in the percentages: Ni is counted from Ni 2p.")
+        self.lacks(self.run_xlsx(self.nmc(comp=True)).get("s.xlsx", []), "Ni LMM")
+        self.has(self.run_xlsx(self.nmc())["s.xlsx"], "Ni LMM", "lies under Mn 2p")
+
+    def test_ni_lmm_with_f_and_half_a_doublet(self):
+        a = self.ask(self.nmc(f=True), survey(self.COMMON))   # F KLL may be counted as Ni 2p
+        band = self.marks(a, "band", "Mn 2p")[0]
+        self.assertRegex(band["share"], "^up to ")
+        self.assertIn("Ni 2p may contain F KLL", band["basis"])
+        self.assertTrue(self.marks(a, "band", "Ni 2p"))
+        self.assertEqual(a["corrected"], {})   # the amount of Ni is open too
+        whole, reg = self.ask(self.nmc(), survey(self.PLAIN), name="w.xlsx"), self.nmc()
+        reg["Ni 2p"] = spectrum(845, 868, {k: v for k, v in self.NI.items() if "3/2" in k})
+        half = self.ask(reg, survey(self.PLAIN), name="h.xlsx")
+        self.assertEqual(self.marks(whole, "band")[0]["share"], self.marks(half, "band")[0]["share"])
+        self.assertIn("one peak of the doublet", self.marks(half, "band")[0]["basis"])
+        for k in (0, 1):   # the completed Ni counts in the corrected composition
+            self.assertAlmostEqual(*(q["corrected"]["Mn 2p"][k] / q["corrected"]["Ni 2p"][k] for q in (whole, half)), delta=0.01)
+
+    def test_ni_only_in_the_survey(self):
+        peaks = self.PLAIN + [(642.2, 4, 2000), (653.9, 4, 1000), (642.0, 10, 1500), (854.9, 4, 3000), (861.2, 5, 1200), (872.5, 4, 1500)]
+        a = self.ask({k: v for k, v in self.nmc().items() if k != "Ni 2p"}, survey(peaks, ["Ni 2p"]))
+        band, = self.marks(a, "band")
+        self.assertEqual(band["todo"], "Measure Ni 2p, then fit Ni LMM in Mn 2p with its shape from a Ni oxide without Mn.")
+        self.assertIn("Add a", a["amounts"]["todo"])
+        self.assertIn(" of the Mn 2p signal.", self.row(a, "Ni 2p")["text"])
+        reg = {**self.clean(), "Mn 2p": spectrum(628, 664, self.MN)}
+        b = self.ask(reg, survey(self.PLAIN, ["Ni 2p"]), name="label.xlsx")   # labelled, not clear
+        self.assertEqual(self.row(b, "Mn 2p")["text"], "Check: an unknown share of the Mn 2p signal may be Ni.")
+
+    def xray(self, shift):
+        """the text exports of a mixed Ni-Mn-Co oxide; shift: what is taken off Al Kα"""
+        out = []
+        for n, (be, spec, bg, comps) in self.nmc().items():
+            p = self.path(f"N_{n.replace(' ', '')}")
+            write_text(p, n, be, spec, bg, {k: [v - b for v, b in zip(c, bg)] if c[0] >= BG else c for k, c in comps.items()}, sweeps=1)
+            if shift:
+                with open(p) as f:
+                    lines = f.read().splitlines()
+                with open(p, "w") as f:
+                    f.write("\n".join(lines[:4] + ["\t".join([f"{float(l.split(chr(9))[0]) - shift:.6f}", *l.split("\t")[1:]]) for l in lines[4:]]) + "\n")
+            out.append(p)
+        return next(f for p, f in x.run(out) if p.endswith("N"))
+
+    def test_xray_source(self):
+        al, mg, ag = self.xray(0), self.xray(233.0), self.xray(-1497.7)
+        band, = self.marks(al.assessment, "band")
+        self.assertEqual(band["other"], "Ni LMM")
+        self.assertNotIn("which X-rays", band["details"])   # the file says it
+        for a in (mg, ag):   # the Auger lines are elsewhere
+            self.assertEqual(self.marks(a.assessment, "band"), [])
+            self.lacks(texts([("N", a)])["N"], "Ni LMM")
+
+    def test_ni3p_beside_al2p(self):
+        al = {"Al 2p A": (74.2, 1.6, 600)}
+        ni3p = {"m": (67.6, 3.0, 1000), "s": (70.4, 5.3, 350)}
+        reg = {**self.nmc(mn=False), "Al 2p": spectrum(62, 82, {**al, **ni3p}, al)}
+        a = self.ask(reg, survey(self.PLAIN))
+        band, = self.marks(a, "band")
+        self.assertEqual((band["line"], band["other"], band["from"], band["to"]), ("Al 2p", "Ni 3p", 67, 71))
+        self.assertRegex(self.row(a, "Al 2p")["text"], r"^(Check|Do not use): up to about \d0 % of the Al 2p signal may be Ni\.$")
+        self.assertEqual(band["todo"], "Fit Ni 3p in Al 2p with its area fixed from Ni 2p.")
+        self.assertNotIn("too low", str(a))   # Ni 3p outside the fit is not missing Al
+        for name, r in (("fit", {**reg, "Al 2p": spectrum(62, 82, {**al, **ni3p}, {**al, "Ni 3p A": ni3p["m"], "Ni 3p sat": ni3p["s"]})}),
+                        ("much Al", {**reg, "Al 2p": spectrum(62, 82, {"Al 2p A": (74.2, 1.6, 20000)})})):
+            self.assertEqual(self.marks(self.ask(r, survey(self.PLAIN), name=name + ".xlsx"), "band"), [], name)
+        c = self.ask({**reg, "Al 2p": spectrum(72, 82, {"Al 2p A": (74.2, 1.6, 100)})}, survey(self.PLAIN), name="narrow.xlsx")   # the scan starts above Ni 3p
+        self.assertEqual(self.marks(c, "band")[0]["other"], "Ni 3p")
+        wrong = {**reg, "Al 2p": spectrum(62, 82, {**al, **ni3p}, {**al, "Al 2p B": (67.8, 3.2, 1100)})}   # Ni 3p named as Al
+        b = self.ask(wrong, survey(self.PLAIN), name="b.xlsx")
+        self.assertEqual(self.row(b, "Al 2p")["level"], "no")
+        self.assertEqual([m["component"] for m in self.marks(b, "component", "Al 2p") if m["topic"] == "overlap"], ["Al 2p B"])
+
+    def test_ni3p_and_cu3p_beside_al2p(self):
+        al, rest = {"Al 2p A": (74.2, 1.6, 2000)}, {"m": (67.6, 2.5, 1000), "s": (69.5, 2.5, 300), "c": (77.2, 2.2, 1000)}
+        cu = {"Cu 2p 3/2 A": (932.7, 2.0, 6000), "Cu 2p 1/2 A": (952.5, 2.0, 3000)}
+        reg = {**self.nmc(mn=False), "Cu 2p": spectrum(925, 965, cu), "Al 2p": spectrum(62, 86, {**al, **rest}, al)}
+        a = self.ask(reg, survey(self.PLAIN))
+        self.assertNotIn("too low", str(a))
+        self.assertEqual({m["other"] for m in self.marks(a, "band", "Al 2p")} - {"Ni 3p"}, {"Cu 3p"})
+        self.assertRegex(a["explained"]["Al 2p"], "^Cu 3p and Ni 3p can explain the unfitted signal")
+        b = self.ask({k: v for k, v in reg.items() if k != "Ni 2p"} | {"Al 2p": spectrum(62, 86, {**al, "c": rest["c"]}, al)}, survey(self.PLAIN), name="b.xlsx")
+        self.assertEqual(self.marks(a, "band", "Al 2p")[0]["share"], self.marks(b, "band", "Al 2p")[0]["share"])   # Ni 3p left out changes nothing for Cu
+
+    def test_auger_components_in_the_fit(self):
+        fkll = {"F KLL": (858.0, 6.0, 900)}
+        a = self.ask({**self.nmc(f=True), "Ni 2p": spectrum(845, 890, {**self.NI, **fkll})}, survey(self.COMMON))
+        self.assertEqual(self.row(a, "F KLL")["text"], "Not in the percentages: F is counted from F 1s.")
+        self.assertEqual([m["other"] for m in self.marks(a, "band")], ["Ni LMM"])
+        self.assertNotIn("may be F KLL", str(a))
+        b = self.ask({**self.nmc(ni=0, f=True), "Ni 2p": spectrum(845, 890, fkll)}, survey(self.COMMON), name="b.xlsx")   # no Ni at all
+        self.assertEqual(self.marks(b, "band"), [])
+        c = self.ask({k: v for k, v in self.nmc(comp=True).items() if k != "Ni 2p"}, survey(self.PLAIN), name="c.xlsx")   # Ni LMM fitted, Ni 2p not measured
+        self.assertEqual(self.row(c, "Ni LMM")["text"], "Not in the percentages: Ni can only be counted from Ni 2p.")
+
+    def test_no_corrected_amounts_while_ni_is_open(self):   # F KLL may be in Ni 2p: Cu 3p under Al 2p alone gives no corrected composition either
+        al, cu3p = {"Al 2p A": (74.4, 1.6, 2000)}, {"c": (76.2, 2.6, 700)}
+        cu = {"Cu 2p 3/2 A": (932.7, 2.0, 6000), "Cu 2p 1/2 A": (952.5, 2.0, 3000)}
+        more = {"Cu 2p": spectrum(925, 965, cu), "Al 2p": spectrum(70, 86, {**al, **cu3p}, al)}
+        self.assertTrue(self.ask({**self.nmc(), **more}, survey(self.PLAIN))["corrected"])
+        self.assertFalse(self.ask({**self.nmc(f=True), **more}, survey(self.COMMON), name="f.xlsx")["corrected"])
+
+    def test_auger_line_in_another_scan_says_nothing_about_ni2p(self):
+        far = {"F KLL": spectrum(590, 620, {"F KLL": (600.0, 6.0, 900)})}
+        open_ = "Ni 2p may contain F KLL"
+        self.assertIn(open_, str(self.ask(self.nmc(f=True), survey(self.COMMON))))
+        self.assertIn(open_, str(self.ask({**self.nmc(f=True), **far}, survey(self.COMMON), name="b.xlsx")))
+
+    def test_half_of_a_doublet_in_its_own_scan(self):   # K 2p3/2 counted in its own scan, K 2p1/2 in the C 1s scan: no area is lost
+        k3, k1 = {"K 2p 3/2 A": (293.0, 1.4, 2000)}, {"K 2p 1/2 A": (295.8, 1.4, 1000)}
+        c = {"C 1s A": (284.8, 1.4, 2000)}
+        base = {n: v for n, v in self.clean().items() if n != "C 1s"}
+        a = self.ask({**base, "C 1s": spectrum(278, 300, {**c, **k3, **k1}, {**c, **k3, **k1})}, survey(self.COMMON))
+        b = self.ask({**base, "C 1s": spectrum(278, 300, {**c, **k3, **k1}, {**c, **k3, **k1}), "K 2p": spectrum(289, 295, k3, k3)}, survey(self.COMMON), name="b.xlsx")
+        self.assertAlmostEqual(self.row(a, "K 2p")["at"], self.row(b, "K 2p")["at"], delta=0.05)
+
+    def test_line_in_two_scans_is_counted_once(self):   # K 2p in the C 1s scan and in its own
+        k = {"K 2p 3/2 A": (293.0, 1.4, 2000), "K 2p 1/2 A": (295.8, 1.4, 1000)}
+        c = {"C 1s A": (284.8, 1.4, 2000)}
+        base = {n: v for n, v in self.clean().items() if n != "C 1s"}
+        a = self.ask({**base, "C 1s": spectrum(278, 300, {**c, **k}, {**c, **k})}, survey(self.COMMON))
+        b = self.ask({**base, "C 1s": spectrum(278, 300, {**c, **k}, {**c, **k}), "K 2p": spectrum(289, 300, k, k)}, survey(self.COMMON), name="b.xlsx")
+        self.assertAlmostEqual(self.row(a, "K 2p")["at"], self.row(b, "K 2p")["at"], delta=0.02)
+        self.assertAlmostEqual(self.row(a, "O 1s")["at"], self.row(b, "O 1s")["at"], delta=0.02)
+
+    def test_ni3p_beside_li1s(self):   # 12 eV away: only a Li peak near 67 eV can hold it
+        li, ni3p = {"Li 1s A": (55.0, 1.6, 400)}, {"m": (67.6, 3.0, 1000), "s": (70.4, 5.3, 350)}
+        reg = {**self.nmc(mn=False), "Li 1s": spectrum(48, 76, {**li, **ni3p}, li)}
+        a = self.ask(reg, survey(self.PLAIN))
+        self.assertEqual(self.marks(a, "band"), [])
+        self.assertNotIn("too low", str(a))
+        b = self.ask({**reg, "Li 1s": spectrum(48, 76, {**li, **ni3p}, {**li, "Li 1s B": (67.8, 3.2, 1100)})}, survey(self.PLAIN), name="b.xlsx")
+        self.assertEqual(self.marks(b, "band")[0]["other"], "Ni 3p")
+
+    def test_auger_lines_under_fe2p(self):
+        fe = {"Fe 2p 3/2 A": (711.0, 3.0, 800), "Fe 2p 1/2 A": (724.1, 3.0, 400)}
+        co = {"Co 2p 3/2 A": (780.0, 2.5, 3000), "Co 2p 1/2 A": (795.0, 2.5, 1500)}
+        base = {k: v for k, v in self.clean().items() if k != "F 1s"}
+        for el, more in (("Ni", {"Ni 2p": spectrum(845, 890, self.NI)}), ("Co", {"Co 2p": spectrum(770, 810, co)})):
+            a = self.ask({**base, "Fe 2p": spectrum(700, 735, fe), **more}, survey(self.PLAIN), name=el + ".xlsx")
+            self.assertEqual(self.row(a, "Fe 2p")["text"], f"Check: an unknown share of the Fe 2p signal may be {el}.")
+            self.assertEqual(self.marks(a, "band")[0]["todo"], f"Fit {el} LMM in Fe 2p with its shape from a {el} oxide without Fe.")
+            big = {k: (c, w, 60 * h) for k, (c, w, h) in fe.items()}   # mostly Fe: it cannot matter
+            self.assertEqual(self.marks(self.ask({**base, "Fe 2p": spectrum(700, 735, big), **more}, survey(self.PLAIN), name=el + "2.xlsx"), "band"), [])
 
     def test_part_of_a_survey_clears_nothing(self):   # 0-60 eV says nothing about Fe 2p
         whole = survey(self.COMMON)
@@ -1285,7 +1486,7 @@ class Answers(Base):
         self.assertEqual((a["amounts"]["level"], a["species"]["level"]), ("no", "check"))
         for w in ("amounts", "species"):   # signal missing from a fit spoils both
             self.assertRegex(a[w]["todo"], r"^Refit Al 2p near 78\.\d eV\.$")
-        self.assertRegex(self.row(a, "Al 2p")["text"], "Do not use: .* too low if that is Al")
+        self.assertRegex(self.row(a, "Al 2p")["text"], "Do not use: .* Too low if that is Al")
         self.assertEqual(self.row(a, "O 1s")["text"], "Will change when Al is known.")
 
     def test_unreadable_regions_are_named(self):
@@ -1360,7 +1561,7 @@ class PartOfAStep(Base):
             keep = []
             out = texts(x.run([self.write("O 1s", self.O, corr), self.write("C 1s", self.C, corr, seed=2)], keep))["T"]
             self.lacks(out, "Residual")
-            self.lacks(out, "different amounts")
+            self.lacks(out, "corrected differently")
             for name, c in (("O 1s", 530.2), ("C 1s", 284.8)):
                 self.assertAlmostEqual(self.region(keep, name).correction, corr, delta=0.006)
                 self.assertAlmostEqual(keep[0][2][name][0]["centre"], c, delta=0.051)
@@ -1380,17 +1581,17 @@ class PartOfAStep(Base):
         bad = {"Nb 3d 5/2": (207.3, 1.0, 20000), "Nb 3d 3/2": (210.2, 1.0, 13500)}
         out = texts(x.run([self.write("Nb 3d", true, 1.251, bad), self.write("O 1s", self.O, 1.251), self.write("C 1s", self.C, 1.251)]))["T"]
         self.has(out, "Residual")
-        self.lacks(out, "too small to matter")
+        self.lacks(out, "The largest deviation is")
 
     def test_a_region_with_another_shift_is_told(self):
         out = texts(x.run([self.write("Nb 3d", {"Nb 3d 5/2": (207.3, 1.0, 20000), "Nb 3d 3/2": (210.0, 1.0, 13500)}, 1.35),
                            self.write("O 1s", self.O, 1.251), self.write("C 1s", self.C, 1.251), self.write("N 1s", {"N 1s A": (400.0, 1.2, 9000)}, 1.251)]))["T"]
-        self.has(out, "corrected by different amounts")
+        self.has(out, "corrected differently")
         self.has(out, "Nb 3d +1.35")
 
     def test_two_regions_that_disagree_are_told(self):
         out = texts(x.run([self.write("O 1s", self.O, 1.20), self.write("C 1s", self.C, 1.28)]))["T"]
-        self.has(out, "corrected by different amounts")
+        self.has(out, "corrected differently")
 
     def test_rows_missing_leave_the_whole_step(self):
         p = self.write("O 1s", self.O, 1.251)
@@ -1404,7 +1605,7 @@ class PartOfAStep(Base):
     def test_a_small_deviation_in_a_strong_line_is_no_fault(self):
         true = {"O 1s A": (530.2, 1.1, 60000), "O 1s B": (531.6, 1.1, 1800)}
         res = x.run([self.write("O 1s", true, 0.0, {"O 1s A": (530.2, 1.1, 60000)})])
-        self.has(texts(res)["T"], "too small to matter")
+        self.has(texts(res)["T"], "of the area in one place")
         self.assertFalse([m for m in res[0][1].assessment["marks"] if m["topic"] == "residual"])
 
 
@@ -1437,11 +1638,135 @@ class LiWindow(Base):
         li = self.row(a, "Li 1s")
         self.assertIn("may be in the survey", li["text"])
         self.assertNotIn("at.%", li["text"])
-        self.assertIn("leave no room", li["details"])
+        self.assertIn("Part of it may not be Li", li["details"])
 
     def test_cl_beside_nb(self):
         a = self.oxide([(198.8, 2.5, 900), (200.4, 2.5, 450)])
         self.assertIn("seen in the survey", self.row(a, "Cl 2p")["text"])
+
+
+@unittest.skipUnless(CLI, "needs LIBREXPS_CLI (the C++ engine)")
+class OwnFits(Base):
+    """our own saved fits: both engines open them, and a 3p line fitted under Al 2p is compared with the 2p line, not counted again"""
+
+    def fit(self, cu3p, change=None):
+        """Al 2p with Cu 3p of this part of the Cu 2p area fitted under it; all noise-free models"""
+        import json
+        import subprocess
+        doublet = lambda n, c, w, a, d, r: {f"{n} 1": (c, w, a / w / 1.0645 / (1 + r)), f"{n} 2": (c + d, w, a * r / w / 1.0645 / (1 + r))}
+        cu = 20000.0
+        regs = {"Al 2p": spectrum(68, 86, {**doublet("Al 2p", 74.6, 1.5, 3000, 0.44, 0.5), **doublet("Cu 3p", 75.8, 2.6, 0.14 * cu, 2.3, 0.5)}, {}),
+                "Cu 2p": spectrum(925, 965, doublet("Cu 2p", 933.0, 1.8, cu, 19.8, 0.5), {}),
+                "C 1s": spectrum(280, 294, {"C": (284.8, 1.3, 3000)}, {})}
+        write_xlsx(self.path("s.xlsx"), regs)
+        fix = lambda v: {"value": v, "fixed": True}
+        peak_ = lambda n, l, c, w, a, d=0.0: {"name": n, "line": l, "shape": "GLP", "position": fix(c), "fwhm": fix(w), "m": fix(0), "area": fix(a), **({"doublet": {"distance": d, "area_ratio": 0.5}} if d else {})}
+        flat = {"type": "none", "level": fix(BG)}
+        models = [{"region": "Al 2p", "background": flat, "components": [peak_("Al 2p 1", "Al 2p", 74.6, 1.5, 3000.0, 0.44), peak_("Cu 3p", "Cu 3p", 75.8, 2.6, cu3p * cu, 2.3)]},
+                  {"region": "Cu 2p", "background": flat, "components": [peak_("Cu 2p 1", "Cu 2p", 933.0, 1.8, cu, 19.8)]},
+                  {"region": "C 1s", "background": flat, "components": [peak_("C 1s 1", "C 1s", 284.8, 1.3, 4152.0)]}]
+        with open(self.path("m.json"), "w") as f:
+            json.dump({"regions": models}, f)
+        r = subprocess.run([CLI, "--fit", "--model", self.path("m.json"), "--save", self.path("f.json"), self.path("s.xlsx")], capture_output=True, encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        if change:
+            with open(self.path("f.json"), encoding="utf-8") as f:
+                d = json.load(f)
+            change(d["samples"][0]["regions"][0])
+            with open(self.path("f.json"), "w", encoding="utf-8") as f:
+                json.dump(d, f)
+        (_, out), = x.run([self.path("f.json")])   # compared with the C++ engine there
+        return out, {m["line"]: m for m in out.assessment["marks"] if m["place"] == "band"}, next(r for r in out.assessment["totals"] if r["line"] == "Al 2p")
+
+    def test_as_cu2p_says(self):
+        out, bands, al = self.fit(0.14)
+        self.assertEqual(bands, {})
+        self.assertNotIn("Cu", al["text"])
+        self.assertFalse([f for f in out if "Cu 3p" in f[2]])
+        self.assertTrue(any(r["line"] == "Cu 2p" and r["at"] for r in out.assessment["totals"]))
+
+    def test_too_little(self):   # 0.02 of Cu 2p instead of 0.098 to 0.197: the rest may be in Al 2p
+        _, bands, al = self.fit(0.02)
+        self.assertRegex(al["text"], r"^Do not use: about 20–70 % of the Al 2p signal may be Cu\.$")
+        self.assertIn("Cu 3p in the fit is smaller than Cu 2p gives.", bands["Al 2p"]["details"])
+
+    def test_too_much(self):
+        _, bands, al = self.fit(0.45)
+        self.assertEqual(al["text"], "Check: Cu 3p in the fit is larger than Cu 2p allows. Part of it may be Al.")
+        self.assertEqual(bands["Al 2p"]["todo"], "Fit Cu 3p in Al 2p with its area fixed from Cu 2p.")
+
+    def test_as_good_without(self):   # the 3p line with a tail describes the signal without this line
+        _, bands, al = self.fit(0.14, lambda r: r.update(others_describe_signal_alone=True))
+        self.assertEqual(al["text"], "Check: Cu 3p alone fits the signal about as well. There may be no Al.")
+        self.assertEqual(bands["Al 2p"]["todo"], "Do not report Al from this line.")
+        self.assertEqual((_.assessment["species"]["text"], _.assessment["species"]["todo"]), ("Cu 3p alone fits the signal about as well. There may be no Al.", "Do not report Al from this line."))
+
+    def fit_ni(self, line, al, other):
+        """our own fit of Al 2p (or Li 1s, Mn 2p) with a Ni line whose area is `other` times Ni 2p"""
+        import json
+        import subprocess
+        ni = 20000.0
+        fix = lambda v: {"value": v, "fixed": True}
+        def peak_(n, l, c, w, a, d=0.0, r=0.5, wide=1.0):
+            k = {"name": n, "line": l, "shape": "GLP", "position": fix(c), "fwhm": fix(w), "m": fix(0), "area": fix(a)}
+            return {**k, "doublet": {"distance": d, "area_ratio": r}, "partner_width": fix(wide)} if d else k
+        where, own, foreign = {"Al 2p": ((60, 84), (74.6, 1.5, 0.44), ("Ni 3p", 67.6, 3.0, 2.8, 0.38 / 0.62, 5.3 / 3.0)), "Li 1s": ((48, 78), (55.0, 1.5, 0), ("Ni 3p", 67.6, 3.0, 2.8, 0.38 / 0.62, 5.3 / 3.0)),
+                               "Mn 2p": ((625, 668), (642.0, 2.5, 11.7), ("Ni LMM", 640.7, 7.0, 0, 0, 1))}[line]
+        def two(n, c, w, a, d=0.0, r=0.5, wide=1.0):
+            h = a / w / 1.0645 / (1 + r if d else 1)
+            return {n: (c, w, h), **({n + " 2": (c + d, w * wide, h * r / wide)} if d else {})}
+        name, c, w, d, r, wide = foreign
+        regs = {line: spectrum(*where, {**two("a", own[0], own[1], al, own[2]), **two("b", c, w, other * ni, d, r, wide)}, {}),
+                "Ni 2p": spectrum(845, 890, two("a", 855.0, 2.8, ni, 17.3), {}), "C 1s": spectrum(280, 294, two("a", 284.8, 1.3, 4000), {})}
+        write_xlsx(self.path("n.xlsx"), regs)
+        flat = {"type": "none", "level": fix(BG)}
+        models = [{"region": line, "background": flat, "components": [peak_(line + " 1", line, own[0], own[1], al, own[2]), peak_(name, name, c, w, other * ni, d, r, wide)]},
+                  {"region": "Ni 2p", "background": flat, "components": [peak_("Ni 2p 1", "Ni 2p", 855, 2.8, ni, 17.3)]},
+                  {"region": "C 1s", "background": flat, "components": [peak_("C 1s 1", "C 1s", 284.8, 1.3, 4000)]}]
+        with open(self.path("m.json"), "w") as f:
+            json.dump({"regions": models}, f)
+        r = subprocess.run([CLI, "--fit", "--model", self.path("m.json"), "--save", self.path("n.json"), self.path("n.xlsx")], capture_output=True, encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        (_, out), = x.run([self.path("n.json")])   # compared with the C++ engine there
+        return out, [m for m in out.assessment["marks"] if m["place"] == "band"], next(r for r in out.assessment["totals"] if r["line"] == line)
+
+    def test_ni_as_ni2p_says(self):   # up to 3 times for Ni 3p: carbon on top weakens Ni 2p more
+        for line, other, name in (("Al 2p", 0.14, "Ni 3p"), ("Al 2p", 0.5, "Ni 3p"), ("Li 1s", 0.14, "Ni 3p"), ("Mn 2p", 0.4, "Ni LMM")):
+            out, bands, r = self.fit_ni(line, 500.0 if line != "Mn 2p" else 9000.0, other)
+            self.assertEqual((bands, r["level"]), ([], "ok"), (line, other, r["text"]))
+            self.assertFalse([f for f in out if name in f[2]])
+            self.assertNotIn("Ni", r["text"])
+
+    def test_ni_too_little(self):   # the rest may be in the line
+        out, (band,), al = self.fit_ni("Al 2p", 400.0, 0.01)
+        self.assertRegex(al["text"], r"^(Check|Do not use): up to about \d0 % of the Al 2p signal may be Ni\.$")
+        self.assertIn("Ni 3p in the fit is smaller than Ni 2p gives.", band["details"])
+        out, (band,), mn = self.fit_ni("Mn 2p", 9000.0, 0.05)
+        self.assertRegex(mn["text"], r"^Do not use: about \d0.* % .*of the Mn 2p signal may be Ni\.$")
+        self.assertIn("Ni LMM in the fit is smaller than Ni 2p gives.", band["details"])
+
+    def test_ni_too_much(self):
+        for line, other, what, fix in (("Al 2p", 0.8, "Ni 3p", "with its area fixed from Ni 2p"), ("Mn 2p", 1.0, "Ni LMM", "with its shape from a Ni oxide without Mn")):
+            _, (band,), r = self.fit_ni(line, 9000.0, other)
+            self.assertEqual(r["text"], f"Check: {what} in the fit is larger than Ni 2p allows. Part of it may be {line.split()[0]}.")
+            self.assertEqual(band["todo"], f"Fit {what} in {line} {fix}.")
+
+    def test_file_without_the_record(self):   # both engines take it from the file and warn as before
+        _, bands, al = self.fit(0.14, lambda r: r.pop("other_lines_fitted"))
+        self.assertIn("of the Al 2p signal may be Cu.", al["text"])
+        self.assertNotIn("Cu 3p in the fit is smaller", bands["Al 2p"]["details"])
+
+    def test_two_files_of_one_name(self):
+        import shutil
+        self.fit(0.14)
+        shutil.copy(self.path("f.json"), self.path("g.json"))
+        got = x.run([self.path("f.json"), self.path("g.json")])
+        self.assertEqual([o.assessment["sample"] for _, o in got if getattr(o, "assessment", None)], [got[0][1].assessment["sample"]] * 2)
+
+    def test_other_json(self):
+        with open(self.path("l.json"), "w") as f:
+            f.write('["librexps_fit"]')
+        self.assertFalse(x.is_fit_file(self.path("l.json")))
 
 
 @unittest.skipUnless(CLI, "needs LIBREXPS_CLI (the C++ engine)")
@@ -1465,14 +1790,13 @@ class SpeciesLinks(Base):
         al = 300 * 1.6
         out = self.species({"Al 2p": spectrum(70, 82, {"Al 2p A": (77.0, 1.6, 300)}),
                             "F 1s": spectrum(680, 694, {"F 1s A": (687.6, 1.8, al / 0.171 / 1.8)})})
-        self.assertRegex(out, r"Warning Al 2p, F 1s: AlF₃: .*F is 1\.0× Al \(AlF₃ needs 3×\): only part of the Al 2p 77\.0 eV component can be AlF₃")
+        self.assertRegex(out, r"Warning Al 2p, F 1s: AlF₃: .*F is 1\.0× Al \(AlF₃ needs 3×\)\. Only part of the Al 2p 77\.0 eV component can be AlF₃")
 
     def test_lif_without_li(self):
         out = self.species({"F 1s": spectrum(680, 694, {"F 1s A": (685.0, 1.8, 3000)}),
                             "Li 1s": spectrum(48, 62, {"Li 1s A": (53.8, 1.6, 300)})})
         self.assertIn("F 1s A 685.0 eV: LiF", out)
-        self.assertRegex(out, r"Warning F 1s, Li 1s: LiF in F 1s 685\.0 eV, but Li 1s has no component near 5\d\.\d eV: "
-                              r"the F 1s peak is not LiF, or Li 1s was not fitted there")
+        self.assertRegex(out, r"Warning F 1s, Li 1s: LiF: second element not found\. F 1s 685\.0 eV fits, but Li 1s has no component near 5\d\.\d eV\.")
 
     def test_unknown_energy_and_names_kept(self):
         out = self.species({"F 1s": spectrum(680, 698, {"F 1s my label": (695.0, 1.8, 3000)})})

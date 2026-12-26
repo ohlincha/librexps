@@ -44,11 +44,15 @@ the factors of the lines in its file.
 For every sample with a summary table, area ÷ table at.% is proportional to the factor the table used; each
 sample is scaled so the reference line keeps its published value (C 1s when the sample has no F 1s).
 
+
 ## Share of a 3p line under Li 1s or Al 2p
 
 Cross-sections at 1487 eV, C 1s = 1: J. H. Scofield, J. Electron Spectrosc. Relat. Phenom. 8 (1976) 129-137, Table 2
 (read from the paper's table): Li 1s 0.0568; 2p (1/2 + 3/2) and 3p: Mn 4.74 + 9.17, 0.485 + 0.938; Fe 5.60 + 10.82,
 0.569 + 1.10; Co 6.54 + 12.62, 0.660 + 1.27; Ni 7.57 + 14.61, 0.757 + 1.46; Cu 8.66 + 16.73, 0.848 + 1.63.
+The ratios 3p/2p agree within 1 % with the cross-sections at 1.5 keV of J. H. Scofield, UCRL-51326 (1973, https://www.osti.gov/biblio/4545040).
+
+Nb 4p under W 4f, from UCRL-51326, Z = 41, 1.5 keV (barn): Nb 4p 5325.8 + 10268, Nb 3d 44452 + 64443, so 4p/3d = 0.143; with the escape depth as below 0.157.
 
 Lower value: 3p/2p of the cross-sections. Upper value: that times (kinetic energy ratio)^0.75 for the escape depth (the
 exponent is an assumption, a common approximation). For Fe 0.10 to 0.16, for Cu (Cu 3p under Al 2p) 0.10 to 0.20. From a survey, the upper value takes all signal above a Shirley background
@@ -60,6 +64,46 @@ Al 2p window, fitted or not, and signal missing from the fit between 74.5 and 79
 upper value; what is left over is reported when it is more than 8 % of the signal without Cu 3p. The Al range counts
 everything that is not Cu 3p as Al. When only one peak of Cu 2p was fitted, the other is added by the cross-sections.
 From a survey, Cu 2p is taken between 928 and 966 eV and the Al 2p window between 68 and 82 eV.
+
+## Ni in mixed oxides such as NMC: Ni LMM and Ni 3p
+
+| Overlap | What the program says | Sources |
+|---|---|---|
+| Ni LMM (634-650 eV, Al Kα) under Mn 2p | share from Ni 2p: 24-56 % of the whole Ni 2p area | [Azmi], [Haasch], [Marchesini] |
+| Ni 3p (67.6 eV; satellites 70.4 eV) beside Al 2p | the part of Ni 3p above the lowest Al peak minus 1 eV; area from Scofield as above | [Haasch] |
+| Ni 3p beside Li 1s | only when a peak named Li 1s lies near 67 eV; Ni 3p that the fit leaves out is not reported as missing Li | [Haasch] |
+| Ni LMM (703-722 eV, Al Kα) under Fe 2p | share unknown, no number | [Thermo], [Klewe]; position read from the survey spectra of [Haasch] |
+| Co LMM (713 eV, Al Kα) under Fe 2p | share unknown, no number | [Thermo] |
+
+- [Azmi] R. Azmi, dissertation, Karlsruhe Institute of Technology, 2018 ([PDF](https://publikationen.bibliothek.kit.edu/1000086921/18931776)),
+  section 4.2.3 and Figures 4-10, 4-11, 4-18, Table 4-5: Ni LMM at 637.3, 640.7 and 644.6 eV; the area ratio Ni 2p / Ni LMM of NiO is 1.8.
+- [Haasch] R. T. Haasch, Surf. Sci. Spectra 26 (2019), LiNi0.8Co0.1Mn0.1O2 ([doi](https://doi.org/10.1116/1.5080234)),
+  LiNi0.6Co0.2Mn0.2O2 ([doi](https://doi.org/10.1116/1.5080235)), LiNi0.4Co0.3Mn0.3O2 ([doi](https://doi.org/10.1116/1.5080237)); Kratos Axis Ultra, Al Kα.
+- [Marchesini] S. Marchesini et al., NMC/graphite electrodes, accepted manuscript ([PDF](https://discovery.ucl.ac.uk/id/eprint/10159779/)): with Al Kα,
+  Ni LMM makes the areas of Mn 2p and Co 2p hard to determine; no Auger line lies in the 3p region.
+- [Thermo] Thermo Fisher XPS reference pages, Fe ("Fe2p overlaps strongly with Ni LMM Auger peaks") and Co ("Co LMM Auger peak (713eV)").
+- [Klewe] C. Klewe et al., NiFe2O4 films, [arXiv:1312.1086](https://arxiv.org/abs/1312.1086): Ni L3M23M45 overlaps Fe 2p with Al Kα, not with Mg Kα.
+
+**The range 24-56 %.** The figure of [Azmi] shows Ni 2p3/2 only. If 1.8 counts that peak alone, Ni LMM is 0.37 of the whole Ni 2p;
+if it counts both peaks, 0.56: the upper value. The lower value comes from our own reading of the published curves of [Haasch]: Ni 2p and
+Mn 2p + Ni LMM above a Shirley background, less Mn 2p as calculated from Mn 3p, give 0.24-0.45, depending on where
+the background starts and ends. It is an estimate for oxides, not for Ni metal.
+
+F KLL lies under Ni 2p. When the sample holds F and the fit has no component F KLL, the Ni 2p area can be too large, so the lower end of the
+share is set to zero, and no corrected at.% is given: the amount of Ni is open too.
+
+**Ni 3p outside the fit.** Signal between 66.5 and 71.5 eV is neither Al nor Li. It is put down to Ni 3p up to 3 times the upper value: carbon on top
+weakens Ni 2p (kinetic energy 630 eV) more than Ni 3p (1420 eV), about 3 times more for 4-5 nm (attenuation lengths of 1.9 and 3.5 nm, an
+estimate). What is beyond that is reported as missing from the fit.
+
+**X-rays.** With Mg Kα the Auger lines lie 233 eV lower and none of these overlaps exists. The text exports give kinetic and
+binding energy; their sum is the photon energy. The .xlsx exports do not say it: Al Kα is assumed, and the details say so.
+
+**Under Fe 2p** no ratio is reported. In the survey spectra of [Haasch] the hump at 696-726 eV is 0.17-0.25 of Ni 2p for Ni-rich NMC (Co LMM included). The warning
+is left out when 0.25 of the Ni 2p area is less than 5 % of the Fe 2p area. For Co the same limit is an assumption.
+
+**Not included.** Ni LMM under Co 2p (772 and 779.6 eV): very weak in LiNiO2 [Azmi]; no ratio found. Mn LMM under Ni 2p: needed
+for LiNi0.5Mn1.5O4 but not for Mn/Ni up to 1 [Azmi]; no ratio found. Fe LMM near Co 2p, and Ni, Co or Mn Auger lines under F 1s: no source found.
 
 ## Weak lines in the survey where Li 1s and Al 2p are looked for
 

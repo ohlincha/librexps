@@ -25,6 +25,8 @@
 #include <QMenuBar>
 #include <QMap>
 #include <QMessageBox>
+#include "gui/fitpage.h"
+#include "gui/remote.h"
 #include <QMimeData>
 #include <QPushButton>
 #include <QSettings>
@@ -109,7 +111,7 @@ QIcon dotIcon(const QColor &c) {
     return QIcon(p);
 }
 constexpr int AnchorRole = Qt::UserRole + 1;   // the place in Details a cell opens
-enum Mode { CheckFits, Species, Compare, Quantify, Estimate };
+enum Mode { CheckFits, FitPeaks, Species, Compare, Quantify, Estimate };
 QString findingsHtml(const QVector<xps::Finding> &fs) {   // across the samples: what is different, and what to do
     const Theme &t = Theme::current();
     QString h;
@@ -123,7 +125,7 @@ QString muted(const QString &t) { return QStringLiteral("<span style='color:%1'>
 }  // namespace
 
 MainWindow::MainWindow() {
-    setWindowTitle(QStringLiteral("LibreXPS · XPS fit checker (analysis only)"));
+    setWindowTitle(QStringLiteral("LibreXPS · XPS fits (analysis only)"));
     setAcceptDrops(true);
     setMinimumSize(1100, 640);   // the words beside a peak keep a readable width
     auto *root = new QWidget(this);
@@ -153,12 +155,12 @@ MainWindow::MainWindow() {
     lv->setContentsMargins(12, 12, 12, 12);
     lv->addWidget(section(QStringLiteral("Mode"), left));
     modes_ = new QListWidget(left);
-    modes_->addItems({QStringLiteral("Check fits"), QStringLiteral("Species"), QStringLiteral("Compare samples"), QStringLiteral("Quantify"), QStringLiteral("Estimate sensitivity factors")});
+    modes_->addItems({QStringLiteral("Check fits"), QStringLiteral("Fit"), QStringLiteral("Species"), QStringLiteral("Compare samples"), QStringLiteral("Quantify"), QStringLiteral("Estimate sensitivity factors")});
     modes_->setCurrentRow(0);
     lv->addWidget(modes_);
     modes_->setFrameShape(QFrame::NoFrame);
     modes_->setStyleSheet(QStringLiteral("QListWidget { background: transparent; border: 0; border-radius: 0; font-size: 14px; } QListWidget::item { min-height: 26px; padding: 0 4px; }"));
-    modes_->setFixedHeight(5 * 26 + 6);
+    modes_->setFixedHeight(6 * 26 + 6);
     factors_ = new QWidget(left);   // Quantify and Estimate only: the factors in use
     auto *fv = new QVBoxLayout(factors_);
     fv->setContentsMargins(0, 14, 0, 0);
@@ -169,6 +171,8 @@ MainWindow::MainWindow() {
     rsfSource_->setItemData(2, QStringLiteral("Estimated from these files and their table"), Qt::ToolTipRole);
     fv->addWidget(rsfSource_);
     lv->addWidget(factors_);
+    fit_ = new FitPage(root);
+    lv->addWidget(fit_->left());
     lv->addStretch(1);
     body->addWidget(left);
     // centre: region tabs, plot, components, findings
@@ -176,12 +180,13 @@ MainWindow::MainWindow() {
     auto *cv = new QVBoxLayout(centre);
     cv->setContentsMargins(10, 10, 10, 10);
     tabs_ = new QTabBar(centre);
+    tabs_->setObjectName(QStringLiteral("lineTabs"));
     tabs_->setExpanding(false);
     tabs_->setDrawBase(false);
     plot_ = new Plot(centre);
     plot_->setReverseX(true);
     plot_->setLabels(QString(), QStringLiteral("Intensity (cps)"));
-    plot_->setPlaceholder(QStringLiteral("Open fit files (xlsx or text exports) and, if you have it, the summary table."));
+    plot_->setPlaceholder(QStringLiteral("Open fit files (xlsx or text exports) and the summary table."));
     resid_ = new Plot(centre);   // residual in units of the counting noise, under the spectrum
     resid_->setReverseX(true);
     resid_->setInteractionEnabled(false);
@@ -237,6 +242,7 @@ MainWindow::MainWindow() {
     gp->addLayout(gr);
     gp->addWidget(gridNote_, 1);
     stack_->addWidget(gridPage);
+    stack_->addWidget(fit_);
     cv->addWidget(stack_, 1);
     body->addWidget(centre, 1);
     // right: sample, then the run controls, then the summary
@@ -256,6 +262,7 @@ MainWindow::MainWindow() {
     open_ = new QPushButton(QStringLiteral("Open files…"), right);
     open_->setProperty("primary", true);
     clear_ = new QPushButton(QStringLiteral("Clear"), right);
+    clear_->setToolTip(QStringLiteral("Close all samples. Files are not changed"));
     again_ = new QPushButton(QStringLiteral("Check again"), right);
     for (QPushButton *b : {open_, clear_, again_}) b->setStyleSheet(small), row->addWidget(b);
     row->addStretch(1);
@@ -291,6 +298,7 @@ MainWindow::MainWindow() {
     checked_->setStyleSheet(QStringLiteral("font-size: 13px"));
     av->addWidget(checked_);
     rv->addWidget(answers_);
+    rv->addWidget(fit_->right());
     unread_ = new QLabel(right);
     unread_->setWordWrap(true);
     unread_->setTextFormat(Qt::RichText);
@@ -340,7 +348,13 @@ MainWindow::MainWindow() {
         if (!f.isEmpty()) openFiles(f);
     });
     connect(clear_, &QPushButton::clicked, this, &MainWindow::clearAll);
-    connect(again_, &QPushButton::clicked, this, &MainWindow::check);
+    connect(again_, &QPushButton::clicked, this, [this] { if (modes_->currentRow() == FitPeaks) fit_->run(); else fit_->forget(), check(); });
+    connect(sample_, &QComboBox::currentIndexChanged, this, [this] { if (modes_->currentRow() == FitPeaks) QTimer::singleShot(0, this, &MainWindow::showMode); });
+    connect(fit_, &FitPage::changed, this, [this] {
+        const bool on = fit_->running();
+        rsfSource_->setEnabled(!on), again_->setEnabled(!on && !paths_.isEmpty());
+        if (modes_->currentRow() == FitPeaks) status_->setText(on ? QStringLiteral("Fitting the peaks") : QStringLiteral("%1 sample%2").arg(samples_.size()).arg(samples_.size() == 1 ? QString() : QStringLiteral("s")));
+    });
     connect(sample_, &QComboBox::currentIndexChanged, this, &MainWindow::showSample);
     connect(tabs_, &QTabBar::currentChanged, this, &MainWindow::showRegion);
     connect(modes_, &QListWidget::currentRowChanged, this, &MainWindow::showMode);
@@ -369,10 +383,16 @@ MainWindow::MainWindow() {
                                                        QStringLiteral("CSV (*.csv)"));
         if (!f.isEmpty() && !xps::saveRsf(f, estimate_)) status_->setText(QStringLiteral("Not saved: ") + f);
     });
+    // every menu entry names its command
+    const std::pair<const char *, const char *> entries[] = {{"Open files…", "open"}, {"Open folder…", "open"}, {"Quit", "quit"}, {"What the marks mean", "help"}, {"How species are assigned", "help"}, {"About LibreXPS", "help"}};
+    for (const auto &[text, command] : entries)
+        for (QMenu *m : {file, help}) for (QAction *a : m->actions()) if (a->text() == QString::fromUtf8(text)) a->setProperty("commands", QString::fromLatin1(command));
     clearAll();
+    remote_ = new Remote(this);
 }
 
 void MainWindow::openFiles(const QStringList &paths) {
+    fit_->forget();
     for (const QString &p : paths) {
         const QFileInfo fi(p);
         QSettings().setValue("dir", fi.isDir() ? fi.filePath() : fi.path());
@@ -426,11 +446,11 @@ void MainWindow::openFiles(const QStringList &paths) {
     for (auto it = noFit.cbegin(); it != noFit.cend(); ++it)   // the fits may have come from elsewhere in what was opened
         for (const QString &name : it.value())
             if (std::none_of(samples_.cbegin(), samples_.cend(), [&](const xps::Sample &q) { return xps::tableMatches(name, q.name); }))
-                notOpened_[QStringLiteral("In the table of results %1, but no fit file beside it. Open those files too.").arg(it.key())] << name;
+                notOpened_[QStringLiteral("In the table of results %1, but no fit file beside it. Open the fit files too.").arg(it.key())] << name;
     for (const QString &f : refused)
         notOpened_[QFileInfo(f).suffix().startsWith(QLatin1String("opj"), Qt::CaseInsensitive)
-                       ? QStringLiteral("Origin projects. Open the facility's Excel file with the same fits (.xlsx), or save the sheets from Origin as Excel or text.")
-                       : QStringLiteral("No XPS fits that LibreXPS reads: the facility's Excel files with the fits (.xlsx), or Kratos text exports with Binding Energy, Intensity and Background.")]
+                       ? QStringLiteral("Origin projects not read. Open the Excel file (.xlsx) with the same fits, or save the sheets as Excel or text.")
+                       : QStringLiteral("No XPS fits found. Open Excel files (.xlsx) with the fits, or Kratos text exports with Binding Energy, Intensity and Background.")]
             << QFileInfo(f).fileName();
     allNotOpened_ = false;
     showNotOpened();
@@ -554,7 +574,7 @@ void MainWindow::showSurvey() {
     for (const auto &m : assessed_[s].marks) if (m.place == QLatin1String("survey")) v << m;
     table_->clear();
     table_->setColumnCount(2);
-    table_->setHorizontalHeaderLabels({QStringLiteral("Line"), v.isEmpty() ? QStringLiteral("No element here that was not measured") : QStringLiteral("In the survey, but not measured")});
+    table_->setHorizontalHeaderLabels({QStringLiteral("Line"), v.isEmpty() ? QStringLiteral("No unmeasured elements") : QStringLiteral("In the survey, but not measured")});
     table_->horizontalHeaderItem(1)->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     table_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     table_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
@@ -669,7 +689,7 @@ void MainWindow::showRegion(int k) {
 
 void MainWindow::updateAnswers() {
     const int s = sample_->currentIndex();
-    answers_->setVisible(s >= 0 && s < assessed_.size());
+    answers_->setVisible(modes_->currentRow() != FitPeaks && s >= 0 && s < assessed_.size());
     if (s < 0 || s >= assessed_.size()) return;
     const auto &a = assessed_[s];
     const QString link = Theme::current().accent.name();
@@ -710,7 +730,7 @@ void MainWindow::showDetails(const QString &anchor) {
 void MainWindow::changeEvent(QEvent *e) {
     QMainWindow::changeEvent(e);
     if (e->type() != QEvent::PaletteChange || !sample_ || !stack_ || !unread_) return;
-    QTimer::singleShot(0, this, [this] { showNotOpened(); });
+    QTimer::singleShot(0, this, [this] { showNotOpened(), fit_->redraw(); });
     if (assessed_.isEmpty()) return;
     QTimer::singleShot(0, this, [this] {
         const int t = tabs_->currentIndex();
@@ -720,6 +740,7 @@ void MainWindow::changeEvent(QEvent *e) {
 }
 
 void MainWindow::clearAll() {
+    fit_->forget();
     resid_->unlockX();
     paths_.clear();
     samples_.clear();
@@ -748,7 +769,14 @@ void MainWindow::clearAll() {
 
 void MainWindow::showMode() {
     const int m = modes_->currentRow();
-    stack_->setCurrentIndex(m == CheckFits ? 0 : 1);
+    stack_->setCurrentIndex(m == CheckFits ? 0 : m == FitPeaks ? 2 : 1);
+    fit_->left()->setVisible(m == FitPeaks), fit_->right()->setVisible(m == FitPeaks), answers_->setVisible(m != FitPeaks && !assessed_.isEmpty());
+    again_->setText(m == FitPeaks ? QStringLiteral("Fit again") : QStringLiteral("Check again"));
+    if (m == FitPeaks) {
+        const int k = sample_->currentIndex();
+        fit_->setSample(k >= 0 && k < samples_.size() ? &samples_[k] : nullptr), fit_->redraw();
+        return;
+    }
     saveRsf_->setVisible(m == Estimate);
     copyTable_->setVisible(m == Quantify && !assessed_.isEmpty());
     factors_->setVisible(m >= Quantify);
@@ -789,7 +817,7 @@ void MainWindow::fillQuant() {
     for (int j = 0; j < last; ++j) grid_->horizontalHeader()->setSectionResizeMode(j, QHeaderView::Fixed), grid_->setColumnWidth(j, j == 2 ? 170 : 105);
     grid_->setRowCount(int(tot.size()));
     if (std::any_of(tot.cbegin(), tot.cend(), [](const xps::TotalRow &r) { return std::isfinite(r.alone); }))
-        gridNote_->setHtml(muted(QStringLiteral("In brackets: a second line of an element that is already counted. It is not in the 100 at.%; the value is what the element would have if this line were counted in place of the other.")));
+        gridNote_->setHtml(muted(QStringLiteral("In brackets: second line of an element, not in the 100 at.%. Value from this line alone.")));
     for (int i = 0; i < tot.size(); ++i) {
         const auto &t = tot[i];
         const QColor c = t.level == xps::Level::Ok ? Theme::current().text : marks::colour(t.level);
@@ -825,8 +853,7 @@ void MainWindow::fillSpecies() {
             cell(grid_, i, 1, v[i].second->text)->setForeground(marks::colour(v[i].second->level));
             for (int j = 0; j < 2; ++j) grid_->item(i, j)->setData(AnchorRole, marks::anchor(v[i].second->line, v[i].second->component));
         }
-        return gridNote_->setHtml(QStringLiteral("<p>No compounds are suggested: a peak that charging moved can look like another compound. The peaks not listed here may be real, "
-                                                 "but cannot be told from this measurement.%1</p>").arg(how));
+        return gridNote_->setHtml(QStringLiteral("<p>No compounds suggested. Charging may have moved the peaks. Peaks not listed here may be real.%1</p>").arg(how));
     }
     QVector<xps::SpeciesRow> rows;   // compounds with links first, then single-element species
     for (const auto &r : rep.rows) if (r.checked) rows << r;
@@ -852,7 +879,7 @@ void MainWindow::fillSpecies() {
         cell(grid_, r, 2, say)->setForeground(marks::colour(l));
         for (int j = 0; j < 3; ++j) grid_->item(r, j)->setData(AnchorRole, at);
     }
-    gridNote_->setHtml(muted(QStringLiteral("Suggestions from the binding energy, never a proof. ") + rep.reference.toHtmlEscaped()) + how);
+    gridNote_->setHtml(muted(QStringLiteral("Suggestions from the binding energy, no proof. ") + rep.reference.toHtmlEscaped()) + how);
 }
 
 void MainWindow::fillCompare() {
@@ -881,7 +908,7 @@ void MainWindow::fillCompare() {
     QString twice;
     for (const auto &a : assessed_)
         for (const auto &t : a.totals)
-            if (std::isfinite(t.alone)) twice = QStringLiteral("In brackets: a second line of an element that is already counted. It is not in the 100 at.%.");
+            if (std::isfinite(t.alone)) twice = QStringLiteral("In brackets: second line of an element, not in the 100 at.%.");
     if (!twice.isEmpty()) twice = QStringLiteral("<p>") + muted(twice) + QStringLiteral("</p>");
     gridNote_->setHtml(twice + (across_.isEmpty() ? muted(QStringLiteral("Nothing else differs between the samples.")) : findingsHtml(across_)));
 }
@@ -890,9 +917,9 @@ void MainWindow::fillRsf() {
     saveRsf_->setEnabled(!estimate_.isEmpty());
     QStringList left;
     for (const QString &t : notLearned_) left << t.toHtmlEscaped();
-    const QString refused = left.isEmpty() ? QString() : QStringLiteral("<p><b style='color:%1'>Not used, because the amount is not reliable:</b><br>%2</p>").arg(marks::colour(xps::Level::Check).name(), left.join(QStringLiteral("<br>")));
+    const QString refused = left.isEmpty() ? QString() : QStringLiteral("<p><b style='color:%1'>Not used, amount not reliable:</b><br>%2</p>").arg(marks::colour(xps::Level::Check).name(), left.join(QStringLiteral("<br>")));
     if (estimate_.isEmpty())
-        return gridNote_->setHtml((refused.isEmpty() ? muted(QStringLiteral("Needs the analyst's table of at.% per sample, a workbook next to the fit files.")) : QStringLiteral("<p>No factor can be learned from these files.</p>")) + refused);
+        return gridNote_->setHtml((refused.isEmpty() ? muted(QStringLiteral("At.% table missing. Put the workbook next to the fit files.")) : QStringLiteral("<p>No factor from these files.</p>")) + refused);
     columns(grid_, {QStringLiteral("Line"), QStringLiteral("Estimate"), QStringLiteral("± sd"), QStringLiteral("Samples"), QStringLiteral("Published")}, -1, {1, 2, 3, 4});
     grid_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     grid_->setRowCount(int(estimate_.size()));
@@ -901,8 +928,7 @@ void MainWindow::fillRsf() {
         const QStringList v{e.line, num(e.mean, 3), e.n > 1 ? num(e.sd, 3) : QStringLiteral("–"), QString::number(e.n), num(e.published, 3)};
         for (int j = 0; j < 5; ++j) cell(grid_, r, j, v[j], j > 0);
     }
-    gridNote_->setHtml(refused + muted(QStringLiteral("Fit area ÷ at.% in the table, scaled so that F 1s (or C 1s) keeps its published factor. A large spread, or a value far from the published one, "
-                                                       "points to a problem in the fit or the table.")));
+    gridNote_->setHtml(refused + muted(QStringLiteral("Fit area ÷ at.% in the table, scaled to the published factor of F 1s (or C 1s). Large spread or far from the published value: check fit and table.")));
 }
 
 QString MainWindow::rsfLabel() const {
@@ -913,7 +939,9 @@ QString MainWindow::rsfLabel() const {
 }
 
 void MainWindow::applyRsf() {
+    fit_->factorsChanged();   // its at.% were made with the factors before
     xps::rsf() = xps::facilityRsf();
+    xps::rsfName() = rsfMode_ == 1 ? QFileInfo(rsfFile_).fileName() : rsfMode_ == 2 && !estimate_.isEmpty() ? QStringLiteral("from these files") : QStringLiteral("Kratos AXIS");
     if (rsfMode_ == 1)
         for (auto it = fileRsf_.cbegin(); it != fileRsf_.cend(); ++it) xps::rsf()[it.key()] = it.value();
     else if (rsfMode_ == 2)
@@ -921,15 +949,18 @@ void MainWindow::applyRsf() {
 }
 
 void MainWindow::setRsfSource(int k) {
+    QString f, why;
+    if (k == 1) f = QFileDialog::getOpenFileName(this, QStringLiteral("Sensitivity factors"), QSettings().value("dir").toString(), QStringLiteral("CSV (*.csv)"));
+    if ((k == 1 && f.isEmpty()) || !useRsf(k, f, &why)) {
+        if (!f.isEmpty()) status_->setText(QStringLiteral("Not read: ") + why);
+        rsfSource_->setCurrentIndex(rsfMode_);
+    }
+}
+bool MainWindow::useRsf(int k, const QString &f, QString *why) {
     if (k == 1) {   // a new file every time this is picked; nothing changes unless it reads
-        const QString f = QFileDialog::getOpenFileName(this, QStringLiteral("Sensitivity factors"), QSettings().value("dir").toString(), QStringLiteral("CSV (*.csv)"));
         QMap<QString, double> m;
         QString e;
-        if (f.isEmpty() || !xps::readRsf(f, &m, &e)) {
-            if (!f.isEmpty()) status_->setText(QStringLiteral("Not read: %1 (%2)").arg(QFileInfo(f).fileName(), e));
-            rsfSource_->setCurrentIndex(rsfMode_);
-            return;
-        }
+        if (!xps::readRsf(f, &m, &e)) { *why = QStringLiteral("%1 (%2)").arg(QFileInfo(f).fileName(), e); return false; }
         fileRsf_ = m;
         rsfFile_ = f;
         rsfSource_->setToolTip(f);
@@ -937,6 +968,7 @@ void MainWindow::setRsfSource(int k) {
     rsfMode_ = k;
     if (paths_.isEmpty()) applyRsf();
     else check();
+    return true;
 }
 
 void MainWindow::showHelp(const QString &topic) {
@@ -959,11 +991,14 @@ void MainWindow::showHelp(const QString &topic) {
 void MainWindow::saveReport() {
     const QString f = QFileDialog::getSaveFileName(this, QStringLiteral("Save report"), QSettings().value("dir").toString() + "/librexps-report.txt",
                                                    QStringLiteral("Text (*.txt)"));
-    if (f.isEmpty()) return;
+    QString why;
+    if (!f.isEmpty() && !saveReportTo(f, &why)) status_->setText(QStringLiteral("Not saved: ") + why);
+}
+bool MainWindow::saveReportTo(const QString &f, QString *why) {
     QSaveFile out(f);   // the old file stays until the new one is complete
     if (!out.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        status_->setText(QStringLiteral("Not saved: ") + out.errorString());
-        return;
+        *why = out.errorString();
+        return false;
     }
     QTextStream ts(&out);
     ts << QStringLiteral("LibreXPS %1 · sensitivity factors: %2\n").arg(QStringLiteral(LIBREXPS_VERSION), rsfLabel())
@@ -977,13 +1012,14 @@ void MainWindow::saveReport() {
         ts << QStringLiteral("ACROSS THE SAMPLES\n") << d.toPlainText() << QStringLiteral("\n");
     }
     ts.flush();
-    if (ts.status() != QTextStream::Ok || !out.commit()) status_->setText(QStringLiteral("Not saved: ") + out.errorString());
-    else status_->setText(QStringLiteral("Report saved: ") + f);
+    if (ts.status() != QTextStream::Ok || !out.commit()) { *why = out.errorString(); return false; }
+    status_->setText(QStringLiteral("Report saved: ") + f);
+    return true;
 }
 
 void MainWindow::about() {
     QMessageBox::about(this, QStringLiteral("About LibreXPS"),
-                       QStringLiteral("<h3>LibreXPS %1</h3><p>XPS fit checker: analysis only, no instrument control.</p>"
+                       QStringLiteral("<h3>LibreXPS %1</h3><p>Fits XPS spectra and checks peak fits: analysis only, no instrument control.</p>"
                                       "<p>Reads XPS fit exports (xlsx, text exports) and reports what is wrong with a fit and what to do.</p>"
                                       "<p>C. André Ohlin, Umeå University</p><p>MIT licence · github.com/ohlincha/librexps</p>")
                            .arg(QStringLiteral(LIBREXPS_VERSION)));

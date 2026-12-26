@@ -2,13 +2,23 @@
 // checks XPS fit exports (xlsx, text exports) against summary tables and prints one report per sample;
 // the report: two answers, what to do, the table of amounts and the marks; --findings adds every finding with its numbers,
 // --table prints only the table, --json everything as data
+// --fit PATH... fits the peaks (docs/fitting.md): with --model FILE that model, with --from-fit the fit in the file as the start, else a proposed model;
+//   --region NAME only that line, --save FILE.json the fit with all its settings, --table the table only
 // --species adds the likely species of each component and the links between the elements of each compound
 #include "core/assess.h"
 #include "core/checks.h"
+#include "core/fit.h"
+#include "core/fit_texts.h"
 #include "core/load.h"
 #include "core/species.h"
 #include "core/summary.h"
 
+#include <QDir>
+#include <QElapsedTimer>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocalSocket>
 #include <QCoreApplication>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -19,7 +29,7 @@
 namespace {
 QString whyNot(const QString &path) {
     return QFileInfo(path).suffix().startsWith(QLatin1String("opj"), Qt::CaseInsensitive)
-        ? QStringLiteral(": an Origin project, not read. Open the facility's Excel file with the same fits (.xlsx)")
+        ? QStringLiteral(": Origin project, not read. Open the facility's Excel file with the same fits (.xlsx)")
         : QStringLiteral(": not a file LibreXPS reads (the facility's .xlsx or text export)");
 }
 QVector<xps::Sample> run(const QStringList &paths, QVector<xps::TableMatch> *tables) {
@@ -30,11 +40,11 @@ QVector<xps::Sample> run(const QStringList &paths, QVector<xps::TableMatch> *tab
         const bool excel = fi.suffix().compare(QLatin1String("xlsx"), Qt::CaseInsensitive) == 0;
         if (excel) tableFiles += xps::isSummaryTable(p);
         else if (!fi.exists()) errors << fi.fileName() + QStringLiteral(": no such file");
-        else if (!xps::isTextExport(p))
+        else if (!xps::isTextExport(p) && !xps::fit::isFitFile(p))
             errors << fi.fileName() + whyNot(p);
     }
     QVector<xps::Sample> samples = xps::loadSamples(paths, &errors);
-    if (samples.isEmpty() && tableFiles) errors << QStringLiteral("Only a table of results: open the fit files too");
+    if (samples.isEmpty() && tableFiles) errors << QStringLiteral("Only a table of results. Open the fit files too");
     for (const QString &e : errors) std::fprintf(stderr, "%s\n", qPrintable(e));
     for (auto &s : samples) xps::checkSample(&s);
     *tables = xps::applyTables(samples, paths);
@@ -42,11 +52,58 @@ QVector<xps::Sample> run(const QStringList &paths, QVector<xps::TableMatch> *tab
 }
 }  // namespace
 
+// --fit: 0 when every region asked for was fitted, 1 otherwise
+int fitFiles(const QStringList &paths, const QString &region, const QString &modelFile, bool fromFit, const QString &save, bool tableOnly) {
+    QStringList errors;
+    QMap<QString, xps::fit::Model> models;
+    QString e;
+    if (!modelFile.isEmpty() && !xps::fit::loadModels(modelFile, &models, &e)) { std::fprintf(stderr, "%s: %s\n", qPrintable(modelFile), qPrintable(e)); return 2; }
+    const auto samples = xps::loadSamples(xps::expandPaths(paths), &errors);
+    QVector<xps::fit::SampleFit> fits;
+    QString text;
+    bool all = true;
+    for (const xps::Sample &s : samples) {
+        const auto f = xps::fit::fitSample(s, models, !fromFit, region);
+        if (f.data.isEmpty()) continue;
+        fits << f;
+        for (const auto &p : f.fits) all &= p.fit.ok;
+        text += xps::fit::table(f) + (tableOnly ? QString() : xps::fit::notes(f)) + QLatin1Char('\n');
+        for (const QString &k : s.skipped) errors << s.name + QStringLiteral(": ") + k;
+    }
+    for (const QString &x : errors) std::fprintf(stderr, "%s\n", qPrintable(x));
+    if (fits.isEmpty()) std::fprintf(stderr, "%s\n", qPrintable(xps::fit::texts::noRegion(region)));
+    const QByteArray out = text.toUtf8();
+    std::fwrite(out.constData(), 1, size_t(out.size()), stdout);
+    if (!save.isEmpty() && !fits.isEmpty() && !xps::fit::save(save, fits, &e)) { std::fprintf(stderr, "%s: %s\n", qPrintable(save), qPrintable(e)); return 1; }
+    return all && !fits.isEmpty() ? 0 : 1;
+}
+
+// --remote COMMAND [arguments]: to the window that is open; its answer as JSON. 0 done, 1 refused, 2 no window
+static int remote(const QStringList &args) {
+    const QString user = qEnvironmentVariable("USER", qEnvironmentVariable("USERNAME", "user"));
+    QLocalSocket s;
+    s.connectToServer(qEnvironmentVariable("LIBREXPS_REMOTE", QStringLiteral("librexps-") + user));
+    if (!s.waitForConnected(3000)) { std::fprintf(stderr, "No LibreXPS window is open.\n"); return 2; }
+    const QJsonObject q{{"cmd", args.value(0, QStringLiteral("help"))}, {"args", QJsonArray::fromStringList(args.mid(1))}, {"cwd", QDir::currentPath()}};
+    s.write(QJsonDocument(q).toJson(QJsonDocument::Compact) + '\n');
+    QElapsedTimer t;
+    t.start();
+    const bool wait = args.value(0) == QLatin1String("fit") && args.value(1) == QLatin1String("wait");
+    const qint64 most = wait ? qint64(1000 * (args.size() > 2 ? args[2].toDouble() : 600)) + 30000 : 300000;
+    while (!s.canReadLine() && t.elapsed() < most && s.state() == QLocalSocket::ConnectedState) s.waitForReadyRead(1000);
+    const QJsonObject a = QJsonDocument::fromJson(s.readLine()).object();
+    if (a.isEmpty()) { std::fprintf(stderr, "The window gave no answer.\n"); return 2; }
+    std::fputs(QJsonDocument(a).toJson().constData(), stdout);
+    return a["ok"].toBool() ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
+    if (app.arguments().value(1) == QLatin1String("--remote")) return remote(app.arguments().mid(2));
     QStringList args = app.arguments().mid(1), paths, from;
     QString ref = QStringLiteral("F 1s"), save;
-    bool species = false, findings = false, table = false, json = false;
+    bool species = false, findings = false, table = false, json = false, fit = false, fromFit = false;
+    QString region, model, saveFit;
     QStringList *into = &paths;
     for (int i = 0; i < args.size(); ++i) {
         const QString a = args[i];
@@ -56,6 +113,11 @@ int main(int argc, char **argv) {
         } else if (a == QLatin1String("--ref") && i + 1 < args.size()) ref = args[++i];
         else if (a == QLatin1String("--save-rsf") && i + 1 < args.size()) save = args[++i];
         else if (a == QLatin1String("--rsf-from")) into = &from;
+        else if (a == QLatin1String("--fit")) fit = true;
+        else if (a == QLatin1String("--from-fit")) fit = fromFit = true;
+        else if (a == QLatin1String("--region") && i + 1 < args.size()) region = args[++i];
+        else if (a == QLatin1String("--model") && i + 1 < args.size()) model = args[++i];
+        else if (a == QLatin1String("--save") && i + 1 < args.size()) saveFit = args[++i];
         else if (a == QLatin1String("--species")) species = true;
         else if (a == QLatin1String("--findings")) findings = true;
         else if (a == QLatin1String("--table")) table = true;
@@ -64,9 +126,12 @@ int main(int argc, char **argv) {
         else into->append(a);
     }
     if (paths.isEmpty() && from.isEmpty()) {
-        std::fprintf(stderr, "librexps-cli [--findings] [--table] [--json] [--species] [--rsf FILE] [--rsf-from PATH... [--ref LINE] [--save-rsf FILE] --] PATH...\n");
+        std::fprintf(stderr, "librexps-cli [--findings] [--table] [--json] [--species] [--rsf FILE] [--rsf-from PATH... [--ref LINE] [--save-rsf FILE] --] PATH...\n"
+                             "librexps-cli --remote COMMAND [arguments]   (drives the open window; --remote help lists the commands)\n"
+                             "librexps-cli --fit|--from-fit [--region NAME] [--model FILE.json] [--save FILE.json] [--table] PATH...\n");
         return 2;
     }
+    if (fit) return fitFiles(paths, region, model, fromFit, saveFit, table);
     if (!from.isEmpty()) {
         QVector<xps::TableMatch> t;
         const auto samples = run(xps::expandPaths(from), &t);

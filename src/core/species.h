@@ -27,6 +27,7 @@ struct Candidate { int species, site; double dist; };
 // species whose range holds be on this orbital, nearest first; those needing an element the sample lacks go last
 QVector<Candidate> candidates(const QString &orbital, double be, const QSet<QString> &measured = {});
 QString siteName(const Candidate &c);   // "AlF₃", "PVDF (CF₂)"
+QVector<Candidate> byShape(const QVector<Candidate> &c, bool sp2);   // a C 1s peak with the tail of graphite: only that; one known to have none: everything else
 QString likelyText(const QVector<Candidate> &c);   // "LiF or AlF₃"; "?" when nothing fits
 
 // the sample's fitted components with their likely species (second scans and doublet partners included)
@@ -38,6 +39,7 @@ struct Assigned {
     QString text;                // for the component table
     bool link = true;            // false: a satellite or lone partner peak, no evidence for a compound
 };
+constexpr double Sp2SatelliteWidth = 2;   // eV: a peak at the energies of the satellite of graphite and wider than this is the satellite; an assumption, single species are 1.0-1.6
 struct ChargeRef { double be = NAN, libBe = 284.8, shift = 0; QString label; bool sp2 = false; };
 ChargeRef chargeRef(const Sample &s);   // the files' main C 1s and the shift that puts the library on their scale
 QVector<Assigned> assignSample(const Sample &s);

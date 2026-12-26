@@ -26,6 +26,11 @@ void Plot::setRightLabel(const QString &label) {
     update();
 }
 
+void Plot::showX(double lo, double hi) {
+    m_view.reset(), anchorView();
+    if (m_view) m_view->primary.setLeft(lo), m_view->primary.setRight(hi);
+    update();
+}
 void Plot::resetView() {
     m_view.reset();
     update();
@@ -108,6 +113,7 @@ void Plot::boundsFree() {
             if (!usable(p, s.rightAxis) || (m_xMax > 0 && p.x() > m_xMax)) continue;
             a = std::min(a, tx(p.x()));
             b = std::max(b, tx(p.x()));
+            if (p.x() < m_yLo || p.x() > m_yHi) continue;
             double &lo = s.rightAxis ? rightLo : c;
             double &hi = s.rightAxis ? rightHi : d;
             lo = std::min(lo, tyAxis(p.y(), s.rightAxis));
@@ -439,6 +445,7 @@ void Plot::paintEvent(QPaintEvent *) {
                 continue;
             }
             const bool faded = i < s.faded.size() && s.faded[i];
+            if (faded && !r.contains(z)) continue;   // runs out of the plot
             QColor c = i < s.pointColor.size() && s.pointColor[i].isValid() ? s.pointColor[i] : s.color;
             if (faded) c.setAlphaF(0.3);
             p.setPen(QPen(c, 1.2));
@@ -562,7 +569,9 @@ void Plot::paintEvent(QPaintEvent *) {
         const int room = std::max(20, int(r.right()) - (lx + 24) - 4);
         p.drawText(lx + 24, ly + 19, p.fontMetrics().elidedText(s.label, Qt::ElideRight, room));
     }
-    drawNotes(p, r, lw > 0 ? QRectF(lo.x(), lo.y(), lw - 6, 8 + 22 * rows) : QRectF());
+    const QRectF words = lw > 0 ? QRectF(lo.x(), lo.y(), lw - 6, 8 + 22 * rows) : QRectF();
+    drawGrips(p, r, words);
+    drawNotes(p, r, words);
     // readout
     if (r.contains(m_mouse)) {
         double best = 30;
@@ -597,7 +606,68 @@ void Plot::paintEvent(QPaintEvent *) {
     }
 }
 
+int Plot::gripAt(const QPointF &q) const {
+    if (!m_gripsOn || !area().adjusted(-8, -8, 8, 8).contains(q)) return -1;
+    for (int pass = 0; pass < 2; ++pass)   // a spot lies over the lines
+        for (int k = 0; k < m_grips.size(); ++k) {
+            const QPointF d = q - gripPixel(k);
+            if (m_grips[k].kind == Grip::Spot ? pass == 0 && std::hypot(d.x(), d.y()) < 10 : pass == 1 && std::abs(d.x()) < 6) return k;
+        }
+    return -1;
+}
+QPointF Plot::gripPixel(int k) const {
+    const QRectF r = area();
+    const Grip &g = m_grips[k];
+    const bool moves = k == m_grip;
+    const double x = std::clamp(moves ? m_mouse.x() : px(g.at.x()), r.left(), r.right());
+    return {x, g.kind == Grip::Line ? r.center().y() : moves ? std::clamp(m_mouse.y(), r.top(), r.bottom()) : py(g.at.y())};
+}
+QPointF Plot::valueAt(const QPointF &q) const {
+    const double x = px(m_x0), y = py(m_y0);
+    return {m_x0 + (q.x() - x) / (px(m_x1) - x) * (m_x1 - m_x0), m_y0 + (q.y() - y) / (py(m_y1) - y) * (m_y1 - m_y0)};
+}
+void Plot::drawGrips(QPainter &p, const QRectF &r, const QRectF &legend) {
+    m_gripTexts.clear();
+    for (int k = 0; k < m_grips.size(); ++k) {
+        const Grip &g = m_grips[k];
+        const double x = px(g.at.x());
+        if (k != m_grip && (x < r.left() - 1 || x > r.right() + 1)) continue;   // zoomed away from it
+        const QPointF c = gripPixel(k);
+        if (g.kind == Grip::Spot) {
+            if (!r.adjusted(-1, -1, 1, 1).contains(c)) continue;
+            p.setPen(QPen(g.color, 2)), p.setBrush(palette().color(QPalette::Base));
+            p.drawEllipse(c, 5.5, 5.5);
+            m_gripTexts << QRectF(c.x() - 9, c.y() - 9, 18, 18);
+            continue;
+        }
+        QPen dash(g.color, 1.2, Qt::CustomDashLine);
+        dash.setDashPattern({4, 3});
+        p.setPen(dash), p.drawLine(QPointF(c.x(), c.x() > legend.left() && c.x() < legend.right() ? legend.bottom() : r.top()), QPointF(c.x(), r.bottom()));   // not through the legend
+        p.setPen(Qt::NoPen), p.setBrush(g.color), p.drawRoundedRect(QRectF(c.x() - 3, c.y() - 17, 6, 34), 2, 2);
+        const QString t = QStringLiteral("%1 eV").arg(k == m_grip ? valueAt(c).x() : g.at.x(), 0, 'f', g.decimals);
+        const double w = p.fontMetrics().horizontalAdvance(t) + 6;
+        const bool right = c.x() < r.center().x();   // towards the middle, where there is room
+        const QRectF b(right ? c.x() + 7 : c.x() - 7 - w, c.y() - 10, w, 20);
+        QColor back = palette().color(QPalette::Base);
+        back.setAlphaF(0.88);
+        p.fillRect(b, back), p.setPen(g.color), p.drawText(b, Qt::AlignCenter, t);
+        m_gripTexts << b << QRectF(c.x() - 5, c.y() - 19, 10, 38);
+    }
+    p.setBrush(Qt::NoBrush);
+}
+
 void Plot::mouseMoveEvent(QMouseEvent *e) {
+    if (m_grip >= 0) { m_mouse = e->position(), update(); return; }
+    if (!m_dragging && !m_boxing && (!m_grips.isEmpty() || !m_tips.isEmpty())) {
+        const int k = gripAt(e->position());
+        if (k >= 0) setCursor(m_grips[k].kind == Grip::Line ? Qt::SizeHorCursor : Qt::SizeAllCursor), setToolTip(m_grips[k].tip);
+        else {
+            if (m_overGrip) unsetCursor();
+            const auto t = std::find_if(m_tips.cbegin(), m_tips.cend(), [&](const Tip &q) { return QLineF(pixel(q.at), e->position()).length() < 14; });
+            setToolTip(t == m_tips.cend() ? QString() : t->text);
+        }
+        m_overGrip = k >= 0;
+    }
     if (m_dragging) {
         const QPointF delta = e->position() - m_mouse;
         const QRectF r = area();
@@ -691,6 +761,7 @@ void Plot::drawNotes(QPainter &p, const QRectF &r, const QRectF &legend) {
     }
     QVector<QRectF> taken;   // nothing else may be written there
     if (!legend.isNull()) taken << legend;
+    taken << m_gripTexts;
     if (m_view) taken << m_resetRect.adjusted(-4, -4, 4, 4);
     auto isFree = [&](const QRectF &b) {
         return r.adjusted(2, 2, -2, -2).contains(b) && std::none_of(taken.cbegin(), taken.cend(), [&](const QRectF &t) { return t.intersects(b); });
@@ -755,6 +826,10 @@ void Plot::drawNotes(QPainter &p, const QRectF &r, const QRectF &legend) {
         return std::any_of(m_notes.cbegin(), m_notes.cend(), [&](const Note &n) {
             return n.kind == Note::Band && b.right() > std::min(px(n.from.x()), px(n.to.x())) && b.left() < std::max(px(n.from.x()), px(n.to.x())); });
     };
+    // a label that stands over the maximum of another peak, or beyond it, reads as if it were that one's
+    auto overOther = [&](const QRectF &b, const Note &own) {
+        return std::count_if(m_notes.cbegin(), m_notes.cend(), [&](const Note &n) { return &n != &own && n.kind == Note::Label && px(n.from.x()) > std::min(b.left(), px(own.from.x())) - 3 && px(n.from.x()) < std::max(b.right(), px(own.from.x())) + 3; });
+    };
     for (const Note &n : m_notes) {
         if (n.title.isEmpty()) continue;
         double x = px(n.from.x()), y = r.top() + 40;
@@ -783,10 +858,10 @@ void Plot::drawNotes(QPainter &p, const QRectF &r, const QRectF &legend) {
                     if (!isFree(b)) continue;
                     const double dx = std::max({0.0, x - b.right(), b.left() - x1}), dy = std::max({0.0, y - b.bottom(), b.top() - y});
                     const double c = 60.0 * covered(b) + 1.0 * dx + 0.6 * dy + (n.kind == Note::Point && std::hypot(dx, dy) < 26 ? 200 : 0) + (w < 200 ? 30 : 0)
-                        + (n.kind == Note::Band ? 0.5 * std::abs(b.center().x() - (x + x1) / 2) : 0) + (n.kind == Note::Label && onBand(b) ? 150 : 0);
+                        + (n.kind == Note::Band ? 0.5 * std::abs(b.center().x() - (x + x1) / 2) : 0) + (n.kind == Note::Label ? (onBand(b) ? 150 : 0) + 260.0 * overOther(b, n) + 0.1 * std::abs(b.center().x() - x) : 0);
                     if (c < cost) cost = c, spot = b;
                 }
-            if (!spot.isNull() && cost < 300) break;   // else try narrower
+            if (!spot.isNull() && cost < 300 && !(n.kind == Note::Label && overOther(spot, n))) break;   // else try narrower
         }
         if (spot.isNull()) continue;   // no room at all: the words also stand under the plot
         if (n.kind == Note::Point) {
@@ -830,6 +905,12 @@ void Plot::mousePressEvent(QMouseEvent *e) {
         setCursor(Qt::CrossCursor);
         return;
     }
+    if (e->button() == Qt::LeftButton)
+        if (const int k = gripAt(e->position()); k >= 0) {
+            m_pressed = m_mouse = e->position(), m_grip = k;
+            update();
+            return;
+        }
     if (m_interactive && e->button() == Qt::LeftButton && area().contains(e->position())) {
         m_dragging = true;
         m_pressed = m_mouse = e->position();
@@ -840,8 +921,23 @@ void Plot::mousePressEvent(QMouseEvent *e) {
 }
 
 void Plot::mouseReleaseEvent(QMouseEvent *e) {
+    if (m_grip >= 0 && e->button() == Qt::LeftButton) {
+        const QPointF d = e->position() - m_pressed;
+        const Grip g = m_grips[m_grip];
+        m_mouse = e->position();
+        QPointF to = valueAt(gripPixel(m_grip));
+        m_grip = -1, update();
+        if (d.manhattanLength() < 4) return;
+        if (std::abs(d.x()) < 4) to.setX(g.at.x());
+        if (std::abs(d.y()) < 4 || g.kind == Grip::Line) to.setY(g.at.y());
+        if (to != g.at) emit gripMoved(g.id, to);
+        return;
+    }
     if (e->button() == Qt::LeftButton && m_dragging && (e->position() - m_pressed).manhattanLength() < 4)
+    {
         if (const QString id = noteAt(e->position()); !id.isEmpty()) emit noteClicked(id);
+        else if (!m_logX && !m_logY) emit clicked(valueAt(e->position()));
+    }
     if (m_boxing) {
         m_boxing = false;
         unsetCursor();
@@ -871,6 +967,7 @@ void Plot::mouseReleaseEvent(QMouseEvent *e) {
 }
 
 void Plot::mouseDoubleClickEvent(QMouseEvent *e) {
+    if (const int k = gripAt(e->position()); k >= 0 && e->button() == Qt::LeftButton) { emit gripReset(m_grips[k].id); return; }
     if (m_interactive && e->button() == Qt::LeftButton && area().contains(e->position())) resetView();
     else QWidget::mouseDoubleClickEvent(e);
 }

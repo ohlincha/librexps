@@ -1,0 +1,507 @@
+#include "gui/remote.h"
+
+#include "app/plot.h"
+#include "app/theme.h"
+#include "core/fit_texts.h"
+#include "gui/fitpage.h"
+#include "gui/mainwindow.h"
+
+#include <QtWidgets>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLocalServer>
+#include <QLocalSocket>
+
+namespace {
+QString u(const char *t) { return QString::fromUtf8(t); }
+QJsonArray list(const QStringList &l) { return QJsonArray::fromStringList(l); }
+QJsonObject ok(QJsonObject o = {}) { o["ok"] = true; return o; }
+QJsonObject no(const QString &why, const QStringList &choices = {}) {   // a question of the program is an answer with its choices
+    QJsonObject o{{"ok", false}, {"error", why}};
+    if (!choices.isEmpty()) o["choices"] = list(choices);
+    return o;
+}
+QString plain(const QString &t) { return (Qt::mightBeRichText(t) ? QTextDocumentFragment::fromHtml(t).toPlainText() : t).trimmed(); }
+QString said(const QLabel *l) { return l->isHidden() ? QString() : plain(l->text()); }
+QStringList items(const QComboBox *c) { QStringList t; for (int i = 0; i < c->count(); ++i) t << c->itemText(i); return t; }
+int find(const QStringList &names, const QString &what) {   // the whole name first, then the only one that begins so
+    int hit = -1;
+    for (int i = 0; i < names.size(); ++i) if (!names[i].compare(what, Qt::CaseInsensitive)) return i;
+    for (int i = 0; i < names.size(); ++i) if (!what.isEmpty() && names[i].startsWith(what, Qt::CaseInsensitive)) { if (hit >= 0) return -1; hit = i; }
+    return hit;
+}
+bool number(const QString &t, double *v) {
+    bool good = false;
+    *v = QString(t).replace(QLatin1Char(','), QLatin1Char('.')).toDouble(&good);
+    return good && std::isfinite(*v);
+}
+QJsonObject written(const QString &f, const QByteArray &data) {
+    QSaveFile out(f);
+    if (!out.open(QIODevice::WriteOnly) || out.write(data) != data.size() || !out.commit()) return no(u("Not saved: ") + out.errorString());
+    return ok({{"file", f}});
+}
+// FILE [--replace]: empty when it may be written
+QJsonObject target(const QString &f, bool replace, const QString &cmd) {
+    if (f.isEmpty()) return no(u("Which file?"), {cmd + u(" FILE")});
+    if (QFileInfo(f).isDir()) return no(u("This is a folder: ") + f);
+    if (!replace && QFileInfo::exists(f)) return no(u("%1 exists. Replace it?").arg(f), {cmd + QLatin1Char(' ') + f + u(" --replace")});
+    return {};
+}
+void name(QObject *o, const char *commands) { o->setProperty("commands", QString::fromLatin1(commands)); }
+}  // namespace
+
+QString Remote::socketName() {
+    const QString user = qEnvironmentVariable("USER", qEnvironmentVariable("USERNAME", "user"));
+    return qEnvironmentVariable("LIBREXPS_REMOTE", u("librexps-") + user);
+}
+QString Remote::path(const QString &p) const { return p.isEmpty() ? p : QDir::cleanPath(QDir(cwd_.isEmpty() ? QDir::currentPath() : cwd_).absoluteFilePath(p)); }
+
+void Remote::add(const QString &n, const QString &args, const QString &help, const QString &example, std::function<QJsonObject(const QStringList &)> run) {
+    commands_ << Command{n, args, help, example, std::move(run)};
+}
+
+Remote::Remote(MainWindow *w) : QObject(w), w_(w), f_(w->fit_) {
+    const auto pages = [this] { QStringList t; for (int i = 0; i < w_->modes_->count(); ++i) t << w_->modes_->item(i)->text(); return t; };
+    add("help", "[COMMAND | page | marks | species | about]", "All commands; or a text of the Help menu, opened in the window", "help species", [this](const QStringList &a) {
+        const QString t = a.value(0).toLower();
+        if (t == "about") return ok({{"text", u("LibreXPS %1. Fits XPS spectra and checks peak fits: analysis only, no instrument control. MIT licence.").arg(QLatin1String(LIBREXPS_VERSION))}});
+        if (t == "page" || t == "marks" || t == "species") {
+            w_->showHelp(t == "species" ? t : t == "page" && a.size() > 1 ? a.mid(1).join(' ').toLower() : QString());
+            return ok({{"text", w_->helpText_->toPlainText()}});
+        }
+        QJsonArray all;
+        for (const Command &c : commands_) if (t.isEmpty() || c.name == t) all << QJsonObject{{"command", c.name}, {"arguments", c.args}, {"help", c.help}, {"example", u("librexps-cli --remote ") + c.example}};
+        return all.isEmpty() ? no(u("No command ") + t, {"help"}) : ok({{"commands", all}});
+    });
+    add("state", "", "Files, sample, page, line, model, verdicts, messages, and whether a fit runs", "state", [this](const QStringList &) { return ok(state()); });
+    add("open", "FILE|FOLDER...", "Opens fit files, spectra, saved fits or whole folders beside those open", "open sample.xlsx", [this](const QStringList &a) {
+        QStringList f;
+        for (const QString &p : a) if (f << path(p); !QFileInfo::exists(f.last())) return no(u("No such file: ") + f.last());
+        if (f.isEmpty()) return no(u("Which files?"), {"open FILE"});
+        w_->openFiles(f), w_->showMode();
+        QJsonObject o = state();
+        if (!w_->notOpened_.isEmpty() && w_->samples_.isEmpty()) return o["error"] = u("Nothing opened"), o["ok"] = false, o;
+        return ok(o);
+    });
+    add("clear", "", "Closes all samples. Files are not changed", "clear", [this](const QStringList &) { w_->clear_->click(); return ok(state()); });
+    add("page", "NAME", "Shows a page (mode)", "page Fit", [this, pages](const QStringList &a) {
+        const int k = find(pages(), a.join(' '));
+        if (k < 0) return no(u("Which page?"), pages());
+        w_->modes_->setCurrentRow(k);
+        return ok(state());
+    });
+    add("sample", "NAME", "Shows a sample", "sample Example", [this](const QStringList &a) {
+        const int k = find(items(w_->sample_), a.join(' '));
+        if (k < 0) return no(w_->samples_.isEmpty() ? u("No files open") : u("Which sample?"), items(w_->sample_));
+        w_->sample_->setCurrentIndex(k), w_->showMode();
+        return ok(state());
+    });
+    add("tab", "LINE", "Shows a line of the sample (pages Check fits and Fit)", "tab \"C 1s\"", [this](const QStringList &a) {
+        const int m = w_->modes_->currentRow();
+        if (m > 1) return no(u("This page has no lines."), {"page Check fits", "page Fit"});
+        if (m == 1) if (const QJsonObject e = needFit(false); !e.isEmpty()) return e;
+        QTabBar *t = m ? f_->tabs_ : w_->tabs_;
+        QStringList n;
+        for (int i = 0; i < t->count(); ++i) n << plain(t->tabText(i)).remove('&');
+        const int k = find(n, a.join(' '));
+        if (k < 0) return no(u("Which line?"), n);
+        t->setCurrentIndex(k);
+        return ok(state());
+    });
+    addFit();
+    add("table", "", "The table of the page: columns, units, rows", "table", [this](const QStringList &) { return tableNow(); });
+    add("answers", "", "What the page says on the right: verdict, text, what to do", "answers", [this](const QStringList &) { return answersNow(); });
+    add("details", "[PLACE]", "Page Check fits: opens the details of the checks, at a line", "details \"C 1s\"", [this](const QStringList &a) {
+        if (w_->assessed_.isEmpty()) return no(u("No files open"));
+        w_->showDetails(a.join(' '));
+        return ok({{"text", w_->detailsText_ ? w_->detailsText_->toPlainText() : QString()}});
+    });
+    add("save", "FILE [--replace]", "FILE.json: the fit (page Fit). Any other name: the report of all samples as text", "save report.txt", [this](QStringList a) {
+        const bool replace = a.removeAll(u("--replace"));
+        const QString f = path(a.join(' '));
+        const bool fit = f.endsWith(".json", Qt::CaseInsensitive);
+        if (fit) if (const QJsonObject e = needFit(false); !e.isEmpty()) return e;
+        if (!fit && w_->samples_.isEmpty()) return no(u("No files open"));
+        if (const QJsonObject e = target(f, replace, "save"); !e.isEmpty()) return e;
+        QString why;
+        if (!(fit ? f_->saveTo(f, &why) : w_->saveReportTo(f, &why))) return no(u("Not saved: ") + why);
+        return ok({{"file", f}});
+    });
+    add("export", "FILE [--replace]", "The table of the page as text with tabs", "export table.txt", [this](QStringList a) {
+        const bool replace = a.removeAll(u("--replace"));
+        const QString f = path(a.join(' '));
+        const QJsonObject t = tableNow();
+        if (!t["ok"].toBool()) return t;
+        if (const QJsonObject e = target(f, replace, "export"); !e.isEmpty()) return e;
+        return written(f, t["text"].toString().toUtf8());
+    });
+    add("copy", "table|report", "To the clipboard: the table of the page, or the report", "copy table", [this](const QStringList &a) {
+        if (a.value(0) == "report") { if (!w_->copy_->isEnabled()) return no(u("No files open")); w_->copy_->trigger(); return ok(); }
+        if (a.value(0) != "table") return no(u("Copy what?"), {"copy table", "copy report"});
+        const QJsonObject t = tableNow();
+        if (t["ok"].toBool()) QApplication::clipboard()->setText(t["text"].toString());
+        return t["ok"].toBool() ? ok() : t;
+    });
+    add("factors", "[facility | file FILE.csv | estimate | save FILE.csv [--replace]]", "Sensitivity factors: list, choose, estimate from the open files, save the estimate", "factors file rsf.csv", [this](QStringList a) {
+        const QString what = a.isEmpty() ? QString() : a.takeFirst();
+        const bool replace = a.removeAll(u("--replace"));
+        const QString f = path(a.join(' '));
+        if (what == "save") {
+            if (w_->estimate_.isEmpty()) return no(u("No factors can be estimated from the files open."));
+            if (const QJsonObject e = target(f, replace, "factors save"); !e.isEmpty()) return e;
+            return xps::saveRsf(f, w_->estimate_) ? ok({{"file", f}}) : no(u("Not saved: ") + f);
+        }
+        if (!what.isEmpty()) {
+            if (f_->running()) return no(u("A fit is running."), {"fit wait", "fit cancel"});
+            const int k = QStringList{"facility", "file", "estimate"}.indexOf(what);
+            if (k < 0) return no(u("Which factors?"), {"factors facility", "factors file FILE", "factors estimate"});
+            if (k == 1 && f.isEmpty()) return no(u("Which file?"), {"factors file FILE"});
+            if (k == 2 && w_->estimate_.isEmpty()) return no(u("No factors can be estimated from the files open."));
+            QString why;
+            if (!w_->useRsf(k, f, &why)) return no(u("Not read: ") + why);
+            w_->rsfSource_->setCurrentIndex(k), w_->showMode();
+        }
+        QJsonObject v;
+        for (auto i = xps::rsf().cbegin(); i != xps::rsf().cend(); ++i) v[i.key()] = i.value();
+        return ok({{"in_use", w_->rsfLabel()}, {"factors", v}});
+    });
+    add("check", "", "Checks the files again", "check", [this](const QStringList &) {
+        if (w_->modes_->currentRow() == 1) return no(u("On the page Fit this button fits again."), {"fit start"});
+        if (!w_->again_->isEnabled()) return no(u("No files open"));
+        w_->again_->click();
+        return ok(state());
+    });
+    add("theme", "light|dark|system", "Appearance of the window", "theme light", [this](const QStringList &a) {
+        for (QAction *x : w_->menuBar()->findChildren<QAction *>()) if (x->isCheckable() && !a.isEmpty() && x->property("theme").toString() == a[0]) { x->trigger(); return ok({{"theme", a[0]}}); }
+        return no(u("Which theme?"), {"light", "dark", "system"});
+    });
+    add("points", "on|off", "A marker at each measured point", "points on", [this](const QStringList &a) {
+        if (a.value(0) != "on" && a.value(0) != "off") return no(u("On or off?"), {"on", "off"});
+        for (QAction *x : w_->menuBar()->findChildren<QAction *>()) if (x->property("commands").toString() == "points") x->setChecked(a[0] == "on");
+        return ok({{"points", a[0]}});
+    });
+    add("zoom", "LO HI | reset", "The energies shown in the plot (eV)", "zoom 280 292", [this](const QStringList &a) {
+        const int m = w_->modes_->currentRow();
+        if (m > 1) return no(u("This page has no plot."), {"page Check fits", "page Fit"});
+        Plot *p = m ? f_->plot_[0] : w_->plot_;
+        double lo = 0, hi = 0;
+        if (a.value(0) == "reset") p->resetView();
+        else if (a.size() != 2 || !number(a[0], &lo) || !number(a[1], &hi) || lo == hi) return no(u("From where to where?"), {"zoom LO HI", "zoom reset"});
+        else p->showX(std::min(lo, hi), std::max(lo, hi));
+        return ok();
+    });
+    add("picture", "FILE.png [--replace]", "The window as a picture", "picture window.png", [this](QStringList a) {
+        const bool replace = a.removeAll(u("--replace"));
+        const QString f = path(a.join(' '));
+        if (const QJsonObject e = target(f, replace, "picture"); !e.isEmpty()) return e;
+        return w_->grab().save(f, f.endsWith(".png", Qt::CaseInsensitive) ? nullptr : "PNG") ? ok({{"file", f}}) : no(u("Not saved: ") + f);
+    });
+    add("quit", "", "Closes the program. A fit not saved is lost", "quit", [this](const QStringList &) { QTimer::singleShot(100, w_, [] { QApplication::quit(); }); return ok(); });
+    bind();
+    connect(f_, &FitPage::changed, this, &Remote::answerWaiting);
+}
+
+QJsonObject Remote::needFit(bool peaks) {
+    if (w_->samples_.isEmpty()) return no(u("No files open"), {"open FILE"});
+    if (w_->modes_->currentRow() != 1) return no(u("This belongs to the page Fit."), {"page Fit"});
+    if (f_->running()) return no(u("A fit is running."), {"fit wait", "fit cancel"});
+    if (!f_->now()) return no(u("There is no fit."), {"fit start"});
+    if (peaks && !f_->shown()) return no(u("This line has no fit."), {"tab LINE"});
+    return {};
+}
+QJsonObject Remote::edited(const QString &why) const {   // after a change that fits again
+    if (!f_->running()) return no(u("Not changed: ") + why);
+    return ok({{"busy", true}, {"next", "fit wait"}});
+}
+QJsonObject Remote::selectPeak(const QString &n) {
+    const xps::fit::Fit *f = f_->shown();
+    const int k = n.toInt();
+    if (k < 1 || k > f->model.peaks.size()) { QStringList c; for (int i = 1; i <= f->model.peaks.size(); ++i) c << QString::number(i); return no(u("Which peak? The number in the table."), c); }
+    f_->both_->setChecked(false);   // peaks are changed in one plot
+    for (int i = 0; i < f->model.peaks.size(); ++i) if (xps::fit::numberOf(*f, i) == k) { f_->select(f->model.peaks[i].name); break; }
+    return {};
+}
+QJsonObject Remote::peakSet(const QStringList &a) {   // N PROPERTY VALUE
+    const QStringList props{"line", "shape", "position", "width", "area", "splitting", "ratio"};
+    if (const QJsonObject e = selectPeak(a.value(0)); !e.isEmpty()) return e;
+    const int what = find(props, a.value(1));
+    if (what < 0) return no(u("Which property?"), props);
+    const QString v = a.mid(2).join(' ');
+    if (what < 2) {   // the lists in the table
+        auto *c = qobject_cast<QComboBox *>(f_->table_->cellWidget(a[0].toInt() - 1, what + 1));
+        if (!c) return no(u("This peak has no such list."));
+        QStringList names = items(c), tips;
+        for (int i = 0; i < c->count(); ++i) tips << c->itemData(i, Qt::ToolTipRole).toString();
+        int k = find(names, v);
+        if (k < 0) k = find(tips, v);
+        if (k < 0) return no(u("Which %1?").arg(props[what]), names);
+        if (k == c->currentIndex()) return no(u("Not changed: it is so already."));
+        emit c->activated(k);
+        QCoreApplication::sendPostedEvents(f_);
+        return edited(u("not possible for this peak."));
+    }
+    double x = 0;
+    if (what >= 5) {
+        QLineEdit *e = f_->pair_[what - 5];
+        if (e->isHidden()) return no(u("This peak is no doublet."));
+        if (!number(v, &x)) return no(u("Which value?"));
+        e->setText(v), f_->setPair(what - 5);
+        return edited(u("not a value for this."));
+    }
+    QComboBox *how = f_->how_[what - 2];
+    QLineEdit *value = f_->value_[what - 2];
+    int k = v == "fixed" ? 1 : find(items(how), v);
+    if (number(v, &x)) k = 1, value->setText(QString(v).replace(',', '.'));
+    if (k < 0) return no(u("A number (then fixed), or one of these:"), items(how));
+    f_->setParam(what - 2, k);
+    return edited(u("not a value for this, or it is so already."));
+}
+
+void Remote::addFit() {
+    add("fit", "start | wait [SECONDS] | cancel", "Fits again; waits until the fit is done (600 s when no limit is given); stops it", "fit wait 120", [this](const QStringList &a) {
+        const QString t = a.value(0);
+        if (t == "wait") return ok(state());   // the socket answers when the fit is done
+        if (t == "cancel") { if (!f_->running()) return no(u("No fit is running.")); f_->cancel_->click(); return ok(state()); }
+        if (t != "start") return no(u("What?"), {"fit start", "fit wait", "fit cancel"});
+        if (const QJsonObject e = needFit(false); !e.isEmpty() && (f_->running() || w_->samples_.isEmpty() || w_->modes_->currentRow() != 1)) return e;
+        w_->again_->click();
+        return edited(u("nothing to fit."));
+    });
+    add("model", "proposed|other|file|edited [both on|off]", "Which model of the line is used; both: the two models side by side", "model other", [this](const QStringList &a) {
+        if (const QJsonObject e = needFit(false); !e.isEmpty()) return e;
+        const QStringList names{"proposed", "other", "file", "edited"};
+        QRadioButton *b[4] = {f_->proposed_, f_->other_, f_->file_, f_->edit_};
+        QStringList there;
+        for (int i = 0; i < 4; ++i) if (!b[i]->isHidden() && b[i]->isEnabled()) there << names[i];
+        const bool both = !f_->both_->isHidden();
+        if (both) there << "both on" << "both off";
+        if (a.value(0) == "both" && both && (a.value(1) == "on" || a.value(1) == "off")) { f_->both_->setChecked(a[1] == "on"); return ok(state()); }
+        if (a.size() != 1 || !there.contains(a[0])) return no(u("Which model?"), there);
+        b[names.indexOf(a[0])]->click();
+        return ok(state());
+    });
+    add("background", "TYPE", "Background of the line: shirley, shirley-static, linear, tougaard", "background linear", [this](const QStringList &a) {
+        if (const QJsonObject e = needFit(); !e.isEmpty()) return e;
+        QStringList ids;
+        for (int i = 0; i < f_->back_->count(); ++i) ids << f_->back_->itemData(i).toString();
+        const int k = ids.indexOf(a.join('-').toLower());
+        if (k < 0) return no(u("Which background?"), ids);
+        f_->back_->setCurrentIndex(k);
+        emit f_->back_->activated(k);
+        return edited(u("it is so already."));
+    });
+    add("range", "LO HI | reset", "The energies fitted (eV)", "range 280 294", [this](const QStringList &a) {
+        if (const QJsonObject e = needFit(); !e.isEmpty()) return e;
+        double lo = 0, hi = 0;
+        if (a.value(0) == "reset") {
+            const auto r = f_->range_.constFind(f_->now()->data[f_->line_].name);
+            if (f_->kind() != FitPage::Edited || r == f_->range_.cend()) return no(u("Not changed: it is as it was."));
+            lo = r->first, hi = r->second;
+        } else if (a.size() != 2 || !number(a[0], &lo) || !number(a[1], &hi)) return no(u("From where to where?"), {"range LO HI", "range reset"});
+        f_->setRange(std::min(lo, hi), std::max(lo, hi));
+        return edited(u("the same range, too few points, or a peak would lie outside."));
+    });
+    add("peak", "add BE | remove N | select N | set N line|shape|position|width|area|splitting|ratio VALUE | move N BE", "Changes the peaks of the line; N as in the table. VALUE of position, width, area: a number (fixed), fixed, free, or \"with peak 2\"",
+        "peak set 2 position 286.4", [this](const QStringList &a) {
+        if (const QJsonObject e = needFit(); !e.isEmpty()) return e;
+        const QString t = a.value(0);
+        double be = 0;
+        if (t == "add") {
+            const xps::fit::Fit *f = f_->shown();
+            if (!number(a.value(1), &be) || be < f->be.first() || be > f->be.last()) return no(u("At which energy? %1 to %2 eV.").arg(f->be.first(), 0, 'f', 1).arg(f->be.last(), 0, 'f', 1));
+            f_->both_->setChecked(false), f_->addPeak(be);
+            return edited(u("no fit."));
+        }
+        if (t == "set") return peakSet(a.mid(1));
+        if (t != "remove" && t != "select" && t != "move") return no(u("What?"), {"peak add BE", "peak remove N", "peak select N", "peak set N PROPERTY VALUE", "peak move N BE"});
+        if (t == "move" && !number(a.value(2), &be)) return no(u("To which energy?"));
+        if (const QJsonObject e = selectPeak(a.value(1)); !e.isEmpty()) return e;
+        if (t == "select") return ok(state());
+        if (t == "move") f_->moveTop(QPointF(be, f_->top_.y()));
+        else if (f_->remove_->isEnabled()) f_->removePeak();
+        return edited(u("the last peak stays."));
+    });
+    add("undo", "", "Takes back the last change of the model", "undo", [this](const QStringList &) {
+        if (const QJsonObject e = needFit(false); !e.isEmpty()) return e;
+        if (f_->undo_.isEmpty()) return no(u("Nothing to undo."));
+        f_->undoButton_->click();
+        return ok(state());
+    });
+}
+
+QJsonObject Remote::state() const {
+    const bool fit = w_->modes_->currentRow() == 1;
+    QStringList messages;
+    for (const QLabel *l : {w_->status_, w_->unread_, static_cast<QLabel *>(fit ? f_->message_ : w_->lineNote_)}) if (const QString t = said(l); !t.isEmpty()) messages << t;
+    QJsonObject o{{"version", LIBREXPS_VERSION}, {"files", list(w_->paths_)}, {"samples", list(items(w_->sample_))}, {"sample", w_->sample_->currentText()},
+                  {"page", w_->modes_->currentItem() ? w_->modes_->currentItem()->text() : QString()}, {"factors", w_->rsfLabel()}, {"busy", f_->running()}, {"messages", list(messages)}};
+    if (f_->running()) o["lines_done"] = f_->finished_->load(), o["lines"] = f_->progress_->maximum();
+    if (w_->modes_->currentRow() < 2) {
+        QTabBar *t = fit ? f_->tabs_ : w_->tabs_;
+        QStringList n;
+        for (int i = 0; i < t->count(); ++i) n << plain(t->tabText(i)).remove('&');
+        o["tabs"] = list(n), o["tab"] = n.value(t->currentIndex());
+    }
+    if (fit && f_->now() && !f_->running()) {
+        o["model"] = f_->kind() == FitPage::Edited ? "edited" : f_->kind() == FitPage::FromFile ? "file" : f_->line_ >= 0 && f_->line_ < f_->now()->data.size() && f_->chosen(f_->now()->data[f_->line_].name) ? "other" : "proposed";
+        o["background"] = f_->back_->currentData().toString();
+        if (const auto *s = f_->shown(); s && !s->be.isEmpty()) {
+            o["range"] = QJsonArray{s->be.first(), s->be.last()};
+            for (int i = 0; i < s->model.peaks.size(); ++i) if (s->model.peaks[i].name == f_->peak_) o["peak"] = xps::fit::numberOf(*s, i);
+        }
+        o["can_undo"] = !f_->undo_.isEmpty();
+    }
+    if (const QJsonObject a = answersNow(); a["ok"].toBool()) o["answers"] = a["answers"];
+    return o;
+}
+QJsonObject Remote::answersNow() const {
+    if (w_->samples_.isEmpty()) return no(u("No files open"), {"open FILE"});
+    QJsonArray all;
+    const auto put = [&](const QString &about, const QLabel *word, const QLabel *text, const QLabel *todo) { all << QJsonObject{{"about", about}, {"verdict", said(word)}, {"text", said(text)}, {"to_do", said(todo)}}; };
+    if (w_->modes_->currentRow() == 1) {
+        if (f_->running()) return no(u("A fit is running."), {"fit wait", "fit cancel"});
+        for (int k = 0; k < 3; ++k) if (!f_->box_[k]->isHidden()) put(QStringList{"this fit", "amounts", "species"}[k], f_->word_[k], f_->text_[k], f_->todo_[k]);
+        return ok({{"answers", all}});
+    }
+    for (int k = 0; k < 2; ++k) if (!w_->answerBox_[k]->isHidden()) put(k ? "species" : "amounts", w_->answerWord_[k], w_->answerText_[k], w_->answerTodo_[k]);
+    QJsonObject o{{"answers", all}, {"checked", said(w_->checked_)}};
+    if (w_->modes_->currentRow() > 1) o["note"] = w_->gridNote_->toPlainText();
+    return ok(o);
+}
+QJsonObject Remote::tableNow() const {
+    if (w_->samples_.isEmpty()) return no(u("No files open"), {"open FILE"});
+    const int m = w_->modes_->currentRow();
+    if (m == 1 && f_->running()) return no(u("A fit is running."), {"fit wait", "fit cancel"});
+    const QTableWidget *t = m == 0 ? w_->table_ : m == 1 ? f_->table_ : w_->grid_;
+    if (!t->rowCount()) return no(u("This page has no table."));
+    static const QRegularExpression unit(u("^(.*\\S)\\s*\\((eV|cps eV|at\\.%|%|σ)\\)$"));
+    QStringList heads, units, text;
+    for (int c = 0; c < t->columnCount(); ++c) {
+        const auto *h = t->horizontalHeaderItem(c);
+        const QString s = h ? h->text().simplified() : QString();
+        const auto x = unit.match(s);
+        heads << (x.hasMatch() ? x.captured(1) : s), units << (x.hasMatch() ? x.captured(2) : s == u("at.%") || s == u("eV") ? s : QString());
+    }
+    QJsonArray rows;
+    for (int r = 0; r < t->rowCount(); ++r) {
+        QStringList row;
+        for (int c = 0; c < t->columnCount(); ++c) {
+            const auto *b = qobject_cast<const QComboBox *>(t->cellWidget(r, c));
+            const auto *l = qobject_cast<const QLabel *>(t->cellWidget(r, c));
+            const auto *i = t->item(r, c);
+            row << (b ? b->currentText() : l ? plain(l->text()) : i ? i->text().isEmpty() ? i->toolTip() : i->text() : QString()).simplified();
+        }
+        rows << list(row), text << row.join('\t');
+    }
+    QString all = heads.join('\t') + '\n' + text.join('\n') + '\n';   // what "Copy table" copies, where the page has it
+    if (m == 1) { const auto f = f_->seen(-1); all = xps::fit::table(f) + '\n' + xps::fit::notes(f); }
+    if (const int k = w_->sample_->currentIndex(); m == 4 && k >= 0 && k < w_->assessed_.size()) all = xps::amountsTable(w_->assessed_[k]);
+    return ok({{"columns", list(heads)}, {"units", list(units)}, {"rows", rows}, {"text", all}});
+}
+
+QJsonObject Remote::handle(const QJsonObject &q) {
+    const QString n = q["cmd"].toString().toLower();
+    QStringList a, names;
+    for (const auto &v : q["args"].toArray()) a << v.toVariant().toString();
+    cwd_ = q["cwd"].toString();
+    if (QApplication::activeModalWidget() && !QStringList{"state", "help", "picture"}.contains(n)) return no(u("A dialog is open. Close it first."));
+    if (f_->running() && QStringList{"open", "clear", "sample", "check"}.contains(n)) return no(u("A fit is running."), {"fit wait", "fit cancel"});
+    for (const Command &c : commands_) {
+        if (c.name == n) return c.run(a);
+        names << c.name;
+    }
+    return no(n.isEmpty() ? u("Which command?") : u("No command ") + n, names);
+}
+
+static constexpr qint64 kLongest = 1 << 20;   // bytes of one command
+bool Remote::listen(QString *why) {
+    // the first window holds the lock as long as it lives: a busy one is not taken for a crashed one
+    lock_ = std::make_unique<QLockFile>(QDir::temp().filePath(socketName() + ".lock"));
+    lock_->setStaleLockTime(0);
+    if (!lock_->tryLock(0)) { *why = u("Commands (librexps-cli --remote) go to the window opened first"); return false; }
+    QLocalSocket other;   // a socket left by a program that crashed is taken over, one that answers is not
+    other.connectToServer(socketName());
+    if (other.waitForConnected(300)) { *why = u("Commands (librexps-cli --remote) go to the window opened first"); return false; }
+    QLocalServer::removeServer(socketName());
+    server_ = new QLocalServer(this);
+    server_->setSocketOptions(QLocalServer::UserAccessOption);
+    if (!server_->listen(socketName())) { *why = u("No commands from outside: ") + server_->errorString(); return false; }
+    connect(server_, &QLocalServer::newConnection, this, [this] {
+        while (QLocalSocket *s = server_->nextPendingConnection()) {
+            s->setReadBufferSize(kLongest);
+            connect(s, &QLocalSocket::disconnected, s, &QObject::deleteLater);
+            connect(s, &QLocalSocket::readyRead, this, [this, s] { read(s); });
+            read(s);
+        }
+    });
+    return true;
+}
+static void send(QLocalSocket *s, const QJsonObject &o) { s->write(QJsonDocument(o).toJson(QJsonDocument::Compact) + '\n'), s->flush(); }
+void Remote::read(QLocalSocket *s) {
+    const QPointer<QLocalSocket> there = s;
+    // too long: said once, the rest is read and dropped. Hanging up while the sender still writes loses the answer on macOS
+    if (s->property("dropped").toBool()) { s->readAll(); return; }
+    if (s->bytesAvailable() >= kLongest && !s->canReadLine()) { s->setProperty("dropped", true), s->readAll(), send(s, no(u("The command is too long."))); return; }
+    while (there && s->canReadLine()) {
+        QJsonParseError e;
+        const auto d = QJsonDocument::fromJson(s->readLine(), &e);
+        if (!d.isObject()) { send(s, no(u("No JSON object: ") + e.errorString())); continue; }
+        const QJsonObject q = d.object();
+        const auto a = q["args"].toArray();
+        if (q["cmd"].toString() == "fit" && a.at(0).toString() == "wait") {
+            double t = 600;
+            if (a.size() > 1 && (!number(a.at(1).toVariant().toString(), &t) || t < 0 || t > 86400)) { send(s, no(u("How many seconds?"))); continue; }
+            if (f_->running()) {
+                waiting_ << Waiting{s, QDateTime::currentMSecsSinceEpoch() + qint64(t * 1000)};
+                QTimer::singleShot(int(t * 1000) + 5, this, &Remote::answerWaiting);
+                continue;
+            }
+        }
+        const QJsonObject o = handle(q);
+        if (there) send(s, o);
+    }
+}
+void Remote::answerWaiting() {
+    const auto all = std::exchange(waiting_, {});
+    const bool busy = f_->running();
+    for (const Waiting &x : all) {
+        if (!x.socket) continue;
+        if (!busy) send(x.socket, ok(state()));
+        else if (QDateTime::currentMSecsSinceEpoch() < x.until) waiting_ << x;
+        else { QJsonObject o = state(); o["ok"] = false, o["error"] = u("The fit is still running."), o["choices"] = list({"fit wait", "fit cancel"}); send(x.socket, o); }
+    }
+}
+
+void Remote::bind() {
+    MainWindow &w = *w_;
+    FitPage &f = *f_;
+    name(w.open_, "open"), name(w.clear_, "clear"), name(w.again_, "check|fit"), name(w.modes_, "page"), name(w.sample_, "sample"), name(w.tabs_, "tab");
+    name(w.rsfSource_, "factors"), name(w.saveRsf_, "factors"), name(w.copyTable_, "copy"), name(w.table_, "table|details"), name(w.grid_, "table|details");
+    name(w.gridNote_, "answers|help|details"), name(w.plot_, "zoom|details"), name(w.resid_, "zoom"), name(w.save_, "save"), name(w.copy_, "copy");
+    name(f.proposed_, "model"), name(f.other_, "model"), name(f.file_, "model"), name(f.edit_, "model"), name(f.both_, "model"), name(f.back_, "background");
+    name(f.add_, "peak"), name(f.remove_, "peak"), name(f.undoButton_, "undo"), name(f.tabs_, "tab"), name(f.table_, "table|peak"), name(f.save_, "save"), name(f.copy_, "copy"), name(f.cancel_, "fit");
+    for (int k = 0; k < 3; ++k) name(f.how_[k], "peak"), name(f.value_[k], "peak");
+    for (int k = 0; k < 2; ++k) name(f.pair_[k], "peak"), name(f.plot_[k], "zoom|peak|range"), name(f.resid_[k], "zoom");
+}
+QStringList Remote::uncovered() const {
+    QStringList out, names;
+    for (const Command &c : commands_) names << c.name;
+    const auto look = [&](const QObject *o, const QString &what) {
+        const QStringList mine = o->property("commands").toString().split('|', Qt::SkipEmptyParts);
+        if (mine.isEmpty()) out << what + u(" has no command");
+        for (const QString &m : mine) if (!names.contains(m)) out << what + u(": no command ") + m;
+    };
+    const std::function<void(const QList<QAction *> &)> menu = [&](const QList<QAction *> &l) {
+        for (const QAction *a : l) if (a->menu()) menu(a->menu()->actions()); else if (!a->isSeparator()) look(a, u("Menu ") + a->text());
+    };
+    menu(w_->menuBar()->actions());
+    for (const QWidget *x : w_->centralWidget()->findChildren<QWidget *>()) {
+        const bool button = qobject_cast<const QAbstractButton *>(x), text = qobject_cast<const QTextBrowser *>(x);
+        const bool other = qobject_cast<const QComboBox *>(x) || qobject_cast<const QLineEdit *>(x) || qobject_cast<const QAbstractSpinBox *>(x) || qobject_cast<const QTabBar *>(x) || qobject_cast<const QAbstractItemView *>(x) || qobject_cast<const Plot *>(x);
+        if (!button && !text && !other) continue;
+        bool inner = x->objectName().startsWith("qt_");   // the parts Qt makes of a box, a row of tabs or a table
+        for (const QObject *p = x->parent(); p; p = p->parent()) inner = inner || qobject_cast<const QHeaderView *>(x) || qobject_cast<const QComboBox *>(p) || (button && (qobject_cast<const QTabBar *>(p) || (qobject_cast<const QTableView *>(p) && x->parent() == p)));
+        if (!inner) look(x, QString::fromLatin1(x->metaObject()->className()) + ' ' + (button ? static_cast<const QAbstractButton *>(x)->text() : x->objectName() + x->toolTip()));
+    }
+    return out;
+}

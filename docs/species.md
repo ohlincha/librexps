@@ -105,5 +105,6 @@ not be confirmed is left out (e.g. Cu(OH)₂ from Biesinger's tables, NVPF P 2p)
 ## Known overlaps
 
 Binding energy alone cannot separate: Cu metal and Cu₂O (use Cu LMM); LiF and NaF; Li₂CO₃, ROCO₂Li and Li₃PO₄ in
-Li 1s; AlF₃, PVDF and LixPOyFz in F 1s; V³⁺ and V⁴⁺; Co³⁺ in NMC and Co₃O₄. Li 1s also lies on Fe 3p (LiFePO₄).
+Li 1s; AlF₃, PVDF and LixPOyFz in F 1s; V³⁺ and V⁴⁺; Co³⁺ in NMC and Co₃O₄. Li 1s also lies on Fe 3p (LiFePO₄), and
+Mn 2p on Ni LMM with Al Kα (NMC; docs/rsf.md).
 The program lists all candidates within 0.35 eV of the nearest and checks each compound's other elements.

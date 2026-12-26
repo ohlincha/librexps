@@ -18,12 +18,16 @@ class QComboBox;
 class QAction;
 class QStackedWidget;
 class QFrame;
+class FitPage;
+class Remote;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
+    friend class Remote;
 public:
     MainWindow();
     void openFiles(const QStringList &paths);
+    Remote *remote() const { return remote_; }   // the commands from outside
     void showDetails(const QString &anchor);   // everything about the sample, at a line or component
 
 protected:
@@ -49,6 +53,9 @@ private:
     void fillRsf();
     void setRsfSource(int k); // 0 the facility's, 1 from file, 2 estimated from these files
     void saveReport();
+    bool saveReportTo(const QString &path, QString *why);
+    bool useRsf(int k, const QString &file, QString *why);   // as setRsfSource, without a question
+    Remote *remote_ = nullptr;
     QStringList paths_;
     QVector<xps::Sample> samples_;
     QVector<xps::Finding> across_;
@@ -63,6 +70,7 @@ private:
     int rsfMode_ = 0;      // 0 the facility's, 1 from file, 2 estimated from the open files
     void applyRsf();      // the factors in use from the mode
     QStackedWidget *stack_ = nullptr;
+    FitPage *fit_ = nullptr;
     QTableWidget *grid_ = nullptr;      // Quantify / Estimate
     QTextBrowser *gridNote_ = nullptr;
     QPushButton *saveRsf_ = nullptr;

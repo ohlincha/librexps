@@ -248,12 +248,12 @@ void compareSummary(const QString &name, const TableEntry &t, const Sample &s, Q
         const QString where = QStringLiteral("%1 %2").arg(name, line);
         if (!missing.isEmpty())
             add(out, Finding::Warning, where, QStringLiteral("In the table but not in the fit: %1 eV.").arg(missing.join(", ")),
-                QStringLiteral("Use one fit for the table and the figures; check the table's positions."), QStringLiteral("The table reports components the fit does not have: the table and the figures disagree, so at least one is wrong."), QStringLiteral("table"));
+                QStringLiteral("Use one fit for table and figures. Check the table's positions."), QStringLiteral("Table and figures disagree. At least one is wrong."), QStringLiteral("table"));
         QStringList extra;
         for (const Cand &c : mains) if (!taken.contains(c.id)) extra << QStringLiteral("%1 %2").arg(c.c.name).arg(fixed(c.c.centre, 1));
         if (!extra.isEmpty() && !pairs.isEmpty())
             add(out, Finding::Note, where, QStringLiteral("In the fit but not in the table: %1 eV.").arg(extra.join(", ")),
-                QStringLiteral("Report every fitted component or remove it from the fit."), QStringLiteral("Part of the fitted signal is left out of the table, so the table's shares are not those of the fit."), QStringLiteral("table"));
+                QStringLiteral("Report every component or remove it from the fit."), QStringLiteral("Shares in the table wrong: a fitted component is missing."), QStringLiteral("table"));
         QStringList bad;
         int shifted = 0;
         for (int k = 0; k < pairs.size(); ++k) {
@@ -265,8 +265,8 @@ void compareSummary(const QString &name, const TableEntry &t, const Sample &s, Q
             }
         }
         if (!bad.isEmpty())
-            add(out, Finding::Warning, where, QStringLiteral("Labels differ: %1.%2").arg(bad.join("; "), shifted ? QStringLiteral(" The table's labels sit one row off the fit's.") : QString()),
-                QStringLiteral("Decide which assignment is meant and correct the other place."), QStringLiteral("The same peak carries different names in the table and the fit, so readers cannot tell which species is meant. When labels are one row off, every species in the table is mis-named."), QStringLiteral("table"));
+            add(out, Finding::Warning, where, QStringLiteral("Labels differ: %1.%2").arg(bad.join("; "), shifted ? QStringLiteral(" Table labels one row off.") : QString()),
+                QStringLiteral("Decide which label is right. Correct the other."), QStringLiteral("Species of this peak unclear.") + (shifted ? QStringLiteral(" Every species in the table may be misnamed.") : QString()), QStringLiteral("table"));
         auto area = [&](const Cand &c) { return c.c.area + (mate.contains(c.id) ? mate[c.id].area : 0.0); };
         double totT = 0, totF = 0;
         bool allAt = true;
@@ -280,7 +280,7 @@ void compareSummary(const QString &name, const TableEntry &t, const Sample &s, Q
                     off << QStringLiteral("%1 eV table %2 %, fit %3 %").arg(fixed(p.row.be, 1)).arg(fixed(a, 0)).arg(fixed(b, 0));
             }
             if (!off.isEmpty())
-                add(out, Finding::Warning, where, QStringLiteral("Shares of the line differ: %1.").arg(off.join("; ")), QStringLiteral("Recompute the table from the final fit."), QStringLiteral("The table's shares do not come from this fit: they are from an older or another fit."), QStringLiteral("table"));
+                add(out, Finding::Warning, where, QStringLiteral("Shares of the line differ: %1.").arg(off.join("; ")), QStringLiteral("Recalculate the table from the final fit."), QStringLiteral("Shares in the table come from another fit."), QStringLiteral("table"));
         }
     }
     QVector<double> corr;
@@ -290,9 +290,9 @@ void compareSummary(const QString &name, const TableEntry &t, const Sample &s, Q
         const double mid = corr.size() % 2 ? corr[corr.size() / 2] : (corr[corr.size() / 2 - 1] + corr[corr.size() / 2]) / 2;   // median
         if (std::abs(t.shift - mid) > (std::all_of(s.regions.cbegin(), s.regions.cend(), [](const Region &r) { return r.between || !std::isfinite(r.correction); }) ? 0.05 : 0.12))
             add(out, Finding::Warning, name + QStringLiteral(" charge correction"),
-                QStringLiteral("The table states a BE shift of %1 eV; the fit files are shifted by %2 eV.")
+                QStringLiteral("BE shift: %1 eV in the table, %2 eV in the fit files.")
                     .arg(QString::asprintf("%+.2f", t.shift), QString::asprintf("%+.2f", mid)),
-                QStringLiteral("Check which correction the reported positions carry."), QStringLiteral("The reported positions may carry a different correction from the files; binding energies could be off by the difference, enough to change an assignment."), QStringLiteral("reference"));
+                QStringLiteral("Check which correction the table uses."), QStringLiteral("Binding energies may be off by this difference. Assignments may be wrong."), QStringLiteral("reference"));
     }
 }
 
@@ -334,8 +334,8 @@ void speciesChecks(const QString &name, const TableEntry &t, const Sample &s, QV
             if (have.contains(n.first)) continue;
             const bool trace = t.traces.contains(n.first);
             add(out, trace ? Finding::Note : Finding::Warning, w,
-                QStringLiteral("%1 is named (%2) but there %3 %4 signal.").arg(QLatin1String(sp.name), where.join(", "), trace ? QStringLiteral("are only traces of") : QStringLiteral("is no fitted"), n.first),
-                QStringLiteral("Keep the assignment only if %1 is measured; otherwise name it by what the data show.").arg(n.first), QStringLiteral("A species is named that needs an element that is not measured (e.g. LiF without F). Without that element nothing here supports the assignment."), QStringLiteral("unsupported"));
+                QStringLiteral("%1 named (%2), but %3 %4 signal.").arg(QLatin1String(sp.name), where.join(", "), trace ? QStringLiteral("only a trace of") : QStringLiteral("no fitted"), n.first),
+                QStringLiteral("Measure %1 or rename the component.").arg(n.first), QStringLiteral("Assignment not supported by the other element."), QStringLiteral("unsupported"));
         }
         QMap<QString, double> amount;
         QMap<QString, QMap<QString, double>> byLine;   // an element labelled in two of its lines is counted from one
@@ -359,9 +359,9 @@ void speciesChecks(const QString &name, const TableEntry &t, const Sample &s, QV
                 const double got = amount[els[j]] / amount[els[i]], exp = want(els[j]) / want(els[i]);
                 if (got / exp > 0.67 && got / exp < 1.5) continue;
                 add(out, Finding::Warning, w,
-                    QStringLiteral("%1:%2 in the components labelled %3 is %4 (expected %5%6).").arg(els[j], els[i], QLatin1String(sp.name))
-                        .arg(fixed(got, 2)).arg(fixed(exp, 2)).arg(mixed ? QStringLiteral("; the label names a mixture") : QString()),
-                    QStringLiteral("Either part of one line is another species or the assignment is wrong; split or rename by evidence."), QStringLiteral("If the components really were this compound, its elements would come in the ratio of its formula. They do not, so part of the peak is another species or the name is wrong; the amount of this compound is overstated."), QStringLiteral("stoichiometry"));
+                    QStringLiteral("%3: %1:%2 is %4, expected %5%6.").arg(els[j], els[i], QLatin1String(sp.name))
+                        .arg(fixed(got, 2)).arg(fixed(exp, 2)).arg(mixed ? QStringLiteral(". Label names a mixture") : QString()),
+                    QStringLiteral("Split the peak or rename it."), QStringLiteral("Amount of %1 too high.").arg(QLatin1String(sp.name)), QStringLiteral("stoichiometry"));
             }
     }
     // oxides: lattice O (529-531 eV) against the metals assigned to an oxide
@@ -391,8 +391,8 @@ void speciesChecks(const QString &name, const TableEntry &t, const Sample &s, QV
     }
     if (!unassigned && oLat > 0 && needO > 0 && !(oLat / needO > 0.67 && oLat / needO < 1.5))
         add(out, Finding::Note, name + QStringLiteral(" oxide O"),
-            QStringLiteral("Lattice O (529-531 eV) is %1 at.%; the oxides named need about %2 at.% (O/metal %3 of the formula).").arg(fixed(oLat, 1)).arg(fixed(needO, 1)).arg(fixed(oLat / needO, 2)),
-            QStringLiteral("Check the oxide assignment, a missing metal, or O from another phase in that window."), QStringLiteral("The O the named oxides need does not match the lattice O measured: the oxide named, or the amount of it, is probably wrong."), QStringLiteral("oxide"));
+            QStringLiteral("Lattice O (529-531 eV): %1 at.%. The named oxides need about %2 at.% (O/metal %3 of the formula).").arg(fixed(oLat, 1)).arg(fixed(needO, 1)).arg(fixed(oLat / needO, 2)),
+            QStringLiteral("Check the oxide name. Look for a missing metal or other O in this window."), QStringLiteral("The named oxide or its amount is probably wrong."), QStringLiteral("oxide"));
 }
 
 // Kratos AXIS library scale, F 1s = 1.000, whole doublets for 2p/3d/4f. Sources: C, N, O, F, B, S, P, Cl 2p: Phys. Chem.
@@ -415,6 +415,10 @@ const QMap<QString, double> &facilityRsf() {
     return t;
 }
 
+QString &rsfName() {
+    static QString n = QStringLiteral("Kratos AXIS");
+    return n;
+}
 QMap<QString, double> &rsf() {
     static QMap<QString, double> t = facilityRsf();   // as the window starts with
     return t;
@@ -449,11 +453,27 @@ bool loadRsf(const QString &path, QString *error) {
     return true;
 }
 
-QMap<QString, double> lineAreas(const Sample &s, bool transmission) {
-    QMap<QString, double> out;
+OwnScans::OwnScans(const Sample &s) {
     for (const Region &r : s.regions) {
         if (r.name != base(r.name)) continue;
-        for (const Component &c : r.components()) out[orbitalOf(c.name, r.name)] += transmission ? c.areaT : c.area;
+        Range &o = own[r.name];
+        for (int i : r.fitted()) o.lo = std::min(o.lo, r.be[i]), o.hi = std::max(o.hi, r.be[i]);
+        for (const Component &c : r.components()) o.found |= orbitalOf(c.name, r.name) == r.name && c.area > 0;
+    }
+}
+bool OwnScans::elsewhere(const Region &r, const Component &c) const {
+    const QString line = orbitalOf(c.name, r.name);
+    const Range o = own.value(line);
+    return line != r.name && o.found && c.centre >= o.lo && c.centre <= o.hi;
+}
+
+QMap<QString, double> lineAreas(const Sample &s, bool transmission) {
+    QMap<QString, double> out;
+    const OwnScans own(s);
+    for (const Region &r : s.regions) {
+        if (r.name != base(r.name)) continue;
+        for (const Component &c : r.components())
+            if (!own.elsewhere(r, c)) out[orbitalOf(c.name, r.name)] += transmission ? c.areaT : c.area;
     }
     return out;
 }
@@ -533,27 +553,30 @@ void compareQuant(const QString &name, const TableEntry &t, const Sample &s, QVe
         if (main < 1 && std::abs(rel * main - 1) < 0.08 && !wholeDoublet(s, l)) continue;   // only the main peak was fitted, and the table used its factor: right
         if (main < 1 && std::abs(rel * main - 1) < 0.08 && std::abs(a - b) > 0.5) {
             add(out, Finding::Warning, name + QStringLiteral(" quantification"),
-                QStringLiteral("%1: against the other lines, the table has %2× what the fit areas give (table %3 %, areas %4 %). "
-                               "Probably the factor of the main peak alone (%5) was used for the whole doublet.").arg(l, fixed(rel, 2), fixed(a, 1), fixed(b, 1),
+                QStringLiteral("%1: table has %2× the amount from the fit areas (table %3 %, areas %4 %). Factor of the main peak alone (%5) probably used for the whole doublet.").arg(l, fixed(rel, 2), fixed(a, 1), fixed(b, 1),
                                                                      l.section(QLatin1Char(' '), -1) + (l.endsWith(QLatin1String("p")) ? QStringLiteral("3/2") : l.endsWith(QLatin1String("d")) ? QStringLiteral("5/2") : QStringLiteral("7/2"))),
-                QStringLiteral("Use the factor for the whole line with the whole doublet's area (or the main peak's factor with the main peak's area only)."),
-                QStringLiteral("If so, the table has about %1× too much of this element compared with the others, and every ratio with it is wrong by that much.").arg(fixed(1 / main, 2)),
+                QStringLiteral("Use the whole line's factor with the whole doublet's area."),
+                QStringLiteral("This element is probably %1× too high. Every ratio with it is off by as much.").arg(fixed(1 / main, 2)),
                 QStringLiteral("quant"));
             continue;
         }
-        if (std::abs(a - b) > 0.5 && std::abs(a - b) > tol * std::max(a, b)) bad << QStringLiteral("%1 table %2 %, areas/RSF %3 %").arg(l).arg(fixed(a, 1)).arg(fixed(b, 1));
+        if (std::abs(a - b) > 0.5 && std::abs(a - b) > tol * std::max(a, b)) bad << QStringLiteral("%1 table %2 %%4, areas/RSF %3 %").arg(l, fixed(have[l], 1), fixed(b, 1), fixed(a, 1) == fixed(have[l], 1) ? QString() : QStringLiteral(" (%1 % scaled to 100)").arg(fixed(a, 1)));
     }
     for (auto it = areas.cbegin(); it != areas.cend(); ++it) if (!rsf().contains(it.key())) missing << it.key();
+    double sum = 0;   // of the user's table, an element with two lines once
+    for (auto it = have.cbegin(); it != have.cend(); ++it)
+        if (const QString other = counted.value(it.key().section(QLatin1Char(' '), 0, 0)); other.isEmpty() || other == it.key() || !have.contains(other)) sum += it.value();
     if (!bad.isEmpty())
         add(out, Finding::Warning, name + QStringLiteral(" quantification"),
-            QStringLiteral("At.% differs from the fit areas over the sensitivity factors (by more than %1 %): %2.%3").arg(fixed(100 * tol, 0)).arg(bad.join("; "),
-                missing.isEmpty() ? QString() : QStringLiteral(" No factor for %1: left out.").arg(missing.join(", "))),
-            QStringLiteral("Check which areas, factors and transmission correction the table used; recompute from the final fit."), QStringLiteral("The table's at.% cannot be reproduced from the fit areas and sensitivity factors, so it used other areas, factors or corrections. The composition reported may be wrong by about the difference."), QStringLiteral("quant"));
+            QStringLiteral("At.% differs from fit areas / sensitivity factors by more than %1 %: %2.%3").arg(fixed(100 * tol, 0)).arg(bad.join("; "),
+                missing.isEmpty() ? QString() : QStringLiteral(" No factor for %1: left out.").arg(missing.join(", "))) + (sum < 99 || sum > 101 ? QStringLiteral(" Your table adds up to %1 %. Check it.").arg(fixed(sum, 0)) : QString()),
+            QStringLiteral("Recalculate from the final fit. Check factors and transmission correction."), QStringLiteral("At.% may be wrong by this difference."), QStringLiteral("quant"));
 }
 
 TableEntry tableFromAreas(const Sample &s) {
     TableEntry t;
     const QMap<QString, double> areas = lineAreas(s), at = quantify(areas, countedLines(s));
+    const OwnScans own(s);
     for (const Region &r : s.regions) {
         if (r.name != base(r.name)) continue;
         const auto cs = r.components();
@@ -561,9 +584,9 @@ TableEntry tableFromAreas(const Sample &s) {
         QMap<int, int> mate;
         QSet<int> partner;
         for (const auto &p : doubletPairs(cs, r.name))
-            for (const auto &pr : p.pairs) mate[pr.first] = pr.second, partner << pr.second;
+            for (const auto &pr : p.pairs) if (own.elsewhere(r, cs[pr.first]) == own.elsewhere(r, cs[pr.second])) mate[pr.first] = pr.second, partner << pr.second;   // else one of the two is counted in its own scan
         for (int i = 0; i < cs.size(); ++i) {
-            if (partner.contains(i)) continue;
+            if (partner.contains(i) || own.elsewhere(r, cs[i])) continue;
             const Component &c = cs[i];
             const QString orb = orbitalOf(c.name, r.name);
             const double tot = areas.value(orb);   // the whole sample's area of this line (it may span regions)

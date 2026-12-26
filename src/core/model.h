@@ -23,6 +23,7 @@ struct Region {
     QVector<QPair<QString, QVector<double>>> comps;   // in file order
     double step = 0.1;
     double correction = NAN;   // charge correction found in a text export (eV)
+    double photon = NAN;       // kinetic + binding energy (eV): which X-rays were used; NaN: the file does not say
     QVector<double> rawBe, rawEnv;   // text exports: BE as measured and the fit's columns as in the file (net), see place()
     QVector<QVector<double>> rawComps;
     double fine = NAN, fineErr = NAN;   // correction with the part below one step, and its uncertainty (eV)
@@ -33,6 +34,11 @@ struct Region {
     int transMissing = 0;      // points whose transmission is missing or not positive (areas there not corrected)
     double exposure = NAN;     // s per point (dwell × sweeps); NaN: cps taken as counts (noise estimated)
     bool fromText = false;
+    struct Other { QString line; double areaT = 0, err = NAN; };
+    QVector<Other> others;     // our own fit only: 3p and Auger lines of other elements fitted here (area ÷ transmission, 1σ); part of bg, not in comps
+    QString sp2;               // our own fit only: the C 1s component with the shape of graphite
+    bool doubt = false;        // these describe the signal without this region's own line about as well
+    const Other *other(const QString &line) const { for (const Other &o : others) if (o.line == line) return &o; return nullptr; }
 
     QVector<int> fitted() const;   // points with spectrum, background and envelope
     bool hasFit() const;

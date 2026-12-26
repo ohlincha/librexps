@@ -2,7 +2,7 @@
 
 (Called XPSChecker until December 2026.)
 
-**XPS fit checker, analysis only.** It controls no instrument. It reads finished peak fits of battery materials
+**Fits XPS spectra and checks peak fits; analysis only.** It controls no instrument. It fits spectra on the Fit page, reads finished peak fits of battery materials
 and says what is wrong and what to do: unfitted signal, residuals, components outside the data, doublet rules,
 satellites, line overlaps, replica peaks from differential charging, and rigid shifts between samples. It flags;
 it never removes or renames a species.
@@ -20,6 +20,14 @@ The screenshot shows synthetic data (`tests/make_demo.py`).
   positions, labels (including labels one row off), shares within a line, the stated charge correction, species
   named without their element, and the stoichiometry of labelled species (LiF, CaF2, AlF3, Li2CO3, Li3PO4,
   LiFePO4, PVDF CF2, oxide O).
+
+## Fitting
+
+The Fit page proposes the peaks and the background of each line, fits them and gives the at.% with one standard deviation (counting noise and peak shape, not the sensitivity factors).
+Above each amount it says whether it can be reported, and what to check if not. When the data allow two models, both are shown and you choose. Peaks can be added, removed and changed, and the fit saved.
+Lines of other elements at the same energy are included when they were measured: here Cu 3p under Al 2p, with its area from Cu 2p. How it works: `docs/fitting.md`.
+
+![Fit page: Al 2p with Cu 3p (synthetic data)](docs/fit.png)
 
 ## Likely species
 
@@ -39,7 +47,7 @@ estimated from your own fit files plus their tables, saved as CSV and used inste
 
 ## Use
 
-The window has five modes: Check fits, Species, Compare samples, Quantify, and Estimate sensitivity factors. Open files
+The window has six modes: Check fits, Fit, Species, Compare samples, Quantify, and Estimate sensitivity factors. Open files
 or a folder, or drag them onto the window. Files in a folder that LibreXPS does not read are listed below the answers. File ▸ Save report writes the findings as text.
 
 On the command line:
@@ -48,6 +56,17 @@ On the command line:
     librexps-cli --rsf-from FOLDER ... [--save-rsf rsf.csv]    estimate sensitivity factors
     librexps-cli --rsf rsf.csv FOLDER ...                      use your own factors
     librexps-cli --species FOLDER ...                          also likely species and links between elements
+    librexps-cli --fit [--region "C 1s"] [--save fit.json] FILE ...    fit the peaks (docs/fitting.md)
+    librexps-cli --from-fit FILE ...                           the same, starting from the fit in the file
+
+The open window can be driven from the command line, by scripts and by AI agents: `librexps-cli --remote open sample.xlsx`, then
+`--remote page Fit`, `--remote fit wait`, `--remote answers`. `--remote help` lists all commands ([AGENTS.md](AGENTS.md)).
+
+`--fit` proposes the peaks of each line, fits them together with the background, and gives areas, positions and widths with ±. The ± contains the counting noise and the
+uncertainty of the peak shape, not the sensitivity factors; how far another background moves the area is given beside it. It says so when the data do not decide
+between two models, and gives no area when it finds no usable one. Names of species are suggestions. Known limits, from synthetic spectra: when about a quarter of the
+surface is charged and the peaks are drawn out over about 3 eV, the area comes out about 10 % low; whether a weak tail in C 1s is graphite may stay undecided;
+beside PVDF the satellite of graphite is counted in CF₂. Check every fit by eye. Details: docs/fitting.md.
 
 ## Build
 
@@ -58,7 +77,9 @@ C++17 and Qt 6:
 
 `librexps.py` is the original Python engine. It is kept as the reference for the tests.
 
-Latest release: [v0.1.7](https://github.com/ohlincha/librexps/releases/tag/v0.1.7): installers for Windows, macOS and Linux (.deb; also in the APT repository).
+Latest release: [v0.2.0](https://github.com/ohlincha/librexps/releases/tag/v0.2.0): installers for Windows, macOS and Linux (.deb; also in the APT repository).
+
+New in 0.2.0: the Fit page proposes, fits and judges the peaks of each line, and saves the fit.
 
 New in 0.1.7: an element with sensitivity factors for two of its lines (K 2p and K 2s) is in the 100 at.% once; the second line is shown in brackets as a check. This changes at.% only with factors of your own (a file, or estimated from samples). Line names written as K2p or K 2p3/2 are read as K 2p.
 
@@ -66,6 +87,6 @@ New in 0.1.6: the charge correction of a text export is found to a hundredth of 
 
 New in 0.1.5: two answers per sample (amounts, species), each with what to do; every warning at the peak or number it concerns; a Details page; surveys in text exports are used; files that cannot be opened are named.
 
-Status: tested on synthetic spectra and fit files from the instrument software.
+Status: tested on synthetic spectra and fit files.
 
 C. André Ohlin, Umeå University.

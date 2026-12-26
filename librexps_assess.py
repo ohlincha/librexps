@@ -14,8 +14,35 @@ RANK = {"ok": 0, "change": 1, "check": 2, "no": 3}
 SIGMA = {"Mn": (4.74 + 9.17, 0.485 + 0.938, 641.0, 49.0), "Fe": (5.60 + 10.82, 0.569 + 1.10, 711.0, 55.0),
          "Co": (6.54 + 12.62, 0.660 + 1.27, 780.0, 60.5), "Ni": (7.57 + 14.61, 0.757 + 1.46, 855.0, 67.5),
          "Cu": (8.66 + 16.73, 0.848 + 1.63, 933.0, 75.0)}
+APART = 1.5   # a fitted 3p area this far outside the range its 2p line gives is wrong (an assumption: a thin layer on top changes the ratio)
 BANDS = {("Fe", "Li 1s"): ("Fe 3p", 53.0, 56.0), ("Mn", "Li 1s"): ("Mn 3p", 48.0, 50.0), ("Co", "Li 1s"): ("Co 3p", 60.0, 61.0),
-         ("Ni", "Li 1s"): ("Ni 3p", 67.0, 68.0), ("F", "Ni 2p"): ("F KLL", 830.0, 870.0), ("Cu", "Al 2p"): ("Cu 3p", 75.0, 77.0)}
+         ("Ni", "Li 1s"): ("Ni 3p", 67.0, 71.0), ("F", "Ni 2p"): ("F KLL", 830.0, 870.0), ("Cu", "Al 2p"): ("Cu 3p", 75.0, 77.0),
+         ("Ni", "Mn 2p"): ("Ni LMM", 634.0, 650.0), ("Ni", "Al 2p"): ("Ni 3p", 67.0, 71.0), ("Ni", "Fe 2p"): ("Ni LMM", 703.0, 722.0),
+         ("Co", "Fe 2p"): ("Co LMM", 711.0, 715.0)}
+# Ni LMM under Mn 2p relative to the whole Ni 2p, Al Kα: from published spectra of NiO and NMC (docs/rsf.md)
+LMM = (0.24, 0.56)
+# the Auger lines under Fe 2p have no ratio to report; they are at most about this part of the element's 2p (docs/rsf.md), and
+# are not mentioned when even that is under 5 % of Fe 2p
+LMM_FE = 0.25
+# 2p1/2 and 2p3/2 cross-sections (Scofield), an energy between the two peaks, and the distance below which only one was fitted:
+# the two are 20, 17 and 15 eV apart, a satellite at most 13 eV from its peak
+HALVES = {"Cu": (8.66, 16.73, 947.0, 15.0), "Ni": (7.57, 14.61, 867.0, 15.0), "Co": (6.54, 12.62, 787.5, 14.0)}
+
+
+def ni3p(cut, above):
+    """the part of Ni 3p on one side of an energy: without and with its satellites. Peak 67.6 eV, 3.0 eV wide, 62 % of the
+    area; satellites 70.4 eV, 5.3 eV wide (NMC: R. T. Haasch, Surf. Sci. Spectra 26 (2019), docs/rsf.md)"""
+    side = lambda c, w: 0.5 * math.erfc((cut - c if above else c - cut) / (w / 2.3548 * 2 ** 0.5))
+    main = 0.62 * side(67.6, 3.0)
+    return main, main + 0.38 * side(70.4, 5.3)
+
+
+def with_what(other, line):
+    """how the overlapping line is held in the fit"""
+    el = other.split()[0]
+    return f" with its shape from a {el} oxide without {line.split()[0]}" if other.endswith("LMM") else f" with its area fixed from {el} 2p"
+
+
 # main lines looked for in the survey: line, range of the (2p3/2, 3d5/2) peak, width of the whole line above it, and the
 # elements whose Auger, core or energy-loss lines lie there too (then the signal alone does not prove the element)
 SURVEY = [("Li 1s", 53.0, 58.0, 5.0, "Fe Mn Co Cu Al Mg Zr Ag"), ("Al 2p", 72.0, 77.0, 5.0, "Cu Cr In Ta Pt"), ("Si 2p", 98.0, 104.0, 5.0, "Co"),
@@ -40,16 +67,16 @@ CHARGE = {"O": -2, "F": -1, "Cl": -1, "S": -2, "N": -3, "Na": 1, "K": 1, "Mg": 2
 
 def topic(what):
     """the Help section of a finding, from its words (the C++ engine stores it)"""
-    for t, keys in (("auger", ("Na KLL (Auger)",)), ("charging", ("Laddering due", "Possible laddering", "are corrected by different", "move together")),
-                    ("notchecked", ("Not checked:", "Not read:", "Fewer than 5 points")), ("unfitted", ("is not fitted (at", "Measured but not fitted")),
+    for t, keys in (("auger", ("Na KLL (Auger)",)), ("charging", ("Laddering due", "Possible laddering", "corrected differently", "moved together")),
+                    ("notchecked", ("Not checked:", "Not read:", "Fewer than 5 points")), ("unfitted", ("is not fitted (at", "Not fitted, but")),
                     ("edge", ("at the edge of the fitted window",)), ("components", ("Too many components",)),
                     ("doublets", ("Doublets fitted wrongly",)), ("residual", ("Residual ",)), ("weak", ("Weak signal",)),
                     ("empty", ("No intensity above",)), ("detection", ("Measured, not fitted",)), ("cu", ("without shake-up",)),
-                    ("alignment", ("lined up",)), ("transmission", ("no transmission",)), ("overlap", (" lies under ", " lies near ", " lies on ")),
-                    ("reference", ("All regions corrected", "states a BE shift")),
+                    ("alignment", ("lined up",)), ("transmission", ("without a transmission value",)), ("overlap", (" lies under ", " lies near ", " lies on ")),
+                    ("reference", ("All regions corrected", "BE shift:")),
                     ("table", ("In the table but", "In the fit but", "Labels differ", "Shares of the line")),
-                    ("unsupported", ("is named (",)), ("stoichiometry", ("in the components labelled",)), ("oxide", ("Lattice O",)),
-                    ("quant", ("against the other lines, the table", "At.% differs from"))):
+                    ("unsupported", ("only a trace of", "no fitted")), ("stoichiometry", (", expected ",)), ("oxide", ("Lattice O",)),
+                    ("quant", (": table has ", "At.% differs from"))):
         if any(k in what for k in keys):
             return t
     return ""
@@ -212,7 +239,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
                       "to": None, "element": "", "other": "", "share": "", "basis": "", "todo": "", "text": text, "details": details, "topic": topic, **k})
 
     names = [r.name for r in regions]
-    measured = {x.orbital(c["name"], r.name).split()[0] for r in regions for c in fit.get(r.name, [])} | {n.split()[0] for n in names}
+    measured = {o.split()[0] for r in regions for c in fit.get(r.name, []) for o in [x.orbital(c["name"], r.name)] if o[-1] in "spdf"} | {n.split()[0] for n in names}
     first = [r for r in regions if r.name == x.base(r.name)]
     areas = x.line_areas(first, fit)
     amounts_of = {l: a / rsf[l] for l, a in areas.items() if l in rsf and a > 0}
@@ -290,8 +317,8 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
             if clear:
                 a = max(0.0, a - (under0 + under1) / 2)
             if clear and el not in labelled and rival:
-                if el not in ("Fe", "Mn", "Co") or "Li 1s" not in areas:
-                    continue   # the rivals explain it; it matters only where it could hide under Li 1s
+                if (el not in ("Fe", "Mn", "Co") or "Li 1s" not in areas) and (el != "Ni" or "Mn 2p" not in areas):
+                    continue   # the rivals explain it; it matters only where it could hide under Li 1s, or Ni LMM under Mn 2p
                 seen[el] = (l, "maybe", rival)
             elif clear:
                 v = a / rough[l] / total * 100 if total > 0 and l in rough else 0.0   # atoms per 100 measured
@@ -312,87 +339,162 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
     none = {f[1].split()[0] for f, t in found if t == "detection"} - {x.orbital(c["name"], r.name).split()[0] for r in regions for c in fit.get(r.name, [])}   # scanned, nothing found
     unknown_overlap, present = [], (measured - none) | set(labelled) | {e for e, v in seen.items() if v[1] != "label"}
     regs = {r.name: r for r in first}
+    for el in ("Ni", "Co"):   # a scan of its 2p in which the fit found only other lines (F KLL)
+        if fit.get(el + " 2p") and areas.get(el + " 2p", 0) <= 0 and el not in labelled and el not in seen:
+            present.discard(el)
     causes_missing, taken = set(), []   # taken: (element, its 3p line, main line, shares at the two ends, signal per atom relative to the line's at each,
     # does it count, the line, the line's whole signal relative to the fitted)
-    under, explained = {}, {}   # line -> (the 3p line in it, from, to, its largest area): signal missing there is explained by it
+    under, explained = {}, {}   # line -> [(the other line in it, from, to, its largest area)]: signal missing there is explained by it
+    rays = x.xrays(regions)
+    rays_said = "" if rays == "Al" else "Place for Al Kα X-rays. X-ray source not given in the file. "
+    ni_open = (areas.get("Ni 2p", 0) > 0 and {"Ni", "F"} <= present and rays not in ("Mg", "other") and not any(x.orbital(c["name"], "Ni 2p") == "F KLL" for c in fit.get("Ni 2p", [])))   # part of Ni 2p may be F KLL: no corrected at.% for any element
+    if ni_open and "Ni 2p" in regs:   # unless this scan has a component for it or lies beside its energies; a scan elsewhere says nothing about this one
+        q, (_, f0, f1_) = regs["Ni 2p"], BANDS["F", "Ni 2p"]
+        seen_be = [q.be[i] for i in q.fitted]
+        ni_open = "F KLL" not in q.others and bool(seen_be) and not (f1_ < min(seen_be) or f0 > max(seen_be))
+    doubted = set()   # lines of which that has been said
     for (el, line), (other, b0, b1) in BANDS.items():
         r = regs.get(line)
         if not r or not r.fitted or not fit.get(line):
             continue
         lo, hi = min(r.be[i] for i in r.fitted), max(r.be[i] for i in r.fitted)
-        if el not in present or b1 < lo or b0 > hi or el == line.split()[0]:
+        if el not in present or b1 + (2 if other == "Ni 3p" and line == "Al 2p" else 0) < lo or b0 > hi or el == line.split()[0]:
             continue
-        if any(x.orbital(c["name"], line) == other for c in fit[line]):
+        record = r.others.get(other)   # our own fit: this line was fitted and is in the background
+        if any(x.orbital(c["name"], line) == other for c in fit[line]) and not record:
             continue   # the fit has a component for it
+        lmm, main = other.endswith("LMM"), el + " 2p"
+        if (lmm or other.endswith("KLL")) and rays in ("Mg", "other"):
+            continue   # the Auger line lies elsewhere
+        known = el in SIGMA and not (lmm and line != "Mn 2p")   # its share can be calculated from 2p
+        whole_main, half, times = areas.get(main, 0), False, 1.0
+        if el in HALVES and whole_main > 0:   # a scan or fit of one peak of the doublet only: the other from the cross-sections
+            side = [c["centre"] for q in first for c in fit.get(q.name, []) if x.orbital(c["name"], q.name) == main and c["area"] > 0]
+            low, high, middle, apart = HALVES[el]
+            half = max(side) - min(side) < apart
+            if half:
+                times = (low + high) / (high if min(side) < middle else low)
+                whole_main *= times
+        if record and r.doubt and line not in doubted and areas.get(line, 0) > 0:   # said once for all of them
+            doubted.add(line)
+            who = [o for (_, l), (o, *_) in BANDS.items() if l == line and o in r.others]   # those that lie under this line, in one order
+            e0 = line.split()[0]
+            text = f"{join(who)} alone {'fit' if len(who) > 1 else 'fits'} the signal about as well. There may be no {e0}."
+            details = f"{text}\nWhat to do: Do not report {e0} from this line."
+            mark("band", "check", line, text, details, "overlap", element=el, other=other, todo=f"Do not report {e0} from this line.", **{"from": b0, "to": b1})
+            row(line, "check", "Check: " + text, details, "overlap", at.get(line) or 0, text, f"leave out {e0}")
+        if record and (not known or not areas.get(line, 0) > 0):
+            continue   # nothing to compare
+        if lmm and not known:
+            _, m0, m1, wide, _ = next(q for q in SURVEY if q[0] == main)
+            _, l0, l1, over, _ = next(q for q in SURVEY if q[0] == line)
+            if whole_main > 0:
+                if LMM_FE * whole_main < 0.05 * areas.get(line, 0):
+                    continue
+            elif sv and LMM_FE * sv.area(m0 - 4, m1 + wide)[0] < 0.05 * sv.area(l0 - 4, l1 + over)[0]:
+                continue
+        done = 0.0   # what of it the fit has
         share, how = None, ""
-        al = line == "Al 2p"   # here the other line lies beside the peak, where a fit leaves it out
         shape = f" The Li value also depends on the assumed shape of {other}." if line.split()[0] == "Li" and other.endswith("3p") else ""
-        gap = gap_of(r, fit[line], b0, b1) if al else NO_GAP
-        if el in SIGMA and areas.get(line, 0) > 0:
+        al = line in ("Al 2p", "Mn 2p")   # here the other line lies beside the peak, where a fit leaves it out
+        far = other == "Ni 3p"   # beside the line, not under it: only its tail counts
+        gap = gap_of(r, fit[line], b0, b1 - 1.5 if far else b1) if al or far else NO_GAP
+        fraction, soft = (1.0, 1.0), False
+        if other == "Cu 3p" and "Ni" in present:
+            gap["whole"] -= gap_of(r, fit[line], 67.0, 69.5)["here"]   # that is Ni 3p, not Al
+        if far:
+            gap["whole"] -= gap["here"]   # Ni 3p left out of the fit does no harm
+            own = [c["centre"] for c in fit[line] if x.orbital(c["name"], line) == line and c["area"] > 0]
+            if own:
+                fraction = ni3p(min(own) - 1, True) if al else ni3p(max(own) + 1, False)
+        if known and areas.get(line, 0) > 0:
             s2, s3, e2, e3 = SIGMA[el]
             r0 = s3 / s2
             r1 = r0 * ((1486.6 - e3) / (1486.6 - e2)) ** 0.75
-            main = el + " 2p"
+            if lmm:
+                r0, r1 = LMM
             if areas.get(main, 0) > 0:
-                whole_main, half = areas[main], False
-                if el == "Cu":   # a scan or fit of one peak of the doublet only: the other from the cross-sections (about 932-935 and 952-955 eV)
-                    side = [c["centre"] for q in first for c in fit.get(q.name, []) if x.orbital(c["name"], q.name) == main and c["area"] > 0]
-                    half = max(side) - min(side) < 15   # the two peaks are 20 eV apart, a satellite at most 10 eV from its peak
-                    if half:
-                        whole_main *= (8.66 + 16.73) / (16.73 if min(side) < 947 else 8.66)
-                share, how = (r0 * whole_main / (areas[line] * gap["whole"]), r1 * whole_main / (areas[line] * gap["whole"])), f"the measured {main}" + (" (one peak of the doublet, completed to both)" if half else "")
+                soft = el == "Ni" and ni_open   # F KLL counted as Ni 2p
+                if record:
+                    area, err = record
+                    err = min(2 * err, area) if err is not None else 0.0
+                    if area + err >= r0 * whole_main / APART and area - err <= (3 if far else APART) * r1 * whole_main:
+                        continue   # as the 2p line says; Ni 3p up to 3 times, see below
+                    if area > r1 * whole_main:   # too much: signal of this line may be counted there
+                        text = f"{other} in the fit is larger than {main} allows. Part of it may be {line.split()[0]}."
+                        todo = f"fit {other} in {line}{with_what(other, line)}"
+                        details = f"{text}\nWhat to do: {todo[0].upper() + todo[1:]}."
+                        mark("band", "check", line, text, details, "overlap", element=el, other=other, basis=f"Estimated from the measured {main}.", todo=todo[0].upper() + todo[1:] + ".", **{"from": b0, "to": b1})
+                        row(line, "check", "Check: " + text, details, "overlap", (at.get(line) or 0) * min(1.0, (area - r1 * whole_main) / areas[line]), text, todo)
+                        continue
+                    done = area   # too little: the rest may be in this line
+                share, how = (max(0.0, r0 * whole_main - done) / (areas[line] * gap["whole"]), (r1 * whole_main - done) / (areas[line] * gap["whole"])), f"the measured {main}" + (" (one peak of the doublet, completed to both)" if half else "")
+            elif record:
+                continue   # nothing to compare
             elif sv and seen.get(el, ("", ""))[1] in ("seen", "maybe"):
                 _, m0, m1, wide, _ = next(q for q in SURVEY if q[0] == main)
                 a, _ = sv.area(m0 - 4, m1 + wide)
-                own, no = sv.area(68.0, 82.0) if al else sv.area(48.0, 62.0)
+                own, no = sv.area(630.0, 661.0) if lmm else sv.area(71.0 if far else 68.0, 82.0) if al else sv.area(48.0, 62.0)
                 if own > 5 * no and a > 0:
                     sure_part = 0.0 if seen[el][1] == "maybe" else edges[el] * 1.06 * 2.5 * 1.5
                     share = (r0 * min(a, sure_part) / own, r1 * a / own)
                     how = f"{main} in the survey"
+        if far:   # signal left out of the fit below 71.5 eV is Ni 3p, up to 3 times the upper value: a layer on top weakens Ni 2p more
+            if share and (whole_main > 0 or seen[el][1] == "seen"):
+                under.setdefault(line, []).append((other, b0, b1 - 1.5, 3 * share[1] * areas[line] * gap["whole"] + 2 * done))   # docs/rsf.md; less what the fit has
+            if fraction[1] < 0.02:
+                continue   # the line's own peaks are too far from it
+        if share and (far or soft):
+            share = (0.0 if soft else share[0] * fraction[0], share[1] * fraction[1])
         if share:
             rng = percent_range(*share)
-            taken.append((el, other, main, [q / 100 if q >= 10 else 0.0 for q in tens(*share)], [r * rsf[main] / rsf[line] for r in (r0, r1)], share[1] > 0.05, line, gap["whole"]))
-            details = (f"{other} lies at {b0:.0f}–{b1:.0f} eV. From {how}, {el} can make up {rng} of the {line} signal. This is an estimate: "
-                       f"{other} is {100 * r0:.0f}–{100 * r1:.0f} % as strong as {main} (Scofield, J. Electron Spectrosc. Relat. Phenom. 8 (1976) 129; "
-                       "the upper value allows for the greater escape depth), and a thin layer on top would raise the share. "
-                       + (f"Lines of {join(v)} lie under {main} in the survey, which makes the highest value too high. " if (v := (seen.get(el) or ("", "", []))[2]) else "")
-                       + (f"The signal that is not in the fit near {f1(gap['be_here'])} eV can be {other}. " if gap["here"] > 0 and share[1] > 0.05 else "")
-                       + f"\nWhat to do: {'' if areas.get(main, 0) > 0 else f'Measure {main}, then '}{'F' if areas.get(main, 0) > 0 else 'f'}it {other} in {line} with its area fixed from {main}.{shape}")
-            basis = f"Estimated from {how}." + (f" Lines of {join(v)} lie under {main} there too, which makes the highest value too high." if v else "")
+            if not soft and (not far or whole_main > 0):   # with F KLL in Ni 2p the amount of Ni is open too; the tail of Ni 3p alone says little about it
+                taken.append((el, other, main, [q / 100 if q >= 10 else 0.0 for q in tens(*share)], [r * rsf[main] / rsf[line] * v for r, v in zip((r0, r1), fraction)], share[1] > 0.05, line, gap["whole"], times if el == "Ni" else 1.0))
+            details = (f"{other} lies at {b0:.0f}–{b1:.0f} eV. {rng[0].upper() + rng[1:]} of the {line} signal may be {el}, estimated from {how} ({other} is {100 * r0:.0f}–{100 * r1:.0f} % as strong as {main}). "
+                       + (f"Lines of {join(v)} lie under {main} in the survey: highest value too high." if (v := (seen.get(el) or ("", "", []))[2])
+                          else "Ni 2p may contain F KLL: share possibly lower." if soft
+                          else f"{other} in the fit is smaller than {main} gives." if record
+                          else "Place for Al Kα X-rays; source not given in the file." if lmm and rays_said
+                          else f"Unfitted signal near {f1(gap['be_here'])} eV can be {other}." if gap["here"] > 0 and share[1] > 0.05
+                          else f"Only the {'high' if al else 'low'}-energy side of {other} reaches {line}." if far
+                          else "A thin layer on top raises the share.")
+                       + f"\nWhat to do: {'' if areas.get(main, 0) > 0 else f'Measure {main}, then '}{'F' if areas.get(main, 0) > 0 else 'f'}it {other} in {line}{with_what(other, line)}.{shape}")
+            basis = f"Estimated from {how}." + (" Ni 2p may contain F KLL: share possibly lower." if soft else "") + (f" Lines of {join(v)} lie under {main} there too: highest value too high." if v else "")
             level = "no" if share[1] > 0.25 else "check" if share[1] > 0.05 else "ok"
             if level == "no" and seen.get(el, ("", ""))[1] == "maybe":
                 level = "check"
-            if al and level != "ok" and (areas.get(main, 0) > 0 or seen[el][1] == "seen"):
-                under[line] = (other, b0, b1, share[1] * areas[line] * gap["whole"])
+            if al and not far and level != "ok" and (areas.get(main, 0) > 0 or seen[el][1] == "seen"):
+                under.setdefault(line, []).append((other, b0, b1, share[1] * areas[line] * gap["whole"]))
             size = f"{rng} of the {line} signal may be {el}"
         else:
             level = "check" if other != "Fe 3p" else "no"
             rng = ""
             size = f"an unknown share of the {line} signal may be {el}"
-            details = (f"{other} lies at {b0:.0f}–{b1:.0f} eV. Its share of the {line} signal is unknown"
-                       + (": it cannot be calculated from another line of " + el if el not in SIGMA else f": no usable {el} 2p signal") + ".\n"
-                       + f"What to do: {f'Measure {el} 2p, then f' if el in SIGMA else 'F'}it {other} in {line}.")
-            basis = f"Unknown: no usable {el} 2p signal." if el in SIGMA else f"Unknown: it cannot be calculated from another line of {el}."
+            details = (f"{other} lies at {b0:.0f}–{b1:.0f} eV. Share of the {line} signal unknown"
+                       + (f": no ratio to another line of {el} is known" if lmm and not known else ": not calculable from another line of " + el if not known else f": no usable {el} 2p signal") + "."
+                       + (" " + rays_said.strip() if lmm and rays_said else "") + "\n"
+                       + f"What to do: {f'Measure {el} 2p, then f' if known else 'F'}it {other} in {line}{with_what(other, line) if lmm else ''}.")
+            basis = f"Unknown: no usable {el} 2p signal." if known else f"Unknown: no ratio to another line of {el} is known." if lmm else f"Unknown: not calculable from another line of {el}."
             unknown_overlap.append(f"how much of {line} is {other}")
         if level == "ok":
             row(line, "ok", "", details, "overlap")
             continue
         mark("band", level, line, f"{other} falls here: " + (f"{rng} of the signal." if rng else "its share is unknown."), details,
              "overlap", element=el, other=other, share=rng, basis=basis,
-             todo=("Fit " if areas.get(el + " 2p", 0) > 0 or el not in SIGMA else f"Measure {el} 2p, then fit ") + f"{other} in {line}"
-                  + (f" with its area fixed from {el} 2p" if el in SIGMA else "") + "." + shape, **{"from": b0, "to": b1})
+             todo=("Fit " if areas.get(main, 0) > 0 or not known else f"Measure {main}, then fit ") + f"{other} in {line}"
+                  + (with_what(other, line) if known or lmm else "") + "." + shape, **{"from": b0, "to": b1})
         for c in fit[line]:
             if b0 - 0.5 <= c["centre"] <= b1 + 0.5:
                 mark("component", level, line, f"{line.split()[0]}, {el} or both.", details, "overlap", component=c["name"], element=el)
         row(line, level, ("Do not use: " if level == "no" else "Check: ") + size + ".", details, "overlap",
             (at.get(line) or 0) * (min(1.0, share[1]) if share else 0.5),
             f"{el} {'is' if el in measured else 'may be' if seen.get(el, ('', ''))[1] in ('maybe', 'label') else 'is probably'} present and overlaps {line}: {size}.",
-            f"measure {el} 2p too" if areas.get(el + " 2p", 0) <= 0 and el in SIGMA else f"fit {other} in {line}" + (f" with its area fixed from {el} 2p" if al and el in SIGMA else ""))
+            f"measure {el} 2p too" if areas.get(main, 0) <= 0 and known else f"fit {other} in {line}" + (with_what(other, line) if al or lmm else ""))
         if el not in measured:
             causes_missing.add(el)
 
     # the composition with the overlapping 3p lines taken out of Li 1s and Al 2p, at the two ends of the shares: each end adds to 100
-    ends, counts = {}, [q for q in taken if q[5] and (at.get(q[6]) or 0.0) > 0]
+    ends, counts = {}, [q for q in taken if q[5] and (at.get(q[6]) or 0.0) > 0 and not ni_open]
     much = {q[6]: [sum(w[3][k] for w in counts if w[6] == q[6]) for k in (0, 1)] for q in counts}   # the shares of one line together
 
     def part(q, k):
@@ -402,29 +504,32 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
         for k in (0, 1):
             comp = {l: v for l, v in at.items() if v is not None}
             for q in counts:
-                _, _, main, _, t, _, l, w = q
+                _, _, main, _, t, _, l, w, times = q
                 if only and l != only:
                     continue
                 comp[l] = at[l] * w * (1 - sum(part(o, k) for o in counts if o[6] == l))
                 if not areas.get(main, 0) > 0 and not any(o.split()[0] == main.split()[0] for o in at):   # not acquired: its atoms, from the share and the signal per atom
                     comp[main] = part(q, k) * at[l] * w / t[k]
+                elif times > 1:   # one peak of the doublet: all of Ni
+                    comp[main] = at[main] * times
             whole = sum(comp.values())
             for l, v in comp.items():
                 out.setdefault(l, []).append(100 * v / whole if whole > 0 else 0.0)
         return out
     if counts:
         ends = compose()
-    for _, other, _, _, _, _, line, _ in counts:
-        if line != "Al 2p":
+    for line in ("Al 2p", "Mn 2p"):
+        others = [q[1] for q in counts if q[6] == line]
+        if not others:
             continue
-        left, todo = f"With {other} taken out and all other signal counted as {line.split()[0]}, {line.split()[0]} is {amount_range(*compose(line)[line])}.", "\nWhat to do: "
+        left, todo = f"Without {join(others)}, {line.split()[0]} is {amount_range(*compose(line)[line])} (all other signal counted as {line.split()[0]}).", "\nWhat to do: "
         for m in marks:
             if m["line"] == line and m["topic"] == "overlap":
-                m["details"] = m["details"].replace(todo, left + todo)
+                m["details"] = m["details"].replace(todo, " " + left + todo)
                 if m["place"] == "band":
                     m["basis"] += " " + left
         if line in rows:
-            rows[line]["details"] = rows[line]["details"].replace(todo, left + todo)   # only the overlap's text is there yet
+            rows[line]["details"] = rows[line]["details"].replace(todo, " " + left + todo)   # only the overlap's text is there yet
 
     for el in sorted(seen):
         l, how, rival = seen[el]
@@ -433,14 +538,14 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
         trace, enough = "trace" in labelled.get(el, ""), ""
         if l in ends:   # the amount from the same estimate as the share of the overlapped line, both ends in the corrected composition
             amount = amount_range(*ends[l])
-            band = next(m for m in marks if m["place"] == "band" and m["element"] == el)
-            enough = f" That is enough to explain {band['share'].removeprefix('about ')} of the {band['line']} signal."
-        words = {"seen": f"{el} is seen in the survey but was not measured.", "maybe": f"{el} may be in the survey" + (f", but lines of {join(rival)} lie there too." if rival else "."),
-                 "label": f"{el} is labelled in the survey, but its signal is not clear."}[how]
+            band = next(m for m in marks if m["place"] == "band" and m["element"] == el and m["share"])
+            enough = f" Enough to explain {band['share'].removeprefix('about ')} of the {band['line']} signal."
+        words = {"seen": f"{el} seen in the survey, not measured.", "maybe": f"{el} may be in the survey" + (f". Lines of {join(rival)} lie there too." if rival else "."),
+                 "label": f"{el} labelled in the survey, signal not clear."}[how]
         details = (words + (f" Label: \"{labelled[el]}\"." if el in labelled else "")
-                   + (f" Estimated amount: {amount}, from the peak sizes in the survey (could be wrong by a factor of two or more).{enough}" if amount else " The other elements leave no room for as much as the peak would mean, so it may not all be Li." if el in crowded else " The amount is unknown.")
-                   + (f" Lines of {join(rival)} lie there too, so it may be less." if rival and how == "seen" else "")
-                   + (" Li gives a very weak signal, so even a small peak can be a lot of Li." if el == "Li" else "")
+                   + (f" Estimated amount: {amount} from the survey, uncertain by a factor of two or more.{enough}" if amount else " Peak too large for the other elements found. Part of it may not be Li." if el in crowded else " The amount is unknown.")
+                   + (f" Lines of {join(rival)} lie there too: possibly less." if rival and how == "seen" else "")
+                   + (" Li signal is weak: a small peak can be much Li." if el == "Li" else "")
                    + f"\nWhat to do: Measure {l}.")
         big = e >= 2 if e is not None else not trace
         eff = 0.0 if not big else e if e is not None else 1.0
@@ -469,7 +574,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
         orb = x.base(where)
         net = max(at.get(orb) or 0, 0)
         if t == "unfitted":
-            if "Measured but" in what:
+            if "Not fitted, but" in what:
                 # the size of the peak as this element, in the amounts of the others
                 r, e = next((q for q in regions if q.name == where), None), None
                 whole = sum(a / rsf[l] for l, a in areas.items() if l in rsf and a > 0 and x.is_counted(counted, l))
@@ -481,29 +586,33 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
                 # the element is counted from another line: nothing is missing from the amounts
                 other = max((l for l in at if l != orb and l.split()[0] == orb.split()[0]), default="") if e is not None else ""
                 if other:
-                    row(orb, "check", f"Check: a clear peak that was not fitted. {orb.split()[0]} is counted from {other}.", full(f), t)
+                    row(orb, "check", f"Check: clear peak not fitted. {orb.split()[0]} is counted from {other}.", full(f), t)
                 else:
-                    row(orb, "check", "Not in the percentages: a clear peak that was not fitted" + (", less than 1 at.%." if small else "."), full(f), t, e if e is not None else 2.0, f"{orb} holds a clear peak that was not fitted.", f"fit {orb}")
-                lines.setdefault(line, []).append((2, "check", "A clear peak here was not fitted.", full(f), t, "a peak was not fitted in {}"))
+                    row(orb, "check", "Not in the percentages: clear peak not fitted" + (", less than 1 at.%." if small else "."), full(f), t, e if e is not None else 2.0, f"{orb} holds a clear peak, not fitted.", f"fit {orb}")
+                lines.setdefault(line, []).append((2, "check", "Clear peak not fitted.", full(f), t, "a peak was not fitted in {}"))
                 refit.append((0, where))
                 continue
             p, be = float(what.split(" %")[0]), re.search(r"\(at (-?[\d.]+) eV", what).group(1)
             det, r = full(f), next((q for q in regions if q.name == where), None)
-            if r and orb in under and not any(x.orbital(c["name"], where) == under[orb][0] for c in comps):   # said by the overlap already; only what that line cannot explain is still missing
-                other, b0, b1, most = under[orb]
-                g = gap_of(r, comps, b0, b1)
-                left = g["here"] - min(g["here"], most / g["own"] if g["own"] > 0 else 0.0)
-                if g["here"] > 0:
-                    u = g["all"] - g["here"] + left
-                    rest = math.floor(100 * u / (1 + u) + 0.5)   # of the signal without that line
-                    if rest <= 8:
-                        explained[line] = f"{other} can explain the signal that is not in the fit near {f1(g['be_here'])} eV."
-                        continue
-                    p, be = rest, f1(g["be_here"] if left > g["away"] else g["be_away"])
-                    explained[line] = f"{other} can explain only part of the signal that is not in the fit: {p:.0f} % is still missing, near {be} eV."
-                    det = f"Without the part that {other} can explain, {p:.0f} % of the signal is not in the fit.\n{det}"
+            # said by the overlap already; only what those lines cannot explain is still missing
+            there = [(q, gap_of(r, comps, q[1], q[2])) for q in under.get(orb, []) if not any(x.orbital(c["name"], where) == q[0] for c in comps)] if r else []
+            there = [(q, g) for q, g in there if g["here"] > 0]
+            if there:
+                own, every = there[0][1]["own"], there[0][1]["all"]
+                left = [(g["here"] - min(g["here"], q[3] / own if own > 0 else 0.0), g["be_here"]) for q, g in there]
+                away = [(g["away"], g["be_away"]) for _, g in there if g["be_away"] is not None and not any(q[1] - 0.5 <= g["be_away"] <= q[2] + 2 for q, _ in there)]
+                other = join([q[0] for q, _ in there])
+                u = every - sum(g["here"] for _, g in there) + sum(v for v, _ in left)
+                rest = math.floor(100 * u / (1 + u) + 0.5)   # of the signal without those lines
+                near = max(there, key=lambda q: q[1]["here"])[1]["be_here"]
+                if rest <= 8:
+                    explained[line] = f"{other} can explain the unfitted signal near {f1(near)} eV."
+                    continue
+                p, be = rest, f1(max(left + away, key=lambda q: q[0])[1])
+                explained[line] = f"{other} explains only part of the unfitted signal: {p:.0f} % still missing, near {be} eV."
+                det = f"Apart from {other}, {p:.0f} % of the signal is not in the fit.\n{det}"
             big = p >= 25
-            row(orb, "no" if big else "check", ("Do not use: " if big else "Check: ") + f"{p:.0f} % of the signal is not in the fit; too low if that is {orb.split()[0]}.", det, t,
+            row(orb, "no" if big else "check", ("Do not use: " if big else "Check: ") + f"{p:.0f} % of the signal is not in the fit. Too low if that is {orb.split()[0]}.", det, t,
                 net * p / (100 - p) if p < 100 else 100.0, f"{p:.0f} % of the {orb} signal is not in the fit.", f"refit {orb} near {be} eV")
             lines.setdefault(line, []).append((2, "check", f"{p:.0f} % of the signal is not in the fit, near {be} eV.", det, t, "signal is missing from the fit of {}"))
             refit.append((0, f"{where} near {be} eV"))   # a repeat keeps its name
@@ -522,8 +631,8 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
             row(orb, "check", "Not checked: this line could not be read.", full(f), t, 1.0, f"{orb} could not be checked.", f"export {orb} again")
             lines.setdefault(line, []).append((0, "check", "Not checked: this line could not be read.", full(f), t, "no check was possible in {}"))
         elif t == "alignment" and level != "Note":
-            row(orb, "check", "Check: the fit could not be lined up with the data.", full(f), t, 1.0, f"The {orb} fit could not be lined up with the data.", f"export {orb} again")
-            lines.setdefault(line, []).append((1, "check", "The fit could not be lined up with the data.", full(f), t, "fit and data could not be lined up in {}"))
+            row(orb, "check", "Check: fit not lined up with the data.", full(f), t, 1.0, f"The {orb} fit could not be lined up with the data.", f"export {orb} again")
+            lines.setdefault(line, []).append((1, "check", "Fit not lined up with the data.", full(f), t, "fit and data could not be lined up in {}"))
         elif t == "transmission":
             row(orb, "check", "Check: not corrected for the analyser transmission.", full(f), t, 1.0, f"{orb} is not corrected for the analyser transmission.", f"export {orb} again")
         elif t == "weak":
@@ -580,7 +689,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
     # chemistry, so a merely possible ladder marks nothing and is one sentence in the details.
     notes = []
     if lad and not sure:
-        notes.append(f"Some peaks in {join(sorted(lad['hit']))} lie about {f1(lad['mean'])} eV apart. Ordinary chemistry often gives equal distances; uneven charging can do it too.")
+        notes.append(f"Some peaks in {join(sorted(lad['hit']))} lie about {f1(lad['mean'])} eV apart. Ordinary chemistry or uneven charging.")
     notes += [f[2] for f, t in found if t == "auger"]
     if sure:
         for line in lad["hit"]:
@@ -617,26 +726,25 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
         may = 2 * math.sqrt(x.line_noise(regions, fit, main) ** 2 + x.line_noise(regions, fit, l) ** 2 + 2 * 0.1 * 0.1)
         off = abs(a - b) / ((a + b) / 2)
         same, high = off <= may, main if a > b else l
-        d = (f"{both} Only {main} is in the 100 at.%, so that {el} is counted once. Area ÷ factor of {l} is {b / a:.2f} times that of {main}; ideal is 1"
-             + (f", and counting noise and 10 % for each factor allow {(2 - may) / (2 + may):.2f} to {(2 + may) / (2 - may):.2f}" if may < 1.8 else "") + ".")
+        d = (f"{both} Only {main} is in the 100 at.%. Area ÷ factor of {l}: {b / a:.2f} times that of {main}, ideal 1"
+             + (f" ({(2 - may) / (2 + may):.2f} to {(2 + may) / (2 - may):.2f} within counting noise and 10 % per factor)" if may < 1.8 else "") + ".")
         why = ""
         if same:
             d += " They agree."
         else:
             bm, bl = line_energy(regions, fit, main), line_energy(regions, fit, l)
-            deep, shallow = (main, l) if bm > bl else (l, main)   # deep: slower electrons, weakened more by a layer
+            # a layer weakens the line of the slower electrons more
             differ, less = (1486.6 - min(bm, bl)) / (1486.6 - max(bm, bl)) > 1.2, (bm > bl) == (a < b)
             why = f", another element's line under {high}, or a layer on top." if differ and less else f", or another element's line under {high}."
             d += (f" Possible causes: a wrong factor for {main} or {l}, {'' if differ and less else 'or '}another element's line under {high}"
-                  + (f", or a layer on top, which weakens {deep} more than {shallow}" if differ and less else "") + "."
-                  + (" A layer on top is no explanation: it weakens both lines about equally." if not differ else "" if less else f" A layer on top is no explanation: it would weaken {deep} more than {shallow}.")
-                  + f"\nWhat to do: Check the factors of {main} and {l}, and look for another element's line under {high}.")
+                  + (", or a layer on top." if differ and less else ". A layer on top does not explain it.")
+                  + f"\nWhat to do: Check the factors of {main} and {l}. Look for another element's line under {high}.")
         if good and not main_good:
-            r.update(text=f"Not counted again: {el} is counted from {main}, the line in your table. {l} has no problem of its own.", details=d, topic="quant")
+            r.update(text=f"Not counted again: {el} is counted from {main}, the line in your table. {l} itself has no problem.", details=d, topic="quant")
         elif good and same:
             r.update(text=f"Not counted again: {el} is counted from {main}. The two lines agree.", details=d, topic="quant")
         elif good:
-            row(l, "check", f"Check: {el} is counted from {main}. Possible causes of the difference: a wrong factor{why}", d, "quant")
+            row(l, "check", f"Check: {el} is counted from {main}. Difference from a wrong factor{why}", d, "quant")
         else:
             r["text"] += f" Not counted: {el} is counted from {main}."
             r["details"] = "\n\n".join(q for q in (r["details"], d) if q)
@@ -644,22 +752,25 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
             m["details"] = "\n\n".join(q for q in (m["details"], d) if q)
         elif good:
             row(main, "check", f"Check: {l} gives {f1(alone[l])} at.%, more than the uncertainties allow.", d, "quant", abs(alone[l] - at[main]),
-                f"{both[:-1]}: further apart than counting noise and 10 % for each factor allow.", f"check the factors of {main} and {l} and look for another element's line under {high}")
+                f"{both[:-1]}: difference larger than counting noise and 10 % per factor.", f"check the factors of {main} and {l} and look for another element's line under {high}")
             if not first_one:
                 m["text"] += f" {l} gives {f1(alone[l])} at.%."
         if have.get(l, 0) > 0 and have.get(main, 0) > 0 and abs(sum(have.values()) - 100) < 1:
-            row(main, "check", f"Check: your table counts {el} twice, from {main} and {l}.", f"Your table has {main} and {l} in its 100 at.%: its amount of {el} is too high and all its others are too low."
-                "\nWhat to do: Leave one of the two lines out of your table and scale it to 100 at.% again.", "quant", 0.0,
-                f"Your table counts {el} twice, from {main} and {l}.", "leave one of the two lines out of your table and scale it to 100 at.% again")
+            row(main, "check", f"Check: your table counts {el} twice, from {main} and {l}.", f"Your table has {main} and {l} in its 100 at.%. {el} too high, all others too low."
+                "\nWhat to do: Leave one of the two lines out. Scale to 100 at.% again.", "quant", 0.0,
+                f"Your table counts {el} twice, from {main} and {l}.", "leave one of the two lines out of your table, scale to 100 at.% again")
 
     # lines without a factor cannot be in the percentages
     for l in rows:
         if l in alone:
             continue
-        el, main = l.split()[0], l.split()[0] + " 2p"
-        if rows[l]["at"] is None and areas.get(l, 0) > 0 and l.endswith(" 3p") and el in SIGMA and (at.get(main) or 0) > 0:   # fitted under another line, as asked
+        el, main = l.split()[0], "F 1s" if l == "F KLL" else l.split()[0] + " 2p"
+        if rows[l]["at"] is None and areas.get(l, 0) > 0 and l.endswith((" 3p", " LMM", " KLL")) and (el in SIGMA or el == "F") and (at.get(main) or 0) > 0:   # fitted under another line, as asked
             if rows[l]["level"] == "ok":
                 rows[l]["text"] = f"Not in the percentages: {el} is counted from {main}."
+        elif rows[l]["at"] is None and areas.get(l, 0) > 0 and l.endswith((" LMM", " KLL")):   # an Auger line has no factor to give
+            if rows[l]["level"] == "ok":
+                rows[l]["text"] = f"Not in the percentages: {el} can only be counted from {main}."
         elif rows[l]["at"] is None and areas.get(l, 0) > 0 and (other := next((q for q in sorted(at) if q.split()[0] == el), None)):
             if rows[l]["level"] == "ok":
                 rows[l]["text"] = f"{l} has no sensitivity factor; {el} is counted from {other}."
@@ -681,11 +792,11 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
                 r.update(level="change", text=f"Will change when {join(others)} {'are' if len(others) > 1 else 'is'} known.", topic=strong[0]["topic"] if strong else "overlap")
     # answers
     bad = sorted((r for r in rows.values() if r["level"] in ("no", "check") and r["answer"]), key=lambda r: (-RANK[r["level"]], -r["effect"], r["line"]))
-    no_survey = "No survey here, so other elements could be missed."
+    no_survey = "No survey: other elements may be missed."
     if not bad:
-        amounts = ("ok", "No problem found." if sv else f"No problem found in the lines measured. {no_survey}")
+        amounts = ("ok", "No problem found." if sv else f"No problem found. {no_survey}")
         if not sv and "Li 1s" in areas and not areas.get("Fe 2p") and "Fe" not in none:
-            amounts = ("check", "Without a survey, Fe under Li 1s cannot be ruled out.")
+            amounts = ("check", "No survey: Fe may lie under Li 1s.")
     else:
         w = bad[0]
         level = "no" if w["level"] == "no" and w["effect"] >= 1 else "check"
@@ -697,8 +808,9 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
         elif w["level"] == "no" or w["topic"] == "unfitted":
             text += " The other percentages hardly change."
         amounts = (level, text)
+    recorded = lambda m: not m["share"] and m["line"] in regs and m["other"] in regs[m["line"]].others   # about a 3p line our own fit has: its own text
     if sure:
-        species = ("no", "The sample probably charged unevenly: some peaks may be copies of others.")
+        species = ("no", "Sample probably charged unevenly. Some peaks may be copies of others.")
     else:
         ph, groups = [], {}
         for r, line, p in sorted((q[0], line, q[5]) for line, v in lines.items()
@@ -709,7 +821,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
             ph = ph[:2] + ["more in Details"]
         band = [m for m in marks if m["place"] == "band"]
         if not ph and band:
-            ph = [f"part of {band[0]['line']} may be {band[0]['element']}"]
+            ph = [band[0]['text'][:-1] if recorded(band[0]) else f"part of {band[0]['line']} may be {band[0]['element']}"]
         s = "; ".join(ph)
         species = ("check", s[0].upper() + s[1:] + ".") if s else ("ok", "No problem found.")
     # what to do, under the answer it repairs: an overlap spoils the amounts, charging the species
@@ -747,7 +859,8 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
             steps = ([f"check the background and the components of {join(of('residual'))}"] if of("residual") else [f"compare your table with the fit of {join(of('table'))}"] if of("table")
                      else [f"count longer on {join(of('weak'))}"] if of("weak") else [f"check the peaks marked in {join(peaks)}"] if peaks
                      else [f"check the components of {join(of('empty'))}"] if of("empty") else ["check the marked assignments"] if extra
-                     else [f"fit {band[0]['other']} in {band[0]['line']}" + (f" with its area fixed from {band[0]['element']} 2p" if band[0]["line"] == "Al 2p" and areas.get(band[0]["element"] + " 2p", 0) > 0 else "") if band[0]["element"] in measured or band[0]["element"] not in SIGMA else scans([band[0]["element"] + " 2p"])] if band else [])
+                     else [band[0]["todo"][0].lower() + band[0]["todo"][1:-1]] if band and recorded(band[0])
+                     else [f"fit {band[0]['other']} in {band[0]['line']}" + (with_what(band[0]["other"], band[0]["line"]) if band[0]["other"].endswith("LMM") or band[0]["line"] == "Al 2p" and areas.get(band[0]["element"] + " 2p", 0) > 0 else "") if band[0]["element"] in measured or band[0]["element"] not in SIGMA else scans([band[0]["element"] + " 2p"])] if band else [])
         species_todo = sentence(steps)
     done = [r.name for r in regions if r.fitted and fit.get(r.name)]
     checked = f"Checked: {len(done)} line{'' if len(done) == 1 else 's'}{' and the survey' if sv else ''}{': ' + ', '.join(done) if done else ''}."

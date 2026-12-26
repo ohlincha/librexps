@@ -82,6 +82,12 @@ QVector<Candidate> shown(const QVector<Candidate> &c, const QSet<QString> &measu
 }
 }  // namespace
 
+QVector<Candidate> byShape(const QVector<Candidate> &c, bool sp2) {
+    QVector<Candidate> with, without;
+    for (const Candidate &x : c) (QLatin1String(speciesLibrary()[x.species].name).startsWith(QLatin1String("graphite")) ? with : without) << x;
+    return sp2 && with.isEmpty() ? c : sp2 ? with : without;
+}
+
 QString likelyText(const QVector<Candidate> &c) {
     if (c.isEmpty()) return QStringLiteral("?");
     QStringList n;
@@ -90,22 +96,23 @@ QString likelyText(const QVector<Candidate> &c) {
 }
 
 // The files' charge reference against the library's (C 1s C-C/C-H at 284.8 eV). The main C 1s component, by its own
-// label: C-C/C-H (or unlabelled) belongs at 284.8 eV, sp² carbon (graphite, carbon black) at 284.5 eV; the difference is
+// label or, in our own fit, by its shape: C-C/C-H (or unlabelled) belongs at 284.8 eV, sp² carbon (graphite, carbon black) at 284.5 eV; the difference is
 // the shift. Only 0.15-0.8 eV is applied: less is within the library's ranges, more is a different peak, not a reference.
 ChargeRef chargeRef(const Sample &s) {
     ChargeRef r;
     double top = 0;
+    bool shape = false;   // its shape is that of graphite: a tail the data demand (our own fit)
     for (const Region &g : s.regions) {
         if (g.name != base(g.name)) continue;
         for (const Component &c : g.components()) {
             if (orbitalOf(c.name, g.name) != QLatin1String("C 1s") || !(c.centre > 283.8 && c.centre < 285.6) || !(c.areaT > top)) continue;
             top = c.areaT;
-            r.be = c.centre, r.label = c.name;
+            r.be = c.centre, r.label = c.name, shape = !g.sp2.isEmpty() && c.name == g.sp2;
         }
     }
     if (std::isnan(r.be)) return r;
     const QString l = r.label.toLower();
-    r.sp2 = l.contains(QLatin1String("sp2")) || l.contains(QStringLiteral("sp²")) || l.contains(QLatin1String("graphit")) || l.contains(QLatin1String("carbon black"));
+    r.sp2 = shape || l.contains(QLatin1String("sp2")) || l.contains(QStringLiteral("sp²")) || l.contains(QLatin1String("graphit")) || l.contains(QLatin1String("carbon black"));
     r.libBe = r.sp2 ? 284.5 : 284.8;
     const double d = r.be - r.libBe;
     r.shift = std::abs(d) >= 0.15 && std::abs(d) <= 0.8 ? d : 0.0;
@@ -136,12 +143,13 @@ QVector<Assigned> assignSample(const Sample &s) {
         return v;
     };
     const QMap<QString, double> areas = lineAreas(s), at = quantify(areas, countedLines(s));   // ratios: both lines of an element on one scale
+    const OwnScans own(s);
     QVector<Assigned> out;
     for (const Region &r : s.regions) {
         const auto cs = r.components();
         QMap<int, int> mate, mainOf;
         for (const auto &p : doubletPairs(cs, r.name))
-            for (const auto &pr : p.pairs) mate[pr.first] = pr.second, mainOf[pr.second] = pr.first;
+            for (const auto &pr : p.pairs) if (own.elsewhere(r, cs[pr.first]) == own.elsewhere(r, cs[pr.second])) mate[pr.first] = pr.second, mainOf[pr.second] = pr.first;   // else one of the two is counted in its own scan
         const int first = int(out.size());
         for (int i = 0; i < cs.size(); ++i) {
             const Component &c = cs[i];
@@ -150,7 +158,7 @@ QVector<Assigned> assignSample(const Sample &s) {
             if (mainOf.contains(i)) a.partnerOf = first + mainOf[i];
             else {
                 const double tot = areas.value(a.orbital);
-                if (r.name == base(r.name) && at.contains(a.orbital) && tot > 0)
+                if (r.name == base(r.name) && at.contains(a.orbital) && tot > 0 && !own.elsewhere(r, c))
                     a.at = at[a.orbital] * (c.areaT + (mate.contains(i) ? cs[mate[i]].areaT : 0)) / tot;
                 static const QRegularExpression sat(QStringLiteral("\\bsat(ellite)?s?\\b"), QRegularExpression::CaseInsensitiveOption);
                 if (sat.match(c.name).hasMatch()) a.text = QStringLiteral("satellite"), a.link = false;
@@ -158,9 +166,12 @@ QVector<Assigned> assignSample(const Sample &s) {
                 else if (a.orbital == QLatin1String("Cu 2p") && ((c.centre > 937.5 && c.centre < 946.5) || (c.centre > 957.5 && c.centre < 965.5)))
                     // [B] Biesinger 2017: Cu(II) shake-up satellites ~939-945 eV (2p3/2), ~960-963 eV (2p1/2); Cu(0)/Cu(I) have none
                     a.text = QStringLiteral("probably a Cu²⁺ shake-up satellite"), a.link = false;
+                else if (!r.sp2.isEmpty() && cr.sp2 && a.orbital == QLatin1String("C 1s") && c.centre > cr.be + 4.5 && c.fwhm > Sp2SatelliteWidth && !meas.contains(QStringLiteral("F")))
+                    a.text = QStringLiteral("probably the π-π* satellite of sp² carbon"), a.link = false;
                 else if (doubletTail(c, a.orbital)) a.text = QStringLiteral("partner peak, no main peak"), a.link = false;
                 else {
                     a.cands = shown(cands(a.orbital, c.centre), meas);
+                    if (!r.sp2.isEmpty() && c.name == r.sp2) a.cands = byShape(a.cands, true);
                     a.text = likelyText(a.cands);
                     if (!a.cands.isEmpty()) {
                         QStringList miss;
@@ -186,20 +197,19 @@ SpeciesReport speciesReport(const Sample &s) {
     {   // the charge reference of these files against the library's
         const ChargeRef cr = chargeRef(s);
         const QString what = cr.sp2 ? QStringLiteral("sp² C") : QStringLiteral("C-C/C-H");
-        rep.reference = std::isnan(cr.be) ? QStringLiteral("Library on C 1s C-C/C-H at 284.8 eV; no main C 1s component in these files to compare.")
-            : cr.shift != 0 && cr.sp2 ? QStringLiteral("These files put the main C 1s component (%1, sp² C) at %2; the library has sp² C at 284.5 eV, so its values are shifted by %3 eV to compare.")
+        rep.reference = std::isnan(cr.be) ? QStringLiteral("Library: C 1s C-C/C-H at 284.8 eV. No main C 1s component to compare.")
+            : cr.shift != 0 && cr.sp2 ? QStringLiteral("Main C 1s (%1, sp² C) at %2, library 284.5 eV. Library shifted by %3 eV.")
                                   .arg(cr.label, ev(cr.be), QString::asprintf("%+.1f", cr.shift))
-            : cr.shift > 0 ? QStringLiteral("The main C 1s component (%1) is at %2; the library has C-C/C-H at 284.8 eV, so its values are shifted by %3 eV to compare.")
+            : cr.shift > 0 ? QStringLiteral("Main C 1s (%1) at %2, library C-C/C-H 284.8 eV. Library shifted by %3 eV.")
                                  .arg(cr.label, ev(cr.be), QString::asprintf("%+.1f", cr.shift))
-            : cr.shift != 0 ? QStringLiteral("The main C 1s component (%1) is at %2: C-C/C-H belongs at 284.8 eV, sp² C (carbon black, coatings) at 284.5 eV. "
-                                             "Both scales are tried (the library as it is, and shifted by %3 eV); the nearer match is shown.")
+            : cr.shift != 0 ? QStringLiteral("Main C 1s (%1) at %2: C-C/C-H (284.8 eV) or sp² C (284.5 eV). Library compared as it is and shifted by %3 eV. Nearer match shown.")
                                   .arg(cr.label, ev(cr.be), QString::asprintf("%+.1f", cr.shift))
-            : std::abs(cr.be - cr.libBe) > 0.8 ? QStringLiteral("The main C 1s component (%1) is at %2, far from %3 at %4 eV: no shift applied; check the charge correction.")
+            : std::abs(cr.be - cr.libBe) > 0.8 ? QStringLiteral("Main C 1s (%1) at %2, far from %3 at %4 eV. Library not shifted. Check the charge correction.")
                                                      .arg(cr.label, ev(cr.be), what, QString::number(cr.libBe, 'f', 1))
-            : QStringLiteral("These files and the library agree on the C 1s reference (%1 at %2).").arg(what, ev(cr.be));
+            : QStringLiteral("C 1s reference agrees with the library (%1 at %2).").arg(what, ev(cr.be));
     }
     if (s.laddered()) {   // some peaks are shifted copies: no compound can be read from them
-        rep.reference = QStringLiteral("Laddering due to charging was found: compounds cannot be assigned from this fit. The sample needs to be remeasured.");
+        rep.reference = QStringLiteral("Laddering due to charging: no compounds assigned. Measure the sample again.");
         return rep;
     }
     const ChargeRef scale = chargeRef(s);
@@ -284,13 +294,13 @@ SpeciesReport speciesReport(const Sample &s) {
             const QString line = QLatin1String(st.line);
             const QString what = *st.label && word(j) != el(st.line) ? QStringLiteral("%1 (%2)").arg(line, QString::fromUtf8(st.label)) : line;
             if (!lines.contains(line)) {
-                notes << QStringLiteral("%1 was not measured, so the %2 cannot be checked").arg(line, el(st.line));
+                notes << QStringLiteral("%1 not measured, %2 not checked").arg(line, el(st.line));
                 shortText << QStringLiteral("%1 not measured").arg(line);
             } else if (!fittedLines.contains(line)) {
-                notes << QStringLiteral("%1 was measured but not fitted, so the %2 cannot be checked").arg(line, el(st.line));
+                notes << QStringLiteral("%1 measured but not fitted, %2 not checked").arg(line, el(st.line));
                 shortText << QStringLiteral("%1 not fitted").arg(line);
             } else if (line == QLatin1String("O 1s")) {   // broad, shared components: a note, not a contradiction
-                notes << QStringLiteral("O 1s has no component near %1 (O 1s components are broad and shared, so this is not held against it)").arg(ev(st.be + bestShift));
+                notes << QStringLiteral("O 1s has no component near %1 (broad line, not counted against it)").arg(ev(st.be + bestShift));
                 shortText << QStringLiteral("no O 1s component near %1").arg(ev(st.be + bestShift));
             } else {
                 problems << QStringLiteral("%1 has no component near %2").arg(what, ev(st.be + bestShift));
@@ -312,7 +322,7 @@ SpeciesReport speciesReport(const Sample &s) {
                 if (j == anchor || hit[j].best < 0 || sp.sites[j].n <= 0 || !sp.sites[j].trigger) continue;   // shared sites: position only
                 if (!hit[j].known || !hit[anchor].known || !(hit[j].amount > 0) || !(hit[anchor].amount > 0)) {
                     const QString l = QLatin1String(!hit[j].known ? sp.sites[j].line : sp.sites[anchor].line);
-                    notes << QStringLiteral("amounts not compared (no sensitivity factor for %1)").arg(l);
+                    notes << QStringLiteral("Amounts not compared: no sensitivity factor for %1").arg(l);
                     shortText << QStringLiteral("no factor for %1").arg(l);
                     continue;
                 }
@@ -324,7 +334,7 @@ SpeciesReport speciesReport(const Sample &s) {
                 if (q > 0.67 && q < 1.5) ratios << r, shortText << rs + QStringLiteral(": agrees");
                 else {
                     const int extra = q >= 1.5 ? big : small;
-                    problems << QStringLiteral("%1: only part of the %2 component can be %3, the rest is another species at that energy%4")
+                    problems << QStringLiteral("%1. Only part of the %2 component can be %3, the rest is another species%4")
                                     .arg(r, at(extra), name, hit[extra].count > 1 ? QStringLiteral(" (or one of the %1 components there is not %2)").arg(hit[extra].count).arg(name) : QString());
                     shortText << rs;
                 }
@@ -343,28 +353,28 @@ SpeciesReport speciesReport(const Sample &s) {
         f.topic = QStringLiteral("species");
         if (problems.isEmpty()) {
             f.what = QStringLiteral("%1: %2%3%4.").arg(name, joinAnd(pos), ratios.isEmpty() ? QString() : QStringLiteral("; ") + ratios.join(QStringLiteral("; ")),
-                                                        notes.isEmpty() ? QStringLiteral(": consistent") : QStringLiteral("; ") + notes.join(QStringLiteral("; ")));
-            if (!ratios.isEmpty() && !notes.isEmpty()) f.what.chop(1), f.what += QStringLiteral(" (the rest agrees).");
-            f.todo = notes.isEmpty() ? QStringLiteral("Nothing; a suggestion from binding energies, to be backed by other evidence (XRD, Raman, how the sample was made).")
-                                     : QStringLiteral("If the assignment matters, back it with the elements not checked here, or with another method.");
-            f.means = notes.isEmpty() ? QStringLiteral("Every element of %1 shows a component at its energy%2, so the data support the assignment. Other compounds at the same energies are not ruled out.")
-                                            .arg(name, ratios.isEmpty() ? QString() : QStringLiteral(", in about the proportions of its formula"))
-                                      : QStringLiteral("Part of %1 could not be checked, so the assignment rests only on %2.").arg(name, joinAnd(pos));
+                                                        notes.isEmpty() ? QStringLiteral(": consistent") : QStringLiteral(". ") + notes.join(QStringLiteral(". ")));
+            if (!ratios.isEmpty() && !notes.isEmpty()) f.what += QStringLiteral(" The rest agrees.");
+            f.todo = notes.isEmpty() ? QStringLiteral("Suggestion from binding energies. Confirm by XRD, Raman or the synthesis.")
+                                     : QStringLiteral("Check the missing elements, or confirm by another method.");
+            f.means = notes.isEmpty() ? QStringLiteral("Every element of %1 found at its energy%2. Other compounds at these energies remain possible.")
+                                            .arg(name, ratios.isEmpty() ? QString() : QStringLiteral(", amounts about right"))
+                                      : QStringLiteral("%1 not fully checked. Assignment rests only on %2.").arg(name, joinAnd(pos));
         } else {
             const QString anchorAt = anchor >= 0 ? at(anchor) : pos.value(0);
             QStringList p = problems;
             if (!missingLines.isEmpty()) {
-                f.what = QStringLiteral("%1 in %2, but %3: the %4 peak is not %1, or %5 was not fitted there.")
-                             .arg(name, anchorAt, p.takeFirst(), QLatin1String(sp.sites[anchor].line), missingLines.first());
+                f.what = QStringLiteral("%1: second element not found. %2 fits, but %3.")
+                             .arg(name, anchorAt, p.takeFirst());
                 for (const QString &x : p) f.what += QLatin1Char(' ') + x.left(1).toUpper() + x.mid(1) + QLatin1Char('.');
-                f.todo = QStringLiteral("Look for a peak there in %1; if there is none, do not call the %2 component %3.").arg(missingLines.first(), anchorAt, name);
-                f.means = QStringLiteral("A compound shows every one of its elements. Its other element has no component at the energy %1 needs, so this component is probably something else at the same energy, or the other line was fitted without it.").arg(name);
+                f.todo = QStringLiteral("Look for a peak in %1. None there: rename the component.").arg(missingLines.first());
+                f.means = QStringLiteral("Probably another species at this energy.");
             } else {
-                f.what = QStringLiteral("%1: %2; %3.").arg(name, joinAnd(pos), p.join(QStringLiteral("; ")));
-                f.todo = QStringLiteral("Count as %1 only what the element in short supply allows by the formula, and name the rest of the other component by other evidence.").arg(name);
-                f.means = QStringLiteral("If these components were %1 only, their amounts would follow its formula. They do not, so the line with too much holds another species at the same energy as well (lines often do), or one of the fits is off. The amount of %1 is at most what the element in short supply allows by the formula.").arg(name);
+                f.what = QStringLiteral("%1: %2. %3.").arg(name, joinAnd(pos), p.join(QStringLiteral(". ")));
+                f.todo = QStringLiteral("Count only that much as %1. Name the rest as another species.").arg(name);
+                f.means = QStringLiteral("At most as much %1 as the scarcer element allows.").arg(name);
             }
-            if (!notes.isEmpty()) f.what += QStringLiteral(" Also: %1.").arg(notes.join(QStringLiteral("; ")));
+            if (!notes.isEmpty()) f.what += QStringLiteral(" %1.").arg(notes.join(QStringLiteral(". ")));
         }
         rep.findings << f;
     }
