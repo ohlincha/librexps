@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(LibreXPS VERSION 0.2.0 LANGUAGES CXX)
+project(LibreXPS VERSION 0.2.1 LANGUAGES CXX)
 # LibreXPS: checks XPS peak fits (analysis only).  src/core: files + checks (Qt Core)
 #   src/cli: librexps-cli    src/gui + src/app: the window (Qt Widgets)
 set(CMAKE_CXX_STANDARD 17)
@@ -30,6 +30,7 @@ qt_add_resources(librexps res PREFIX "/" BASE resources FILES resources/theme.qs
 # tests: the synthetic suite (Python + openpyxl) with every check also run through librexps-cli, reports compared
 enable_testing()
 add_executable(librexps-fittest tests/fit_test.cpp)   # peak fitting on synthetic spectra
+target_compile_definitions(librexps-fittest PRIVATE SPECIES_TEST="${CMAKE_CURRENT_SOURCE_DIR}/tests/species_test.json")
 target_link_libraries(librexps-fittest PRIVATE xps_core)
 add_test(NAME fitting-noise COMMAND librexps-fittest noise)   # the random numbers of these tests: the same on every computer
 add_test(NAME fitting-rules COMMAND librexps-fittest rules)

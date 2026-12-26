@@ -1,4 +1,5 @@
 #include "core/summary.h"
+#include "core/species.h"
 #include "core/checks.h"
 #include "core/xlsx.h"
 
@@ -88,9 +89,9 @@ bool sameLabel(const QString &a, const QString &b) {
     static const QVector<QStringList> tokens{
         {"ox", "m=o", "m-o", "me-oxide", "nb=o", "w=o", "ti=o", "v=o", "metaloxide", "oxide"},
         {"c-c,h", "c-(c,h)", "c-c", "c-h", "c-c/c-h", "cc,h", "c-c,c-h", "adventitiouscarbon", "sp3"},
-        {"c-f", "cf2", "-cf2-", "c-f2", "fluorinatedcarboncf2", "fluorinatedcarbon", "pvdf"},
+        {"c-f", "cf2", "-cf2-", "c-f2", "fluorinatedcarboncf2", "fluorinatedcarbon"},
         {"lif", "li-f", "f-li"}, {"c-o", "c-oh", "c-o-c"}, {"cooh", "coo", "o-c=o"}, {"co3", "co32-", "co3 2-", "carbonate"}};
-    for (const QStringList &g : tokens) {
+    for (const QStringList &g : tokens + sameWords()) {
         const QSet<QString> gs(g.cbegin(), g.cend());
         if (pa.intersects(gs) && pb.intersects(gs)) return true;
     }
@@ -311,30 +312,31 @@ static QString oneLine(const QMap<QString, double> &v, const QMap<QString, QStri
 
 void speciesChecks(const QString &name, const TableEntry &t, const Sample &s, QVector<Finding> &out) {
     const auto counted = countedLines(s, &t);
-    struct Sp { const char *name, *rx; QVector<QPair<QString, double>> need; };   // 0: needed, ratio varies
-    static const QVector<Sp> species{
+    using Sp = LabelRule;   // 0: needed, ratio varies
+    static const QVector<Sp> builtIn{
         {"LiF", "\\bLiF\\b|Li-F|F-Li", {{"Li", 1}, {"F", 1}}}, {"CaF2", "CaF2", {{"Ca", 1}, {"F", 2}}},
         {"AlF3", "AlF3", {{"Al", 1}, {"F", 3}}}, {"Li2CO3", "Li2CO3", {{"Li", 2}, {"C", 1}}},
-        {"Li3PO4", "Li3PO4|Li-phosphate", {{"Li", 3}, {"P", 1}}}, {"LiFePO4", "LFP|LiFePO4", {{"Li", 1}, {"Fe", 1}, {"P", 1}}},
+        {"Li3PO4", "Li3PO4|Li-phosphate", {{"Li", 3}, {"P", 1}}},
         {"Cu(OH)2", "Cu\\(OH\\)2", {{"Cu", 1}}}, {"NaHCO3", "NaHCO3", {{"Na", 1}}},
         {"TiO2", "TiO2", {{"Ti", 1}}}, {"Nb2O5", "Nb2O5", {{"Nb", 2}}}, {"WO3", "WO3|W18O49", {{"W", 1}}},
-        {"CF2", "CF2", {{"F", 2}, {"C", 1}}}, {"NMC", "NMC", {{"Li", 0}, {"Ni", 0}, {"Mn", 0}, {"Co", 0}}}};
+        {"CF2", "CF2", {{"F", 2}, {"C", 1}}}};
+    const QVector<Sp> species = builtIn + labelRules();
     QSet<QString> have;
     for (auto it = t.lines.cbegin(); it != t.lines.cend(); ++it) have << it.key().section(' ', 0, 0);
     for (const Region &r : s.regions) if (r.hasFit()) have << r.name.section(' ', 0, 0);
     for (const Sp &sp : species) {
-        const QRegularExpression rx(QLatin1String(sp.rx));
+        const QRegularExpression rx(sp.pattern);
         QStringList where;
         for (auto it = t.lines.cbegin(); it != t.lines.cend(); ++it)
             for (const TableRow &row : it.value())
                 if (!row.label.isEmpty() && rx.match(row.label).hasMatch()) where << QStringLiteral("%1 %2 eV").arg(it.key()).arg(fixed(row.be, 1));
         if (where.isEmpty()) continue;
-        const QString w = QStringLiteral("%1 %2").arg(name, QLatin1String(sp.name));
+        const QString w = QStringLiteral("%1 %2").arg(name, sp.name);
         for (const auto &n : sp.need) {
             if (have.contains(n.first)) continue;
             const bool trace = t.traces.contains(n.first);
             add(out, trace ? Finding::Note : Finding::Warning, w,
-                QStringLiteral("%1 named (%2), but %3 %4 signal.").arg(QLatin1String(sp.name), where.join(", "), trace ? QStringLiteral("only a trace of") : QStringLiteral("no fitted"), n.first),
+                QStringLiteral("%1 named (%2), but %3 %4 signal.").arg(sp.name, where.join(", "), trace ? QStringLiteral("only a trace of") : QStringLiteral("no fitted"), n.first),
                 QStringLiteral("Measure %1 or rename the component.").arg(n.first), QStringLiteral("Assignment not supported by the other element."), QStringLiteral("unsupported"));
         }
         QMap<QString, double> amount;
@@ -359,9 +361,9 @@ void speciesChecks(const QString &name, const TableEntry &t, const Sample &s, QV
                 const double got = amount[els[j]] / amount[els[i]], exp = want(els[j]) / want(els[i]);
                 if (got / exp > 0.67 && got / exp < 1.5) continue;
                 add(out, Finding::Warning, w,
-                    QStringLiteral("%3: %1:%2 is %4, expected %5%6.").arg(els[j], els[i], QLatin1String(sp.name))
+                    QStringLiteral("%3: %1:%2 is %4, expected %5%6.").arg(els[j], els[i], sp.name)
                         .arg(fixed(got, 2)).arg(fixed(exp, 2)).arg(mixed ? QStringLiteral(". Label names a mixture") : QString()),
-                    QStringLiteral("Split the peak or rename it."), QStringLiteral("Amount of %1 too high.").arg(QLatin1String(sp.name)), QStringLiteral("stoichiometry"));
+                    QStringLiteral("Split the peak or rename it."), QStringLiteral("Amount of %1 too high.").arg(sp.name), QStringLiteral("stoichiometry"));
             }
     }
     // oxides: lattice O (529-531 eV) against the metals assigned to an oxide

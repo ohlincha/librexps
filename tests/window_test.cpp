@@ -711,7 +711,7 @@ static int fitPage(const QString &dir, const QString &only, const QString &shot)
         FitWindow g({demo("graphite")});
         g.propose();
         g.whole(__LINE__);
-        CHECK(g.cell(1, 2) == QString::fromUtf8("C-O or PVDF (CH₂)"));
+        CHECK(g.cell(1, 2) == QString::fromUtf8("C-O"));
         for (const auto &[c, tip] : {std::pair{1, "whose amount"}, {4, "maximum"}, {5, "Full width at half maximum"}, {6, "Above the background"}, {7, "all elements fitted"}, {8, "line named in the row"}}) CHECK(g.table->horizontalHeaderItem(c)->toolTip().contains(tip));
         g.select(0);
         int fwhm = 0;

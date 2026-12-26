@@ -546,9 +546,11 @@ class ReviewFixes(Base):
         x.species_checks("S", s, [], out)
         self.assertTrue(any("Lattice O" in f[2] for f in out), out)
 
-    def test_10_nmc_has_no_fixed_ratio(self):
-        lines = {"Li 1s": [(54.0, 3.0, "NMC")], "Ni 2p 3/2": [(855.0, 1.0, "NMC")], "Mn 2p 3/2": [(642.0, 1.0, "NMC")],
-                 "Co 2p 3/2": [(780.0, 1.0, "NMC")]}
+    def test_10_mixed_oxide_has_no_fixed_ratio(self):
+        x.SPECIES.append(("mixed oxide", "mixed oxide", {"Li": None, "Ni": None, "Mn": None, "Co": None}))
+        self.addCleanup(x.SPECIES.pop)
+        lines = {"Li 1s": [(54.0, 3.0, "mixed oxide")], "Ni 2p 3/2": [(855.0, 1.0, "mixed oxide")], "Mn 2p 3/2": [(642.0, 1.0, "mixed oxide")],
+                 "Co 2p 3/2": [(780.0, 1.0, "mixed oxide")]}
         out = []
         x.species_checks("S", {"lines": lines, "absent": set(), "traces": set(), "shift": None}, [], out)
         self.assertEqual(out, [])
@@ -660,10 +662,12 @@ class SecondReviewFixes(Base):
         self.assertTrue(x.same_label("sat", "π-π* excitation"))
 
     def test_5_every_element_of_a_ternary_is_checked(self):
-        lines = {"Li 1s": [(55.0, 5.0, "LiFePO4")], "Fe 2p 3/2": [(711.0, 5.0, "LiFePO4")], "P 2p 3/2": [(133.5, 40.0, "LiFePO4")]}
+        x.SPECIES.append(("alum", "alum", {"K": 1, "Al": 1, "S": 2}))
+        self.addCleanup(x.SPECIES.pop)
+        lines = {"K 2p 3/2": [(293.0, 5.0, "alum")], "Al 2p": [(74.7, 5.0, "alum")], "S 2p 3/2": [(169.0, 40.0, "alum")]}
         out = []
         x.species_checks("S", {"lines": lines, "absent": set(), "traces": set(), "shift": None}, [], out)
-        self.assertTrue(any("P:" in f[2] or ":P" in f[2] for f in out), out)
+        self.assertTrue(any("S:" in f[2] or ":S" in f[2] for f in out), out)
 
     def test_6_duplicate_text_columns_stay_apart(self):
         be, spec, bg, comps = spectrum(276, 290, {"C 1s A": (282.3, 1.2, 3000), "C 1s B": (284.0, 1.2, 1000)}, scale=10.0)
@@ -1259,7 +1263,7 @@ class Answers(Base):
     LMM = {"Ni LMM A": (637.3, 4.0, 370), "Ni LMM B": (640.7, 6.4, 470), "Ni LMM C": (644.5, 8.0, 620)}
     MN = {"Mn 2p 3/2 A": (642.2, 3.0, 2000), "Mn 2p 1/2 A": (653.9, 3.0, 1000)}
 
-    def nmc(self, ni=1.0, mn=True, comp=False, f=False, scale=1.0):
+    def mixed(self, ni=1.0, mn=True, comp=False, f=False, scale=1.0):
         """a mixed Ni-Mn-Co oxide: Mn 2p with Ni LMM under it; comp: the fit has a component for it"""
         lmm = {k: (c, w, max(h * ni, 1e-6)) for k, (c, w, h) in self.LMM.items()}
         reg = {k: v for k, v in self.clean().items() if f or k != "F 1s"}
@@ -1272,7 +1276,7 @@ class Answers(Base):
     PLAIN = [(284.8, 2.5, 3000), (531.0, 2.5, 5000)]
 
     def test_ni_lmm_under_mn2p(self):
-        a = self.ask(self.nmc(), survey(self.PLAIN))
+        a = self.ask(self.mixed(), survey(self.PLAIN))
         band, = self.marks(a, "band")
         self.assertEqual((band["line"], band["other"], band["from"], band["to"], band["element"]), ("Mn 2p", "Ni LMM", 634, 650, "Ni"))
         self.assertRegex(band["share"], r"^about \d0(–\d0 %| % or more)$")
@@ -1292,22 +1296,22 @@ class Answers(Base):
             self.assertAlmostEqual(sum(v[k] for v in a["corrected"].values()), 100, 6)
 
     def test_ni_lmm_only_when_it_can_matter(self):
-        for name, reg in (("no Ni", self.nmc(ni=0)), ("no Mn", self.nmc(mn=False)), ("in the fit", self.nmc(comp=True)), ("trace", self.nmc(ni=0.02))):
+        for name, reg in (("no Ni", self.mixed(ni=0)), ("no Mn", self.mixed(mn=False)), ("in the fit", self.mixed(comp=True)), ("trace", self.mixed(ni=0.02))):
             a = self.ask(reg, survey(self.PLAIN), name=name + ".xlsx")
             self.assertEqual((self.marks(a, "band"), a["corrected"], a["amounts"]["level"]), ([], {}, "ok"), (name, a["amounts"]))
-        c = self.ask(self.nmc(comp=True), survey(self.PLAIN), name="c.xlsx")
+        c = self.ask(self.mixed(comp=True), survey(self.PLAIN), name="c.xlsx")
         self.assertEqual(self.row(c, "Ni LMM")["text"], "Not in the percentages: Ni is counted from Ni 2p.")
-        self.lacks(self.run_xlsx(self.nmc(comp=True)).get("s.xlsx", []), "Ni LMM")
-        self.has(self.run_xlsx(self.nmc())["s.xlsx"], "Ni LMM", "lies under Mn 2p")
+        self.lacks(self.run_xlsx(self.mixed(comp=True)).get("s.xlsx", []), "Ni LMM")
+        self.has(self.run_xlsx(self.mixed())["s.xlsx"], "Ni LMM", "lies under Mn 2p")
 
     def test_ni_lmm_with_f_and_half_a_doublet(self):
-        a = self.ask(self.nmc(f=True), survey(self.COMMON))   # F KLL may be counted as Ni 2p
+        a = self.ask(self.mixed(f=True), survey(self.COMMON))   # F KLL may be counted as Ni 2p
         band = self.marks(a, "band", "Mn 2p")[0]
         self.assertRegex(band["share"], "^up to ")
         self.assertIn("Ni 2p may contain F KLL", band["basis"])
         self.assertTrue(self.marks(a, "band", "Ni 2p"))
         self.assertEqual(a["corrected"], {})   # the amount of Ni is open too
-        whole, reg = self.ask(self.nmc(), survey(self.PLAIN), name="w.xlsx"), self.nmc()
+        whole, reg = self.ask(self.mixed(), survey(self.PLAIN), name="w.xlsx"), self.mixed()
         reg["Ni 2p"] = spectrum(845, 868, {k: v for k, v in self.NI.items() if "3/2" in k})
         half = self.ask(reg, survey(self.PLAIN), name="h.xlsx")
         self.assertEqual(self.marks(whole, "band")[0]["share"], self.marks(half, "band")[0]["share"])
@@ -1317,7 +1321,7 @@ class Answers(Base):
 
     def test_ni_only_in_the_survey(self):
         peaks = self.PLAIN + [(642.2, 4, 2000), (653.9, 4, 1000), (642.0, 10, 1500), (854.9, 4, 3000), (861.2, 5, 1200), (872.5, 4, 1500)]
-        a = self.ask({k: v for k, v in self.nmc().items() if k != "Ni 2p"}, survey(peaks, ["Ni 2p"]))
+        a = self.ask({k: v for k, v in self.mixed().items() if k != "Ni 2p"}, survey(peaks, ["Ni 2p"]))
         band, = self.marks(a, "band")
         self.assertEqual(band["todo"], "Measure Ni 2p, then fit Ni LMM in Mn 2p with its shape from a Ni oxide without Mn.")
         self.assertIn("Add a", a["amounts"]["todo"])
@@ -1329,7 +1333,7 @@ class Answers(Base):
     def xray(self, shift):
         """the text exports of a mixed Ni-Mn-Co oxide; shift: what is taken off Al Kα"""
         out = []
-        for n, (be, spec, bg, comps) in self.nmc().items():
+        for n, (be, spec, bg, comps) in self.mixed().items():
             p = self.path(f"N_{n.replace(' ', '')}")
             write_text(p, n, be, spec, bg, {k: [v - b for v, b in zip(c, bg)] if c[0] >= BG else c for k, c in comps.items()}, sweeps=1)
             if shift:
@@ -1352,7 +1356,7 @@ class Answers(Base):
     def test_ni3p_beside_al2p(self):
         al = {"Al 2p A": (74.2, 1.6, 600)}
         ni3p = {"m": (67.6, 3.0, 1000), "s": (70.4, 5.3, 350)}
-        reg = {**self.nmc(mn=False), "Al 2p": spectrum(62, 82, {**al, **ni3p}, al)}
+        reg = {**self.mixed(mn=False), "Al 2p": spectrum(62, 82, {**al, **ni3p}, al)}
         a = self.ask(reg, survey(self.PLAIN))
         band, = self.marks(a, "band")
         self.assertEqual((band["line"], band["other"], band["from"], band["to"]), ("Al 2p", "Ni 3p", 67, 71))
@@ -1372,7 +1376,7 @@ class Answers(Base):
     def test_ni3p_and_cu3p_beside_al2p(self):
         al, rest = {"Al 2p A": (74.2, 1.6, 2000)}, {"m": (67.6, 2.5, 1000), "s": (69.5, 2.5, 300), "c": (77.2, 2.2, 1000)}
         cu = {"Cu 2p 3/2 A": (932.7, 2.0, 6000), "Cu 2p 1/2 A": (952.5, 2.0, 3000)}
-        reg = {**self.nmc(mn=False), "Cu 2p": spectrum(925, 965, cu), "Al 2p": spectrum(62, 86, {**al, **rest}, al)}
+        reg = {**self.mixed(mn=False), "Cu 2p": spectrum(925, 965, cu), "Al 2p": spectrum(62, 86, {**al, **rest}, al)}
         a = self.ask(reg, survey(self.PLAIN))
         self.assertNotIn("too low", str(a))
         self.assertEqual({m["other"] for m in self.marks(a, "band", "Al 2p")} - {"Ni 3p"}, {"Cu 3p"})
@@ -1382,27 +1386,27 @@ class Answers(Base):
 
     def test_auger_components_in_the_fit(self):
         fkll = {"F KLL": (858.0, 6.0, 900)}
-        a = self.ask({**self.nmc(f=True), "Ni 2p": spectrum(845, 890, {**self.NI, **fkll})}, survey(self.COMMON))
+        a = self.ask({**self.mixed(f=True), "Ni 2p": spectrum(845, 890, {**self.NI, **fkll})}, survey(self.COMMON))
         self.assertEqual(self.row(a, "F KLL")["text"], "Not in the percentages: F is counted from F 1s.")
         self.assertEqual([m["other"] for m in self.marks(a, "band")], ["Ni LMM"])
         self.assertNotIn("may be F KLL", str(a))
-        b = self.ask({**self.nmc(ni=0, f=True), "Ni 2p": spectrum(845, 890, fkll)}, survey(self.COMMON), name="b.xlsx")   # no Ni at all
+        b = self.ask({**self.mixed(ni=0, f=True), "Ni 2p": spectrum(845, 890, fkll)}, survey(self.COMMON), name="b.xlsx")   # no Ni at all
         self.assertEqual(self.marks(b, "band"), [])
-        c = self.ask({k: v for k, v in self.nmc(comp=True).items() if k != "Ni 2p"}, survey(self.PLAIN), name="c.xlsx")   # Ni LMM fitted, Ni 2p not measured
+        c = self.ask({k: v for k, v in self.mixed(comp=True).items() if k != "Ni 2p"}, survey(self.PLAIN), name="c.xlsx")   # Ni LMM fitted, Ni 2p not measured
         self.assertEqual(self.row(c, "Ni LMM")["text"], "Not in the percentages: Ni can only be counted from Ni 2p.")
 
     def test_no_corrected_amounts_while_ni_is_open(self):   # F KLL may be in Ni 2p: Cu 3p under Al 2p alone gives no corrected composition either
         al, cu3p = {"Al 2p A": (74.4, 1.6, 2000)}, {"c": (76.2, 2.6, 700)}
         cu = {"Cu 2p 3/2 A": (932.7, 2.0, 6000), "Cu 2p 1/2 A": (952.5, 2.0, 3000)}
         more = {"Cu 2p": spectrum(925, 965, cu), "Al 2p": spectrum(70, 86, {**al, **cu3p}, al)}
-        self.assertTrue(self.ask({**self.nmc(), **more}, survey(self.PLAIN))["corrected"])
-        self.assertFalse(self.ask({**self.nmc(f=True), **more}, survey(self.COMMON), name="f.xlsx")["corrected"])
+        self.assertTrue(self.ask({**self.mixed(), **more}, survey(self.PLAIN))["corrected"])
+        self.assertFalse(self.ask({**self.mixed(f=True), **more}, survey(self.COMMON), name="f.xlsx")["corrected"])
 
     def test_auger_line_in_another_scan_says_nothing_about_ni2p(self):
         far = {"F KLL": spectrum(590, 620, {"F KLL": (600.0, 6.0, 900)})}
         open_ = "Ni 2p may contain F KLL"
-        self.assertIn(open_, str(self.ask(self.nmc(f=True), survey(self.COMMON))))
-        self.assertIn(open_, str(self.ask({**self.nmc(f=True), **far}, survey(self.COMMON), name="b.xlsx")))
+        self.assertIn(open_, str(self.ask(self.mixed(f=True), survey(self.COMMON))))
+        self.assertIn(open_, str(self.ask({**self.mixed(f=True), **far}, survey(self.COMMON), name="b.xlsx")))
 
     def test_half_of_a_doublet_in_its_own_scan(self):   # K 2p3/2 counted in its own scan, K 2p1/2 in the C 1s scan: no area is lost
         k3, k1 = {"K 2p 3/2 A": (293.0, 1.4, 2000)}, {"K 2p 1/2 A": (295.8, 1.4, 1000)}
@@ -1423,7 +1427,7 @@ class Answers(Base):
 
     def test_ni3p_beside_li1s(self):   # 12 eV away: only a Li peak near 67 eV can hold it
         li, ni3p = {"Li 1s A": (55.0, 1.6, 400)}, {"m": (67.6, 3.0, 1000), "s": (70.4, 5.3, 350)}
-        reg = {**self.nmc(mn=False), "Li 1s": spectrum(48, 76, {**li, **ni3p}, li)}
+        reg = {**self.mixed(mn=False), "Li 1s": spectrum(48, 76, {**li, **ni3p}, li)}
         a = self.ask(reg, survey(self.PLAIN))
         self.assertEqual(self.marks(a, "band"), [])
         self.assertNotIn("too low", str(a))

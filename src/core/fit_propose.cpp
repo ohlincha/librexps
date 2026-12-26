@@ -21,7 +21,7 @@ Line lineInfo(const QString &line) {   // where the main peak can be: the specie
     static const QMap<QString, QPair<double, double>> known{
         {"B 1s", {186, 195}}, {"N 1s", {397, 407}}, {"S 2p", {161, 170}}, {"Cl 2p", {197, 208}}, {"K 2p", {292, 294}}, {"Ca 2p", {346, 349}},
         {"Si 2p", {99, 104}}, {"Nb 3d", {202, 208}}, {"W 4f", {31, 36.5}}, {"Bi 4f", {156.5, 160}}, {"Cd 3d", {404.5, 406}}, {"Na 1s", {1070.5, 1072.5}},
-        {"Ti 2p", {453.5, 460}}, {"V 2p", {512, 518}}, {"Mn 2p", {638.5, 645}}, {"Fe 2p", {706.5, 716}}, {"Co 2p", {778, 783}}, {"Ni 2p", {852, 858}}, {"Cu 2p", {932, 936}},
+        {"C 1s", {284, 291}}, {"P 2p", {132.7, 137.6}}, {"Ti 2p", {453.5, 460}}, {"V 2p", {512, 518}}, {"Mn 2p", {638.5, 645}}, {"Fe 2p", {706.5, 716}}, {"Co 2p", {778, 783}}, {"Ni 2p", {852, 858}}, {"Cu 2p", {932, 936}},
         {"Zn 2p", {1021, 1024}}, {"Br 3d", {67.5, 70}}, {"I 3d", {618, 620.5}}};
     Line l;
     double lo = INFINITY, hi = -INFINITY;
@@ -71,7 +71,7 @@ int ownCount(const Model &m) {   // without the 3p line of another element, whic
 const QString TooWeak = QStringLiteral("a component too weak");
 namespace sp2 {
 constexpr double AlphaMin = 0.048, AlphaMax = 0.11;   // exponent of the tail: 0.048 to 0.10 in graphite, 0.11 in metallic nanotubes (docs/fitting.md [16])
-constexpr double Widest = 1.5;       // FWHM of its symmetric part, an assumption: graphite 0.4-1.0, carbon black up to 1.3; wider is uneven charging or several species
+constexpr double Widest = 1.5;       // FWHM of its symmetric part, an assumption: graphite 0.4-1.0, fine sp2 carbon up to 1.3; wider is uneven charging or several species
 constexpr double Satellite = 4.5;    // eV above the main peak: farther away a peak may be as broad as the satellite of aromatic carbon
 }
 

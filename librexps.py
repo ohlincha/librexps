@@ -7,6 +7,7 @@ removes or renames a species.
     python3 librexps.py [SUMMARY.xlsx] FIT.xlsx [FIT2.xlsx ...] [TEXT_EXPORTS ...]
         one report per sample, then checks across files
 """
+import json
 import math
 import os
 import re
@@ -796,7 +797,7 @@ def tag(comp, line):
 WORDS = [r"\bsat(ellite)?s?\b|π|\bshake|\bexc?itation|\bplasmon", r"\boxides?\b|\blattice\b"]   # whole words
 TOKENS = [("ox", "m=o", "m-o", "me-oxide", "nb=o", "w=o", "ti=o", "v=o", "metaloxide", "oxide"),
           ("c-c,h", "c-(c,h)", "c-c", "c-h", "c-c/c-h", "cc,h", "c-c,c-h", "adventitiouscarbon", "sp3"),
-          ("c-f", "cf2", "-cf2-", "c-f2", "fluorinatedcarboncf2", "fluorinatedcarbon", "pvdf"),
+          ("c-f", "cf2", "-cf2-", "c-f2", "fluorinatedcarboncf2", "fluorinatedcarbon"),
           ("lif", "li-f", "f-li"), ("c-o", "c-oh", "c-o-c"), ("cooh", "coo", "o-c=o"), ("co3", "co32-", "co3 2-", "carbonate")]
 
 
@@ -890,10 +891,20 @@ def compare_summary(sample, s, regions, fit, out):
 # species named in labels and the elements they need, with the atoms per formula unit (stoichiometry)
 SPECIES = [("LiF", r"\bLiF\b|Li-F|F-Li", {"Li": 1, "F": 1}), ("CaF2", r"CaF2", {"Ca": 1, "F": 2}),
            ("AlF3", r"AlF3", {"Al": 1, "F": 3}), ("Li2CO3", r"Li2CO3", {"Li": 2, "C": 1}),
-           ("Li3PO4", r"Li3PO4|Li-phosphate", {"Li": 3, "P": 1}), ("LiFePO4", r"LFP|LiFePO4", {"Li": 1, "Fe": 1, "P": 1}),
+           ("Li3PO4", r"Li3PO4|Li-phosphate", {"Li": 3, "P": 1}),
            ("Cu(OH)2", r"Cu\(OH\)2", {"Cu": 1}), ("NaHCO3", r"NaHCO3", {"Na": 1}),
            ("TiO2", r"TiO2", {"Ti": 1}), ("Nb2O5", r"Nb2O5", {"Nb": 2}), ("WO3", r"WO3|W18O49", {"W": 1}),
-           ("CF2", r"CF2", {"F": 2, "C": 1}), ("NMC", r"NMC", {"Li": None, "Ni": None, "Mn": None, "Co": None})]   # None: needed, ratio varies
+           ("CF2", r"CF2", {"F": 2, "C": 1})]
+
+
+def load_species(path):
+    """label rules and words of a species file (docs/species.md); the binding energies are used by the C++ engine only"""
+    with open(path, encoding="utf-8") as f:
+        for e in json.load(f)["species"]:
+            if "label" in e:   # in the order of the C++ engine; 0 becomes None: needed, ratio varies
+                SPECIES.append((e["label"]["name"], e["label"]["pattern"], {k: v or None for k, v in sorted(e["label"]["needs"].items())}))
+            if len(e.get("same_as", [])) > 1:
+                TOKENS.append(tuple(e["same_as"]))
 # oxygen per metal atom in the oxides named in labels: lattice O (≈529-531 eV) against the metals
 OXIDES = [(r"Nb2O5", "Nb", 2.5), (r"NbO2", "Nb", 2.0), (r"\bNbO\b", "Nb", 1.0), (r"WO3", "W", 3.0), (r"W18O49", "W", 49 / 18),
           (r"WO2", "W", 2.0), (r"TiO2", "Ti", 2.0), (r"V2O5", "V", 2.5), (r"VO2", "V", 2.0), (r"MoO3", "Mo", 3.0)]
@@ -927,7 +938,7 @@ def species_checks(sample, s, regions, out, counted={}):
             if v:
                 amount[el] = v[one_line(v, counted)]
         if len(amount) >= 2 and all(need[e] for e in amount):
-            for a, b in combinations(sorted(amount), 2):   # every pair: LiFePO4 checks Fe, Li and P
+            for a, b in combinations(sorted(amount), 2):   # every pair of elements
                 got, want = amount[b] / amount[a], need[b] / need[a]
                 if 0.67 < got / want < 1.5:
                     continue
@@ -1401,6 +1412,7 @@ def main(argv):
     import argparse
     ap = argparse.ArgumentParser(prog="librexps.py", description="Checks XPS peak fits; estimates sensitivity factors.")
     ap.add_argument("paths", nargs="*", help="fit exports, text exports, summary tables, or folders of them")
+    ap.add_argument("--species-file", metavar="FILE", type=load_species, help="more species (docs/species.md); only their labels are used here")
     ap.add_argument("--rsf", metavar="FILE", help="sensitivity factors to use (CSV line,rsf), replacing the published ones")
     ap.add_argument("--rsf-from", nargs="+", metavar="PATH", help="estimate sensitivity factors from fit files and their "
                     "summary tables (files or folders, any number of sessions) and print them")

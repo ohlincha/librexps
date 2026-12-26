@@ -290,15 +290,15 @@ inline Note noSpecies(const QString &line, const QVector<int> &n, const QVector<
         : why == Why::Beside ? s("overlap with %2. Their energies do not identify the %1 compounds.").arg(el, other)
         : why == Why::MayBe ? s("may be %2, not %1. They show no %1 compound.").arg(el, other) : s("cannot be assigned to %1 compounds.").arg(el)), remedy, n, brief};
 }
-// names: of each of these peaks, "PVDF or 2 other compounds"; lines: what would tell them apart
+// names: of each of these peaks, "LiF or 2 other compounds"; lines: what would tell them apart
 inline QString written(const QString &names) {   // A, B or C
     const QStringList n = names.split(s(" or "));
     return n.size() < 3 ? names : n.mid(0, n.size() - 1).join(s(", ")) + s(" or ") + n.last();
 }
-// PVDF in F 1s: what C 1s says about it; at: at.% of CF₂ there, alone: what it would be if the whole F 1s peak were PVDF
-inline QString cf2Seen(double be, double at, double alone) { return s("C 1s has a peak at %1 eV, as CF₂ of PVDF: %2. If this peak is all PVDF, CF₂ is %3.").arg(fixed(be, 1), atText(at), atText(alone)); }
+// the compound that C 1s confirms: what C 1s says about it; at: at.% of CF₂ there, alone: what it would be if the whole F 1s peak were this compound
+inline QString cf2Seen(const QString &name, double be, double at, double alone) { return s("C 1s has a peak at %1 eV, as CF₂ of %4: %2. If this peak is all %4, CF₂ is %3.").arg(fixed(be, 1), atText(at), atText(alone), name); }
 inline QString cf2None(double most) { return s("No CF₂ in C 1s: < %1 at.%.").arg(fixed(std::max(most, 0.1), 1)); }
-inline QString cf2Hidden() { return s("C 1s cannot confirm PVDF. CF₂ would lie under the graphite satellite."); }
+inline QString cf2Hidden(const QString &name) { return s("C 1s cannot confirm %1. CF₂ would lie under the graphite satellite.").arg(name); }
 inline Note severalNames(const QString &line, const QVector<int> &n, const QStringList &names, const QStringList &lines) {
     QStringList open, brief;
     for (int i = 0; i < n.size() && i < names.size(); ++i) open << s("peak %1 can be %2").arg(n[i]).arg(names[i]), brief << s("Peak %1: %2.").arg(n[i]).arg(names[i]);
@@ -310,7 +310,7 @@ inline Note unknown(const QString &line, const QVector<int> &n) {
     return {Topic::Species, Weight::Check, s("%1: energy of %2 not in the compound list.").arg(line, peaks(n)), s("Check the energy scale with C 1s. Then look for a compound with this energy."), n};
 }
 inline Note cf2(const QString &line, int peak) {
-    return {Topic::Species, Weight::Check, s("%1: CF₂ (PVDF) amount not visible. It lies under the graphite satellite (peak %2).").arg(line).arg(peak), s("Use the C-F peak in F 1s (near 688 eV)."), {peak}, s("CF₂ (PVDF) hidden under the graphite satellite.")};
+    return {Topic::Species, Weight::Check, s("%1: CF₂ amount not visible. It lies under the graphite satellite (peak %2).").arg(line).arg(peak), s("Use the C-F peak in F 1s (near 688 eV)."), {peak}, s("CF₂ hidden under the graphite satellite.")};
 }
 inline QString sumOnly() { return s("their sum: not separable"); }
 inline QString atMost(int peak, double most) { return !std::isfinite(most) ? s(" Peak %1: amount not determined.").arg(peak) : s(" Peak %1 at most %2 at.%.").arg(peak).arg(fixed(most, 1)); }
@@ -334,7 +334,7 @@ inline Note sp2OrCharged(const QString &line) {
     return {Topic::Species, Weight::Check, s("%1: undecided between the tail of graphite and uneven charging. Energies assume a C-C/C-H main peak. ± of the area covers both.").arg(line), s("Name the main peak from what the sample contains."), {}};
 }
 inline QString sp2Satellite() { return s("graphite satellite (π-π*)"); }
-inline QString pvdfMost(double percent, int peak) { return s("No CF₂ in C 1s: PVDF at most %1 % of %2.").arg(std::ceil(percent), 0, 'f', 0).arg(peak > 0 ? s("peak %1").arg(peak) : s("these peaks")); }
+inline QString confirmedMost(const QString &name, double percent, int peak) { return s("No CF₂ in C 1s: %3 at most %1 % of %2.").arg(std::ceil(percent), 0, 'f', 0).arg(peak > 0 ? s("peak %1").arg(peak) : s("these peaks"), name); }
 inline QString mayContainCf2() { return sp2Satellite() + s("; may contain CF₂"); }
 inline QString oneSpecies() { return s("their sum: one species"); }
 inline QString drawnOut() { return s("same species, tail from charging"); }
@@ -467,7 +467,7 @@ inline QString oneReport(const QString &remedy) {   // "Report the sum. Report p
 }
 inline QString notOnly() { return s("Other compounds have a peak there too. Still undecided."); }
 inline QString cf2Most(double at) { return s("F 1s allows at most %1 at.% CF₂.").arg(fixed(at / 2, 1)); }
-inline QString reportCf2Most(double at, const QStringList &lines) { return s("Report CF₂ as at most %1 at.%").arg(fixed(at, 1)) + (lines.isEmpty() ? s(".") : s(". Measure %1 to confirm PVDF.").arg(listed(lines))); }
+inline QString reportCf2Most(const QString &name, double at, const QStringList &lines) { return s("Report CF₂ as at most %1 at.%").arg(fixed(at, 1)) + (lines.isEmpty() ? s(".") : s(". Measure %1 to confirm %2.").arg(listed(lines), name)); }
 // the same with the ± in one line, below the table
 inline QString footer(const QStringList &in, const QStringList &without, const QString &factors, const QString &lost = QString(), const QStringList &which = {}) {   // in: "Al 29.1", "P < 0.5"; lost: why they are not to be reported; which: only these, the others are to be checked
     if (!lost.isEmpty() && !which.isEmpty()) return s("%1: %2 not to be reported; check the others.").arg(lost.left(1).toUpper() + lost.mid(1), which.join(s(", ")));
@@ -497,7 +497,7 @@ inline QString seenIn(const QString &line, const QStringList &names, double be, 
 inline QString place(const QString &name, double lo, double hi) { return s("%1 (%2 to %3 eV)").arg(name, fixed(lo, 1), fixed(hi, 1)); }
 inline QString notSeenIn(const QString &line, const QStringList &places) { return s("%1 has no peak of %2.").arg(line, places.join(s(" or "))); }
 inline QString noneOf(const QString &name, const QString &line) { return s("%1 is at most a tenth of this peak (%2)").arg(name, line); }
-inline QString pvdf(double f, const QStringList &without) { return s("PVDF in F 1s%1: %2 at.% F, which is %3 at.% C as CF₂.").arg(without.isEmpty() ? QString() : s(" (%1)").arg(without.join(s("; "))), fixed(f, 1), fixed(f / 2, 1)); }
+inline QString confirmedF(const QString &name, double f, double c, const QStringList &without) { return s("%4 in F 1s%1: %2 at.% F, which is %3 at.% C as CF₂.").arg(without.isEmpty() ? QString() : s(" (%1)").arg(without.join(s("; "))), fixed(f, 1), fixed(c, 1), name); }
 inline QString reportCf2() { return s("Report CF₂ from F 1s."); }
 inline QString unreferenced(bool measured) { return s("Energy scale not referenced: ") + (measured ? s("no main C 1s peak from 283.8 to 285.6 eV") : s("C 1s not measured")); }
 inline QString referenced(double be, double lib, double shift, bool sp2) {

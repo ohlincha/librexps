@@ -31,7 +31,7 @@ Lines of other elements at the same energy are included when they were measured:
 ## Likely species
 
 Each fitted component gets a *Likely species* suggestion from a reference library of binding energies of common
-compounds (every value with its published source in `docs/species.md`). The Species mode lists the compounds found and checks that their elements
+compounds (every value with its published source in `docs/species.md`). Own species can be added from a file (Settings ▸ Add species file…, or `--species-file FILE`). The Species mode lists the compounds found and checks that their elements
 agree: each element shows a component at the compound's energy, in about the formula's proportions (AlF₃: F 3× Al).
 These are suggestions, never proof; the analyst's names are kept.
 
@@ -75,7 +75,9 @@ C++17 and Qt 6:
 
 `librexps.py` is the original Python engine. It is kept as the reference for the tests.
 
-Latest release: [v0.2.0](https://github.com/ohlincha/librexps/releases/tag/v0.2.0): installers for Windows, macOS and Linux (.deb; also in the APT repository).
+Latest release: [v0.2.1](https://github.com/ohlincha/librexps/releases/tag/v0.2.1): installers for Windows, macOS and Linux (.deb; also in the APT repository).
+
+New in 0.2.1: Examples and the built-in species are common standard compounds; own species can be added from a file.
 
 New in 0.2.0: the Fit page proposes, fits and judges the peaks of each line, and saves the fit.
 

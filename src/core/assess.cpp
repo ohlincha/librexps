@@ -26,7 +26,7 @@ const Band bands[] = {{"Fe", "Li 1s", "Fe 3p", 53, 56}, {"Mn", "Li 1s", "Mn 3p",
                       {"Ni", "Li 1s", "Ni 3p", 67, 71}, {"F", "Ni 2p", "F KLL", 830, 870}, {"Cu", "Al 2p", "Cu 3p", 75, 77},
                       {"Ni", "Mn 2p", "Ni LMM", 634, 650}, {"Ni", "Al 2p", "Ni 3p", 67, 71}, {"Ni", "Fe 2p", "Ni LMM", 703, 722},
                       {"Co", "Fe 2p", "Co LMM", 711, 715}};
-// Ni LMM under Mn 2p relative to the whole Ni 2p, Al Kα: from published spectra of NiO and NMC (docs/rsf.md)
+// Ni LMM under Mn 2p relative to the whole Ni 2p, Al Kα: from published spectra of NiO and mixed Ni oxides (docs/rsf.md)
 constexpr double LmmLow = 0.24, LmmHigh = 0.56;
 // the Auger lines under Fe 2p have no ratio to report; they are at most about this part of the element's 2p (docs/rsf.md), and
 // are not mentioned when even that is under 5 % of Fe 2p
@@ -39,7 +39,7 @@ const QMap<S, Halves> &halves() {
     return m;
 }
 // the part of Ni 3p on one side of an energy: without and with its satellites. Peak 67.6 eV, 3.0 eV wide, 62 % of the area;
-// satellites 70.4 eV, 5.3 eV wide (NMC: R. T. Haasch, Surf. Sci. Spectra 26 (2019), docs/rsf.md)
+// satellites 70.4 eV, 5.3 eV wide (mixed oxide: R. T. Haasch, Surf. Sci. Spectra 26 (2019), docs/rsf.md)
 QPair<double, double> ni3p(double cut, bool above) {
     auto side = [&](double c, double w) { return 0.5 * std::erfc((above ? cut - c : c - cut) / (w / 2.3548 * std::sqrt(2.0))); };
     const double main = 0.62 * side(67.6, 3.0);

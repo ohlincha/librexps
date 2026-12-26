@@ -14,19 +14,26 @@ struct SpeciesSite {
     const char *label;   // what the site is within the compound ("CF₂"), or "" for the compound's own name
     double be, lo, hi;   // eV; the range covers the cited values and their spread
     int n;               // atoms per formula unit whose amount is compared; 0: position only (shared lines such as O 1s)
-    bool trigger = true; // a component here makes the compound one to check (not for sites other species share, PVDF's CH₂)
+    bool trigger = true; // a component here makes the compound one to check (not for sites other species share)
 };
 struct SpeciesRef {
     const char *name;     // shown: "AlF₃"
     QVector<SpeciesSite> sites;
     const char *source;   // short citation (full ones in docs/species.md)
+    QStringList notChecked = {};              // elements of the formula without a line here
+    int confirmLine = -1, confirmIn = -1;     // sites: a peak at the first (F 1s) must show the second (CF₂ in C 1s); -1: no such rule
 };
-const QVector<SpeciesRef> &speciesLibrary();
+const QVector<SpeciesRef> &speciesLibrary();   // the built-in entries and those of the species file
+struct LabelRule { QString name, pattern; QVector<QPair<QString, double>> need; };   // a compound named in a table and the atoms it needs; 0: needed, ratio varies
+const QVector<LabelRule> &labelRules();        // of the species file
+const QVector<QStringList> &sameWords();       // of the species file: words for the same thing in labels
+const SpeciesRef *confirmed();                 // the compound whose F 1s peak is confirmed in C 1s; null without one
+bool loadSpeciesFile(const QString &path, QString *why);   // replaces the entries of an earlier file; nothing changes when it is refused; "": none. Not while a fit runs. docs/species.md
 
 struct Candidate { int species, site; double dist; };
 // species whose range holds be on this orbital, nearest first; those needing an element the sample lacks go last
 QVector<Candidate> candidates(const QString &orbital, double be, const QSet<QString> &measured = {});
-QString siteName(const Candidate &c);   // "AlF₃", "PVDF (CF₂)"
+QString siteName(const Candidate &c);   // "AlF₃", "PTFE (CF₂)"
 QVector<Candidate> byShape(const QVector<Candidate> &c, bool sp2);   // a C 1s peak with the tail of graphite: only that; one known to have none: everything else
 QString likelyText(const QVector<Candidate> &c);   // "LiF or AlF₃"; "?" when nothing fits
 

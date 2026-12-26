@@ -19,7 +19,7 @@ BANDS = {("Fe", "Li 1s"): ("Fe 3p", 53.0, 56.0), ("Mn", "Li 1s"): ("Mn 3p", 48.0
          ("Ni", "Li 1s"): ("Ni 3p", 67.0, 71.0), ("F", "Ni 2p"): ("F KLL", 830.0, 870.0), ("Cu", "Al 2p"): ("Cu 3p", 75.0, 77.0),
          ("Ni", "Mn 2p"): ("Ni LMM", 634.0, 650.0), ("Ni", "Al 2p"): ("Ni 3p", 67.0, 71.0), ("Ni", "Fe 2p"): ("Ni LMM", 703.0, 722.0),
          ("Co", "Fe 2p"): ("Co LMM", 711.0, 715.0)}
-# Ni LMM under Mn 2p relative to the whole Ni 2p, Al Kα: from published spectra of NiO and NMC (docs/rsf.md)
+# Ni LMM under Mn 2p relative to the whole Ni 2p, Al Kα: from published spectra of NiO and mixed Ni oxides (docs/rsf.md)
 LMM = (0.24, 0.56)
 # the Auger lines under Fe 2p have no ratio to report; they are at most about this part of the element's 2p (docs/rsf.md), and
 # are not mentioned when even that is under 5 % of Fe 2p
@@ -31,7 +31,7 @@ HALVES = {"Cu": (8.66, 16.73, 947.0, 15.0), "Ni": (7.57, 14.61, 867.0, 15.0), "C
 
 def ni3p(cut, above):
     """the part of Ni 3p on one side of an energy: without and with its satellites. Peak 67.6 eV, 3.0 eV wide, 62 % of the
-    area; satellites 70.4 eV, 5.3 eV wide (NMC: R. T. Haasch, Surf. Sci. Spectra 26 (2019), docs/rsf.md)"""
+    area; satellites 70.4 eV, 5.3 eV wide (mixed oxide: R. T. Haasch, Surf. Sci. Spectra 26 (2019), docs/rsf.md)"""
     side = lambda c, w: 0.5 * math.erfc((cut - c if above else c - cut) / (w / 2.3548 * 2 ** 0.5))
     main = 0.62 * side(67.6, 3.0)
     return main, main + 0.38 * side(70.4, 5.3)

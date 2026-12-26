@@ -463,7 +463,7 @@ void potassium(int n, unsigned seed, bool strict) {
         if (strict && q.want < 2) check(q.want > 0 ? yes == n : yes == 0 && (q.want == 0 || maybe == 0), q.name, yes);
     }
 }
-// C 1s of sp2 carbon: an asymmetric line with its satellite, alone, with oxygen species, with PVDF, and as in carbon black; and carbon without any sp2.
+// C 1s of sp2 carbon: an asymmetric line with its satellite, alone, with oxygen species, with fluoropolymer, and as in fine carbon; and carbon without any sp2.
 // The tail: exponent from 0.048 to 0.11 (graphite and metallic nanotubes, docs/fitting.md [16]), ended at 5 to 15 eV, on a product or a Voigt line with m from 0 to 0.6: not only the shape the program fits.
 // The other peaks and the slope are drawn as in mixed(). The true area is all of the line, with satellite and tail.
 QVector<double> tailed(const QVector<double> &e, Shape s, double centre, double w, double m, double alpha, double cut) {
@@ -484,7 +484,7 @@ void carbon(int n, unsigned seed, bool strict) {
     struct C { const char *name; double sp2, w0, w1, a0, a1; std::vector<True> t; int watch; double hi; };
     const True pi{290.9, 2.8, 1100}, co{286.3, 1.3, 3000}, c_o{287.7, 1.3, 1500}, ooh{289.0, 1.3, 1200};
     const std::vector<C> cs{{"graphite", 25000, 0.7, 1.0, 0.048, 0.11, {pi}, -1, 298}, {"graphite, C-O, C=O, O-C=O", 25000, 0.7, 1.0, 0.048, 0.11, {co, c_o, ooh, pi}, 2, 298},
-        {"graphite and PVDF", 15000, 0.7, 1.0, 0.048, 0.11, {{286.0, 1.3, 5000}, {290.5, 1.3, 5000}, {291.0, 2.8, 660}}, 1, 298}, {"carbon black", 15000, 0.9, 1.3, 0.07, 0.11, {{286.4, 1.4, 1000}, {288.8, 1.4, 500}, {290.9, 3.2, 700}}, -1, 298},
+        {"graphite and fluoropolymer", 15000, 0.7, 1.0, 0.048, 0.11, {{286.0, 1.3, 5000}, {290.5, 1.3, 5000}, {291.0, 2.8, 660}}, 1, 298}, {"fine sp2 carbon", 15000, 0.9, 1.3, 0.07, 0.11, {{286.4, 1.4, 1000}, {288.8, 1.4, 500}, {290.9, 3.2, 700}}, -1, 298},
         {"adventitious, no sp2", 0, 0, 0, 0, 0, {{284.8, 1.3, 9000}, {286.3, 1.3, 2000}, {288.7, 1.3, 1000}}, 2, 298}, {"one symmetric peak", 0, 0, 0, 0, 0, {{284.8, 1.3, 20000}}, -1, 298}};
     int which = 0;
     for (const C &q : cs) {
@@ -1154,8 +1154,8 @@ void unnamed() {
     check(texts::noSpecies("Al 2p", {1}, {74.5}, texts::Why::Beside, "Cu 3p").text == "Al 2p (peak 1, 74.5 eV) overlaps with Cu 3p. Its energy does not identify the Al compound.", "beside a line that is not larger");
     check(texts::noSpecies("Al 2p", {1}, {74.5}, texts::Why::Beside, "Cu 3p", true).text == "Al 2p: energy scale not referenced, peak 1 overlaps with Cu 3p. 74.5 eV does not identify the Al compound.", "both reasons, the energy scale first");
     check(texts::noSpecies("F 1s", {1}, {685.1}, texts::Why::Open, {}, true).text == "F 1s (peak 1, 685.1 eV) cannot be assigned to an F compound.", "no overlap: the scale alone is said elsewhere");
-    check(texts::severalNames("F 1s", {2}, {"PVDF or 2 other compounds"}, {"P 2p"}).text == "F 1s: several compounds have this energy: peak 2 can be PVDF or 2 other compounds.", "which name is open");
-    check(texts::severalNames("F 1s", {2}, {"PVDF or LiF"}, {"P 2p", "C 1s"}).remedy == "Measure P 2p or C 1s.", "what decides");
+    check(texts::severalNames("F 1s", {2}, {"fluoropolymer or 2 other compounds"}, {"P 2p"}).text == "F 1s: several compounds have this energy: peak 2 can be fluoropolymer or 2 other compounds.", "which name is open");
+    check(texts::severalNames("F 1s", {2}, {"fluoropolymer or LiF"}, {"P 2p", "C 1s"}).remedy == "Measure P 2p or C 1s.", "what decides");
     check(texts::noSpecies("F 1s", {1}, {685.1}, texts::Why::Open, {}).text == "F 1s (peak 1, 685.1 eV) cannot be assigned to an F compound.", "no reason known: none is said");
     check(texts::noSpecies("F 1s", {1, 2}, {685.1, 687}, texts::Why::Open, {}).text == "F 1s: peaks 1 (685.1 eV) and 2 (687.0 eV) cannot be assigned to F compounds.", "several of them");
 }
@@ -1206,7 +1206,7 @@ void lacking() {
     check(checked(fe, 0).amounts.text.startsWith("Fe 3p missing from this fit: ") , "Fe 3p under Li 1s");
 }
 // three samples to open in the window
-// F 1s with an open third peak near 687.1 eV and P 2p at the energies of fluorophosphate (0: no peak) or LiPF6
+// F 1s with an open third peak near 687.1 eV and P 2p at the energies of fluorophosphate (0: no peak) or KPF6
 std::vector<Region> openThird(double phosphorus, bool p2p = true, bool c1s = true, double lo = 128, double hi = 142) {
     static int first = 1;
     for (int seed = first; seed <= 40; ++seed) {
@@ -1272,10 +1272,10 @@ void otherLines() {   // what the other lines of the sample say, and when they s
     FitAnswer a = third(rs, false);
     settled(a, rs);
     std::printf("P 2p at 134.4: %s [%s]\n", qPrintable(a.text), qPrintable(a.link));
-    check(a.text.contains(QRegularExpression("P 2p has a peak at 134[.][345] eV, as LixPOyFz has")) && a.link == "P 2p", "P 2p has the peak of fluorophosphate");
+    check(a.text.contains(QRegularExpression("P 2p has a peak at 134[.][345] eV, as fluorophosphate has")) && a.link == "P 2p", "P 2p has the peak of fluorophosphate");
     rs = openThird(137.1), a = third(rs, false), settled(a, rs);
     std::printf("P 2p at 137.1: %s\n", qPrintable(a.text));
-    check(a.text.contains(QRegularExpression("P 2p has a peak at 137[.][012] eV, as LiPF")) && !a.text.contains("as LixPOyFz has"), "P 2p has the peak of LiPF6 only");
+    check(a.text.contains(QRegularExpression("P 2p has a peak at 137[.][012] eV, as KPF")) && !a.text.contains("as fluorophosphate has"), "P 2p has the peak of KPF6 only");
     a = third(openThird(0), true);
     a = third(openThird(0, false), true);
     check(!a.text.contains("P 2p") && a.link.isEmpty(), "P 2p not measured: nothing is said");
@@ -1283,8 +1283,8 @@ void otherLines() {   // what the other lines of the sample say, and when they s
     check(!a.text.contains("P 2p") && a.link.isEmpty(), "no energy reference: nothing is said");
     a = third(openThird(0, true, true, 122, 131), true);
     check(!a.text.contains("P 2p") && a.link.isEmpty(), "P 2p not measured at these energies: nothing is said");
-    // CF2 from F 1s: only when the peak there is PVDF and nothing else
-    const auto binder = [&](std::vector<True> f1s, bool measured, int al = 0) {   // Al 2p: not measured, no peak, a peak
+    // CF2 from F 1s: only when the peak there is fluoropolymer and nothing else
+    const auto polymer = [&](std::vector<True> f1s, bool measured, int al = 0) {   // Al 2p: not measured, no peak, a peak
         std::mt19937 g(5);
         std::vector<Region> rs{make("C 1s", 280, 299, {{284.45, 0.75, 24000, 0, 0, Shape::Tail, 0.1, 0.08}, {286.0, 1.35, 3000}, {291, 3.1, 2100}}, 900, 0.01, 1.3, g)};
         if (measured) rs.push_back(make("F 1s", 680, 696, f1s, 2000, 0.01, 1.3, g));
@@ -1295,17 +1295,17 @@ void otherLines() {   // what the other lines of the sample say, and when they s
         if (measured) {
             double at = 0;
             for (const Peak &k : f.fits[1].fit.model.peaks) at += k.at;
-            if (s.text.contains("PVDF in F 1s")) check(s.text.contains(fixed(at, 1) + " at.% F, which is " + fixed(at / 2, 1) + " at.% C"), "half as much C as F", at);
+            if (s.text.contains("fluoropolymer in F 1s")) check(s.text.contains(fixed(at, 1) + " at.% F, which is " + fixed(at / 2, 1) + " at.% C"), "half as much C as F", at);
         }
         return s;
     };
-    FitAnswer s = binder({{687.97, 1.8, 12000}}, true, 1);
-    check(s.text.contains("PVDF in F 1s (AlF₃ is at most a tenth of this peak (Al 2p)): ") && s.link == "F 1s" && !s.remedy.contains("near 688"), "CF2 from F 1s");
-    check(!binder({{687.97, 1.8, 12000}}, true).text.contains("PVDF in F 1s"), "Al 2p not measured: it may be AlF3");
-    check(!binder({{687.97, 1.8, 12000}}, true, 2).text.contains("PVDF in F 1s"), "Al 2p has a peak: it may be AlF3");
-    check(!binder({{687.6, 1.8, 12000}}, true).text.contains("PVDF in F 1s"), "several compounds at this energy: no CF2 from F 1s");
-    check(!binder({{685.1, 1.8, 12000}}, true).text.contains("PVDF in F 1s"), "LiF: no CF2 from F 1s");
-    check(!binder({}, false).text.contains("PVDF in F 1s"), "F 1s not measured: no CF2 from it");
+    FitAnswer s = polymer({{687.97, 1.8, 12000}}, true, 1);
+    check(s.text.contains("fluoropolymer in F 1s (AlF₃ is at most a tenth of this peak (Al 2p)): ") && s.link == "F 1s" && !s.remedy.contains("near 688"), "CF2 from F 1s");
+    check(!polymer({{687.97, 1.8, 12000}}, true).text.contains("fluoropolymer in F 1s"), "Al 2p not measured: it may be AlF3");
+    check(!polymer({{687.97, 1.8, 12000}}, true, 2).text.contains("fluoropolymer in F 1s"), "Al 2p has a peak: it may be AlF3");
+    check(!polymer({{687.6, 1.8, 12000}}, true).text.contains("fluoropolymer in F 1s"), "several compounds at this energy: no CF2 from F 1s");
+    check(!polymer({{685.1, 1.8, 12000}}, true).text.contains("fluoropolymer in F 1s"), "LiF: no CF2 from F 1s");
+    check(!polymer({}, false).text.contains("fluoropolymer in F 1s"), "F 1s not measured: no CF2 from it");
 }
 // what another line excludes: a compound that is there must keep its name, also as a small part of the peak or with its other line weakened by a layer above
 void excluded(int n) {
@@ -1329,16 +1329,16 @@ void excluded(int n) {
             const double shift = chargeRef(toSample(f)).shift;
             for (const Peak &k : f.fits[1].fit.model.peaks) {
                 if (std::abs(k.top - 687.1) > 0.3) continue;
-                const bool x = evidence(f, 1, k, "LiPF₆", shift) == Evidence::Excluded, y = evidence(f, 1, k, "LiPF₆", shift, nullptr, 1) == Evidence::Excluded;
+                const bool x = evidence(f, 1, k, "KPF₆", shift) == Evidence::Excluded, y = evidence(f, 1, k, "KPF₆", shift, nullptr, 1) == Evidence::Excluded;
                 const std::lock_guard<std::mutex> l(lock);
                 ++all[j % N], ten[j % N] += x, whole[j % N] += y;
-                if (x == k.suggestion.contains("LiPF₆") && !notDetected(k)) ++wrong[j % N];   // the list of names follows it
+                if (x == k.suggestion.contains("KPF₆") && !notDetected(k)) ++wrong[j % N];   // the list of names follows it
             }
         }
     });
     for (std::thread &t : pool) t.join();
     for (int i = 0; i < N; ++i) {
-        std::printf("F 1s %6.0f, LiPF6 %3.0f %% of it: excluded %d of %d (when the whole peak is asked for: %d)\n", cases[i].f, 100 * cases[i].part, ten[i], all[i], whole[i]);
+        std::printf("F 1s %6.0f, KPF6 %3.0f %% of it: excluded %d of %d (when the whole peak is asked for: %d)\n", cases[i].f, 100 * cases[i].part, ten[i], all[i], whole[i]);
         check(all[i] >= n * 0.9, "a peak of F 1s", all[i]);
         check(!wrong[i], "the list of names follows what is excluded", wrong[i]);
         if (cases[i].part >= 0.1) check(!ten[i], "a compound that is there keeps its name", ten[i]);
@@ -1836,7 +1836,7 @@ void deciding() {
         s.regions << make("C 1s", 280, 294, {{284.8, 1.3, 9000}, {286.3, 1.3, 2500}}, 600, 0.01, 1.3, g) << make("F 1s", 680, 696, {{687.6, 1.7, 5000}}, 400, 0.01, 1.3, g);
         if (k & 1) s.regions << make("Al 2p", 68, 84, {}, 300, 0.01, 1.3, g);
         if (k & 2) s.regions << make("P 2p", 128, 144, {}, 300, 0.01, 1.3, g);
-        const QStringList w = wouldDecide(fitSample(s), 1, QString::fromUtf8("AlF₃ or PVDF or LixPOyFz"));
+        const QStringList w = wouldDecide(fitSample(s), 1, QString::fromUtf8("AlF₃ or fluoropolymer or fluorophosphate"));
         std::printf("  %s\n", qPrintable(w.join(", ")));
         check(w.contains("Al 2p") == !(k & 1) && w.contains("P 2p") == !(k & 2), "Al 2p for the fluoride, P 2p for the fluorophosphate");
     }
@@ -1929,7 +1929,7 @@ void readers() {
     }
     std::mt19937 g(9);
     const Region o = make("O 1s", 526, 540, {{531.6, 1.7, 20000}}, 1000, 0.01, 1.3, g), f1 = make("F 1s", 680, 696, {{687.7, 1.8, 40000}}, 900, 0.01, 1.3, g);
-    for (const bool cf2 : {true, false}) {   // PVDF in F 1s: the program looks into C 1s itself
+    for (const bool cf2 : {true, false}) {   // fluoropolymer in F 1s: the program looks into C 1s itself
         std::vector<True> c{{284.8, 1.2, 20000}};
         if (cf2) c.push_back({286.2, 1.3, 5000}), c.push_back({290.6, 1.3, 5000});
         Sample s;
@@ -1937,10 +1937,10 @@ void readers() {
         const SampleFit f = fitSample(s);
         const FitAnswer a = checked(f, 1).species;
         std::printf("CF2 %d: %s: %s -> %s\n", cf2, qPrintable(a.heading), qPrintable(a.text), qPrintable(a.remedy));
-        if (f.fits[1].fit.model.peaks[0].suggestion.contains("PVDF")) check(a.text.contains("C 1s has a peak at 290.") == cf2 && a.text.contains(QString::fromUtf8("No CF₂ in C 1s")) == !cf2, "CF2 seen or not seen in C 1s");
-        else check(!cf2, "PVDF is a name when its CF2 is there");
-        check(f.fits[1].fit.model.peaks[0].suggestion.contains("PVDF") == cf2 && peakText(f, 1, f.fits[1].fit, 0).assignment.contains("PVDF") == cf2, "PVDF leaves the names when C 1s has no CF2");
-        check(a.text.contains("PVDF at most 1 % of peak 1.") == !cf2, "and the text draws the conclusion");
+        if (f.fits[1].fit.model.peaks[0].suggestion.contains("fluoropolymer")) check(a.text.contains("C 1s has a peak at 290.") == cf2 && a.text.contains(QString::fromUtf8("No CF₂ in C 1s")) == !cf2, "CF2 seen or not seen in C 1s");
+        else check(!cf2, "fluoropolymer is a name when its CF2 is there");
+        check(f.fits[1].fit.model.peaks[0].suggestion.contains("fluoropolymer") == cf2 && peakText(f, 1, f.fits[1].fit, 0).assignment.contains("fluoropolymer") == cf2, "fluoropolymer leaves the names when C 1s has no CF2");
+        check(a.text.contains("fluoropolymer at most 1 % of peak 1.") == !cf2, "and the text draws the conclusion");
         check((a.verdict == Verdict::Several) == f.fits[1].fit.model.peaks[0].suggestion.contains(" or ") && (a.heading == "Several compounds fit") == (a.verdict == Verdict::Several), "several names, and the heading says so");
         check(!a.text.contains("other compounds"), "the names are written out");
     }
@@ -2765,6 +2765,7 @@ int main(int argc, char **argv) {
     setrlimit(RLIMIT_AS, &most);
 #endif
     QCoreApplication app(argc, argv);
+    if (QString why; !loadSpeciesFile(QStringLiteral(SPECIES_TEST), &why)) { std::printf("%s\n", qPrintable(why)); return 1; }
     const bool study = argc > 1 && std::string(argv[1]) == "study";
     if (study && qEnvironmentVariable("LIBREXPS_FIT_STUDY") != QLatin1String("1")) {
         std::printf("skipped: set LIBREXPS_FIT_STUDY=1 to run the statistics on many spectra (many minutes)\n");
@@ -3118,7 +3119,7 @@ int main(int argc, char **argv) {
     {   // Mn, Co and Ni 3p at once beside Li 1s; without Li 1s signal, a repeated scan and a saved fit
         std::mt19937 g(21);
         Sample s;
-        s.name = "NMC";
+        s.name = "mixed oxide";
         auto li = [&](double a) {
             std::vector<True> t{{49.0, 3.2, 2400}, {60.6, 3.2, 2600}, {67.2, 3.0, 5000, 1.8, 0.5}};
             if (a > 0) t.push_back({55.0, 1.6, a});

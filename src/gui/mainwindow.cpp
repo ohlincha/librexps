@@ -337,6 +337,15 @@ MainWindow::MainWindow() {
     file->addSeparator();
     file->addAction(QStringLiteral("Quit"), QKeySequence::Quit, this, &QWidget::close);
     Theme::addAppearanceMenu(menuBar(), this);
+    for (QAction *a : menuBar()->actions()) if (a->menu() && a->text().remove(QLatin1Char('&')) == QLatin1String("Settings")) {
+        a->menu()->addSeparator();
+        a->menu()->addAction(QStringLiteral("Add species file…"), this, [this] {
+            const QString f = QFileDialog::getOpenFileName(this, QStringLiteral("Add species file"), QSettings().value("dir").toString(), QStringLiteral("Species file (*.json)"));
+            if (!f.isEmpty()) useSpecies(f);
+        });
+        noSpecies_ = a->menu()->addAction(QStringLiteral("Remove species file"), this, [this] { useSpecies(QString()); });
+        noSpecies_->setEnabled(false);
+    }
     auto *help = menuBar()->addMenu(QStringLiteral("&Help"));
     help->addAction(QStringLiteral("What the marks mean"), this, [this] { showHelp(QString()); });
     help->addAction(QStringLiteral("How species are assigned"), this, [this] { showHelp(QStringLiteral("species")); });
@@ -946,6 +955,18 @@ void MainWindow::applyRsf() {
         for (auto it = fileRsf_.cbegin(); it != fileRsf_.cend(); ++it) xps::rsf()[it.key()] = it.value();
     else if (rsfMode_ == 2)
         for (const auto &e : estimate_) xps::rsf()[e.line] = e.mean;
+}
+
+// more species from a file, remembered; "": the built-in ones only
+bool MainWindow::useSpecies(const QString &f) {
+    if (fit_ && fit_->running()) { status_->setText(QStringLiteral("A fit is running. Add the species file when it has finished.")); return false; }
+    QString why;
+    if (!xps::loadSpeciesFile(f, &why)) { status_->setText(QStringLiteral("Species file %1 not read: %2").arg(QFileInfo(f).fileName(), why)); return false; }
+    QSettings().setValue("speciesFile", f);
+    if (noSpecies_) noSpecies_->setEnabled(!f.isEmpty()), noSpecies_->setToolTip(f);
+    if (!paths_.isEmpty()) check();
+    status_->setText(f.isEmpty() ? QStringLiteral("Built-in species only.") : QStringLiteral("Species added from %1.").arg(QFileInfo(f).fileName()));
+    return true;
 }
 
 void MainWindow::setRsfSource(int k) {

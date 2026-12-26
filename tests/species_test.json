@@ -1,0 +1,7 @@
+{
+"species": [
+{"name": "KPF₆", "after": "Na₂CO₃", "source": "test values", "sites": [{"line": "F 1s", "label": "", "be": 687.0, "lo": 686.5, "hi": 687.5, "n": 6}, {"line": "P 2p", "label": "", "be": 137.1, "lo": 136.6, "hi": 137.6, "n": 1}], "not_checked": ["K"]},
+{"name": "fluorophosphate", "after": "KPF₆", "source": "test values", "sites": [{"line": "F 1s", "label": "", "be": 687.3, "lo": 686.8, "hi": 687.9, "n": 0}, {"line": "P 2p", "label": "", "be": 134.3, "lo": 133.9, "hi": 134.9, "n": 0}], "not_checked": ["O"]},
+{"name": "fluoropolymer", "after": "Li₃PO₄", "source": "test values", "sites": [{"line": "C 1s", "label": "CH₂", "be": 286.0, "lo": 285.7, "hi": 286.4, "n": 1, "starts": false}, {"line": "C 1s", "label": "CF₂", "be": 290.5, "lo": 290.1, "hi": 291.0, "n": 1}, {"line": "F 1s", "label": "", "be": 687.7, "lo": 687.2, "hi": 688.1, "n": 2}], "confirm": {"line": "F 1s", "in": "C 1s", "site": "CF₂"}}
+]
+}

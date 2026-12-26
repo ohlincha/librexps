@@ -1,4 +1,4 @@
-// librexps-cli [--species] [--rsf FILE] [--rsf-from PATH... [--ref LINE] [--save-rsf FILE]] [PATH...]
+// librexps-cli [--species] [--species-file FILE] [--rsf FILE] [--rsf-from PATH... [--ref LINE] [--save-rsf FILE]] [PATH...]
 // checks XPS fit exports (xlsx, text exports) against summary tables and prints one report per sample;
 // the report: two answers, what to do, the table of amounts and the marks; --findings adds every finding with its numbers,
 // --table prints only the table, --json everything as data
@@ -110,6 +110,9 @@ int main(int argc, char **argv) {
         if (a == QLatin1String("--rsf") && i + 1 < args.size()) {
             QString e;
             if (!xps::loadRsf(args[++i], &e)) { std::fprintf(stderr, "%s: %s\n", qPrintable(args[i]), qPrintable(e)); return 2; }
+        } else if (a == QLatin1String("--species-file") && i + 1 < args.size()) {
+            QString e;
+            if (!xps::loadSpeciesFile(args[++i], &e)) { std::fprintf(stderr, "%s: %s\n", qPrintable(args[i]), qPrintable(e)); return 2; }
         } else if (a == QLatin1String("--ref") && i + 1 < args.size()) ref = args[++i];
         else if (a == QLatin1String("--save-rsf") && i + 1 < args.size()) save = args[++i];
         else if (a == QLatin1String("--rsf-from")) into = &from;
@@ -126,7 +129,7 @@ int main(int argc, char **argv) {
         else into->append(a);
     }
     if (paths.isEmpty() && from.isEmpty()) {
-        std::fprintf(stderr, "librexps-cli [--findings] [--table] [--json] [--species] [--rsf FILE] [--rsf-from PATH... [--ref LINE] [--save-rsf FILE] --] PATH...\n"
+        std::fprintf(stderr, "librexps-cli [--findings] [--table] [--json] [--species] [--species-file FILE] [--rsf FILE] [--rsf-from PATH... [--ref LINE] [--save-rsf FILE] --] PATH...\n"
                              "librexps-cli --remote COMMAND [arguments]   (drives the open window; --remote help lists the commands)\n"
                              "librexps-cli --fit|--from-fit [--region NAME] [--model FILE.json] [--save FILE.json] [--table] PATH...\n");
         return 2;

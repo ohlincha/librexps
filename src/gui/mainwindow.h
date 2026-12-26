@@ -70,6 +70,10 @@ private:
     int rsfMode_ = 0;      // 0 the instrument's, 1 from file, 2 estimated from the open files
     void applyRsf();      // the factors in use from the mode
     QStackedWidget *stack_ = nullptr;
+public:
+    bool useSpecies(const QString &file);   // more species from a file; "": none
+private:
+    QAction *noSpecies_ = nullptr;
     FitPage *fit_ = nullptr;
     QTableWidget *grid_ = nullptr;      // Quantify / Estimate
     QTextBrowser *gridNote_ = nullptr;

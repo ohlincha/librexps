@@ -5,7 +5,12 @@
 #include "core/checks.h"
 #include "core/summary.h"
 
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMap>
+#include <deque>
 #include <algorithm>
 
 namespace xps {
@@ -96,7 +101,7 @@ QString likelyText(const QVector<Candidate> &c) {
 }
 
 // The files' charge reference against the library's (C 1s C-C/C-H at 284.8 eV). The main C 1s component, by its own
-// label or, in our own fit, by its shape: C-C/C-H (or unlabelled) belongs at 284.8 eV, sp² carbon (graphite, carbon black) at 284.5 eV; the difference is
+// label or, in our own fit, by its shape: C-C/C-H (or unlabelled) belongs at 284.8 eV, sp² carbon (graphite) at 284.5 eV; the difference is
 // the shift. Only 0.15-0.8 eV is applied: less is within the library's ranges, more is a different peak, not a reference.
 ChargeRef chargeRef(const Sample &s) {
     ChargeRef r;
@@ -261,7 +266,7 @@ SpeciesReport speciesReport(const Sample &s) {
             if (n > bestSites || (n == bestSites && dist < bestDist)) bestSites = n, bestDist = dist, bestShift = shift, hit = h;
         }
         if (bestSites <= 0) continue;
-        // a site's word in sentences: its element, or its label when two sites share the element (PVDF: CF₂, CH₂)
+        // a site's word in sentences: its element, or its label when two sites share the element
         auto word = [&](int j) {
             int same = 0;
             for (const SpeciesSite &o : sp.sites) same += el(o.line) == el(sp.sites[j].line);
@@ -309,10 +314,7 @@ SpeciesReport speciesReport(const Sample &s) {
                 if (!involved.contains(line)) involved << line;
             }
         }
-        static const QHash<QString, QStringList> others{   // elements of the formula the library has no line for
-            {QStringLiteral("Na₃V₂(PO₄)₂F₃"), {QStringLiteral("Na"), QStringLiteral("P"), QStringLiteral("O")}}, {QStringLiteral("LiPF₆"), {QStringLiteral("Li")}},
-            {QStringLiteral("LixPOyFz"), {QStringLiteral("Li"), QStringLiteral("O")}}, {QStringLiteral("LiFePO₄"), {QStringLiteral("Li")}}};
-        const QStringList rest = others.value(name);
+        const QStringList &rest = sp.notChecked;   // elements of the formula the library has no line for
         if (!rest.isEmpty()) {
             notes << QStringLiteral("%1 not checked").arg(joinAnd(rest));
             shortText << QStringLiteral("%1 not checked").arg(joinAnd(rest));
@@ -400,11 +402,8 @@ namespace xps {
 // [T]: Thermo Fisher XPS reference pages (thermofisher.com ... learning-center/periodic-table/<element>)
 // [B]: Biesinger, xpsfitting.com reference pages (C 1s offsets; Cu; V: Appl. Surf. Sci. 257 (2010) 887)
 // [Bi]: Biesinger, xpsfitting.com lithium/sodium/aluminium pages (standards and NIST compilations, C 1s 284.8)
-// [Ge]: Gehrlein, PhD thesis, KIT 2022, Table 4 (compilation after Dedryvère et al. 2005; C 1s 285.0, values here -0.2)
-// [He]: Herstedt et al., Electrochim. Acta 49 (2004) 5097 (graphite 284.5); [Sh]: Sharova, PhD thesis, KIT 2017 (graphite 284.6)
-// [Ma]: Mansour et al., J. Electrochem. Soc. 163 (2016) A2911 (hydrocarbon 285.0 / carbon black 284.4)
 // [WT]: Wood, Teeter, ACS Appl. Energy Mater. 1 (2018) 4493, Table I (compilation of reported values)
-const QVector<SpeciesRef> &speciesLibrary() {
+static const QVector<SpeciesRef> &builtIn() {
     static const QVector<SpeciesRef> lib{
         // carbon and organic groups
         {"C-C/C-H", {{"C 1s", "", 284.8, 284.5, 285.1, 0}}, "[T] C; [B] adventitious C"},
@@ -414,60 +413,119 @@ const QVector<SpeciesRef> &speciesLibrary() {
         {"O-C=O", {{"C 1s", "", 288.8, 288.4, 289.2, 0}}, "[B] O-C=O 3.8-4.3 eV above C-C; [T] ~288.5"},
         {"carbonate (CO₃)", {{"C 1s", "", 289.3, 288.7, 289.9, 0}, {"O 1s", "", 531.8, 531.3, 532.2, 0}}, "[B] carbonates 289.3 ± 0.6; [T] O 1s metal carbonates 531.5-532"},
         // oxygen
-        {"lattice O (metal oxide)", {{"O 1s", "", 529.8, 529.0, 530.6, 0}}, "[T] metal oxides 529-530; NMC811 529.8 (Li 2023), LiCoO2 529.4-529.7"},
+        {"lattice O (metal oxide)", {{"O 1s", "", 529.8, 529.0, 530.6, 0}}, "[T] metal oxides 529-530"},
         // lithium compounds
         {"Li₂CO₃", {{"Li 1s", "", 55.3, 54.9, 55.8, 2}, {"C 1s", "", 289.9, 289.4, 290.4, 1}, {"O 1s", "", 531.8, 531.3, 532.2, 0}}, "[WT] Li 1s 55.1-55.5, C 1s 289.5-290.1, O 1s 531.5-532.0; [T] Li 1s 55.4"},
         {"Li₂O", {{"Li 1s", "", 53.9, 53.4, 54.3, 2}, {"O 1s", "", 528.6, 528.1, 529.0, 0}}, "[WT] O 1s 528.3-528.8, Li 1s 53.6-54.1"},
         {"LiOH", {{"Li 1s", "", 54.9, 54.4, 55.4, 1}, {"O 1s", "", 531.5, 531.0, 532.2, 0}}, "[WT] O 1s 531.1-532.1, Li 1s 54.5-55.3"},
-        // aluminium (current collector)
+        // aluminium
         {"Al metal", {{"Al 2p", "", 72.6, 72.0, 73.0, 0}}, "[T] 72.6; [Bi] 72.7 ± 0.3; NIST: Yan et al., Appl. Surf. Sci. 37 (1989) 395: 72.3"},
         {"Al₂O₃", {{"Al 2p", "", 74.7, 74.1, 75.3, 2}, {"O 1s", "", 531.1, 530.6, 531.6, 0}}, "[T] Al 2p 74.6, O 1s 531.1; NIST: Yan et al. 1989: 74.8"},
-        // copper (current collector)
+        // copper
         {"Cu or Cu₂O", {{"Cu 2p", "", 932.6, 932.2, 933.2, 0}}, "[B] Cu metal 932.62; [T] Cu and Cu2O 933 (not told apart by Cu 2p: use Cu LMM)"},
         {"CuO", {{"Cu 2p", "", 933.6, 933.2, 934.0, 0}}, "[T] Cu(II) oxide ~933.5"},
         {"Cu²⁺ carbonate-hydroxide", {{"Cu 2p", "", 934.7, 934.3, 935.2, 0}}, "[T] Cu(II) carbonate dihydroxide 934.7"},
-        // iron (LFP and oxides)
-        {"LiFePO₄", {{"Fe 2p", "Fe²⁺", 710.3, 709.6, 710.8, 1}, {"P 2p", "", 133.9, 133.4, 134.4, 1}, {"O 1s", "", 531.7, 531.2, 532.3, 0}},
-         "Luo et al., Materials 14 (2021) 2826: Fe2+ 709.8, P 2p 133.9, O 1s 531.4; Yi et al., ACS Omega 5 (2020) 9752: Fe 2p 710.4, P 2p 133.91, O 1s 532.15; Meng et al., Chem. Eng. J. (2025) 167099: 710.31"},
-        {"Fe³⁺ (FePO₄)", {{"Fe 2p", "", 712.1, 711.5, 712.7, 0}}, "Luo 2021: Fe3+ 711.9; Meng 2025: delithiated 712.35"},
+        // iron
         {"Fe₂O₃", {{"Fe 2p", "", 710.8, 710.5, 711.2, 0}}, "[T] Fe2O3 710.8"},
-        // NMC and other cathode metals
-        {"Ni²⁺ (NMC)", {{"Ni 2p", "", 854.5, 854.0, 855.0, 0}}, "Li et al., Micromachines 14 (2023) 907 (NCM811, C 1s 284.6): 854.29"},
-        {"Ni³⁺ (NMC)", {{"Ni 2p", "", 855.7, 855.3, 856.1, 0}}, "Li 2023: 855.46"},
+        // nickel, manganese, cobalt
         {"NiO", {{"Ni 2p", "", 853.7, 853.4, 854.1, 0}}, "[T] NiO 853.7"},
         {"Ni(OH)₂", {{"Ni 2p", "", 855.6, 855.2, 856.0, 0}}, "[T] Ni(OH)2 855.6"},
-        {"Mn⁴⁺ (NMC)", {{"Mn 2p", "", 642.5, 642.0, 643.0, 0}}, "Li 2023: 642.3"},
         {"MnO₂", {{"Mn 2p", "", 641.8, 641.4, 642.2, 0}}, "[T] MnO2 641.8"},
         {"Mn₂O₃", {{"Mn 2p", "", 641.4, 641.0, 641.8, 0}}, "[T] Mn2O3 641.4"},
-        {"Co³⁺ (NMC, LiCoO₂)", {{"Co 2p", "", 779.8, 779.4, 780.2, 0}}, "Li 2023: 779.6; Bekzhanov et al., Nanomaterials 12 (2022) 2188: 779.7; Xiao et al., Molecules 29 (2024) 1414: 779.82"},
         {"Co₃O₄/CoO", {{"Co 2p", "", 779.7, 779.4, 780.1, 0}}, "[T] Co3O4 and CoO 779.7"},
         // vanadium, titanium, niobium
         {"V⁵⁺ (V₂O₅)", {{"V 2p", "", 517.2, 516.8, 517.5, 0}}, "[B] V2O5 517.16 (O 1s 530.0)"},
         {"V⁴⁺ (VO₂)", {{"V 2p", "", 515.6, 515.2, 516.0, 0}}, "[B] VO2 515.6 (O 1s 530.0)"},
         {"V³⁺ (V₂O₃)", {{"V 2p", "", 515.8, 515.4, 516.2, 0}}, "NIST: Horvath et al., Z. Anorg. Allg. Chem. 483 (1981) 181: 515.80"},
-        {"Na₃V₂(PO₄)₂F₃", {{"V 2p", "V³⁺", 516.6, 515.6, 517.3, 2}, {"F 1s", "", 685.0, 684.5, 685.5, 3}},
-         "Akhtar et al., J. Mater. Chem. A 11 (2023) 25650: V3+ 516.98 (C 1s 284.8); Guo et al., Front. Chem. 7 (2019) 689: 515.7 (284.8); Abraham et al., Int. J. Mol. Sci. 22 (2021) 12045: F 1s ~685"},
         {"TiO₂", {{"Ti 2p", "", 458.5, 458.2, 459.0, 0}}, "[T] TiO2 458.5"},
         {"Nb₂O₅", {{"Nb 3d", "", 207.1, 206.7, 207.6, 0}}, "[T] Nb2O5 207.1 (C 1s 284.8)"},
         // phosphates
         {"phosphate (PO₄)", {{"P 2p", "", 133.3, 132.7, 133.8, 0}}, "[T] metal phosphate ~133"},
         // fluorine
         {"organic F (C-F)", {{"F 1s", "", 688.5, 688.0, 689.0, 0}}, "[T] organic F 688-689"},
-// SEI/CEI products and binder
-        {"LiF", {{"F 1s", "", 685.1, 684.6, 685.6, 1}, {"Li 1s", "", 56.1, 55.7, 56.5, 1}}, "[Bi] F 1s 685.1 (standards), Li 1s 56.2; [T] Li 1s 56.1; [Ge] F 1s 684.9-685.2"},
+        // fluorides, carbonates, phosphates
+        {"LiF", {{"F 1s", "", 685.1, 684.6, 685.6, 1}, {"Li 1s", "", 56.1, 55.7, 56.5, 1}}, "[Bi] F 1s 685.1 (standards), Li 1s 56.2; [T] Li 1s 56.1"},
         {"NaF", {{"F 1s", "", 684.5, 684.0, 685.0, 1}, {"Na 1s", "", 1071.4, 1070.9, 1071.9, 1}}, "NIST: Nefedov et al., J. Electron Spectrosc. 10 (1977) 121: F 1s 684.5, Na 1s 1071.3; [Bi] Na 1s 1071.5"},
         {"AlF₃", {{"Al 2p", "", 77.0, 76.4, 77.5, 1}, {"F 1s", "", 687.6, 687.1, 688.1, 3}}, "NIST: Hess et al., J. Catal. 148 (1994) 270: Al 2p 76.9/77.1, F 1s 687.5/687.8"},
         {"Na₂CO₃", {{"Na 1s", "", 1071.6, 1071.2, 1072.1, 2}, {"C 1s", "", 289.4, 289.0, 289.9, 1}, {"O 1s", "", 531.6, 531.2, 532.1, 0}},
          "NIST: Hammond et al., Corros. Sci. 21 (1981) 239: Na 1s 1071.7, C 1s 289.4, O 1s 531.5; Wagner et al., Anal. Chem. 52 (1980) 1445: O 1s 531.8; [Bi] Na 1s 1071.6"},
-        {"ROCO₂Li (alkyl carbonate)", {{"Li 1s", "", 55.3, 54.9, 55.8, 1}, {"C 1s", "", 289.9, 289.5, 290.5, 1}, {"O 1s", "", 532.3, 531.9, 532.8, 0}},
-         "[Ge] after Dedryvère et al., J. Phys. Chem. B 109 (2005) 15868: C 1s 290.1, O 1s 532.5, Li 1s 55.5 (C 1s 285.0)"},
-        {"LiPF₆", {{"F 1s", "", 687.0, 686.5, 687.5, 6}, {"P 2p", "", 137.1, 136.6, 137.6, 1}}, "[Ge] F 1s 687.2, P 2p 137.2-137.5 (285.0); [He] P 2p3/2 ~137.1; [Sh] F 1s 686.8, P 2p 137"},
-        {"LixPOyFz", {{"F 1s", "", 687.3, 686.8, 687.9, 0}, {"P 2p", "", 134.3, 133.9, 134.9, 0}}, "[Ge] F 1s 688, P 2p 134.5 (285.0); [He] P 2p3/2 ~134.6; [Sh] P 2p 134.2; [Ma] F 1s 686.5-686.8 (284.4)"},
         {"Li₃PO₄", {{"Li 1s", "", 55.4, 55.0, 55.8, 3}, {"P 2p", "", 133.3, 132.9, 133.7, 1}, {"O 1s", "", 531.3, 530.9, 531.7, 0}}, "[Bi] P 2p3/2 133.3, O 1s 531.3, Li 1s 55.4 (standards)"},
-        {"PVDF", {{"C 1s", "CH₂", 286.0, 285.7, 286.4, 1, false}, {"C 1s", "CF₂", 290.5, 290.1, 291.0, 1}, {"F 1s", "", 687.7, 687.2, 688.1, 2}},
-         "NIST: Clark, Brennan, J. Electron Spectrosc. 47 (1988) 93: CH2 286.1, CF2 290.6; [Ma] 286, 290.6, F 1s 687.6-687.8 (285.0); [He] F 1s 687.8"},
     };
     return lib;
 }
 // LIBRARY_END
+
+static QVector<SpeciesRef> &library() { static QVector<SpeciesRef> l = builtIn(); return l; }
+static QVector<LabelRule> &rules() { static QVector<LabelRule> r; return r; }
+static QVector<QStringList> &words() { static QVector<QStringList> w; return w; }
+const QVector<SpeciesRef> &speciesLibrary() { return library(); }
+const QVector<LabelRule> &labelRules() { return rules(); }
+const QVector<QStringList> &sameWords() { return words(); }
+const SpeciesRef *confirmed() {
+    for (const SpeciesRef &r : speciesLibrary()) if (r.confirmLine >= 0) return &r;
+    return nullptr;
+}
+
+bool loadSpeciesFile(const QString &path, QString *why) {
+    if (path.isEmpty()) { library() = builtIn(), rules().clear(), words().clear(); return true; }
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) { *why = QStringLiteral("cannot be opened"); return false; }
+    const QByteArray text = f.readAll();
+    auto lineAt = [&](qsizetype pos) { return QString::number(text.left(pos).count('\n') + 1); };
+    QJsonParseError pe;
+    const QJsonDocument d = QJsonDocument::fromJson(text, &pe);
+    if (pe.error != QJsonParseError::NoError) { *why = QStringLiteral("line %1: %2").arg(lineAt(pe.offset), pe.errorString()); return false; }
+    if (!d.object().value(QLatin1String("species")).isArray()) { *why = QStringLiteral("line 1: no list \"species\""); return false; }
+    static std::deque<QByteArray> kept;   // the library holds pointers
+    auto keep = [&](const QString &t) { kept.push_back(t.toUtf8()); return kept.back().constData(); };
+    QVector<SpeciesRef> lib = builtIn();
+    QVector<LabelRule> labels;
+    QVector<QStringList> same;
+    qsizetype pos = text.indexOf("\"species\"");
+    static const QRegularExpression lineName(QStringLiteral("^[A-Z][a-z]? [1-7][spdf]$"));
+    for (const QJsonValue &v : d.object().value(QLatin1String("species")).toArray()) {
+        const QJsonObject o = v.toObject();
+        const QString name = o.value(QLatin1String("name")).toString();
+        if (const qsizetype p = text.indexOf(name.toUtf8(), pos + 1); p >= 0 && !name.isEmpty()) pos = p;
+        auto bad = [&](const QString &t) { *why = QStringLiteral("line %1: %2%3").arg(lineAt(pos), name.isEmpty() ? QString() : name + QStringLiteral(": "), t); return false; };
+        if (name.isEmpty()) return bad(QStringLiteral("a species without a name"));
+        if (name.contains(QLatin1String(" or ")) || std::any_of(lib.cbegin(), lib.cend(), [&](const SpeciesRef &r) { return name == QString::fromUtf8(r.name); })) return bad(QStringLiteral("this name is taken or contains \" or \""));
+        SpeciesRef r{keep(name), {}, keep(o.value(QLatin1String("source")).toString())};
+        for (const QJsonValue &sv : o.value(QLatin1String("sites")).toArray()) {
+            const QJsonObject t = sv.toObject();
+            const QString line = t.value(QLatin1String("line")).toString();
+            const double be = t.value(QLatin1String("be")).toDouble(NAN), lo = t.value(QLatin1String("lo")).toDouble(NAN), hi = t.value(QLatin1String("hi")).toDouble(NAN);
+            const int n = t.value(QLatin1String("n")).toInt(-1);
+            if (!lineName.match(line).hasMatch()) return bad(QStringLiteral("\"line\" must be a line such as C 1s"));
+            if (!(lo > 0 && lo <= be && be <= hi && hi - lo < 20)) return bad(QStringLiteral("%1: \"lo\", \"be\", \"hi\" must be energies in eV in this order").arg(line));
+            if (n < 0 && t.contains(QLatin1String("n"))) return bad(QStringLiteral("%1: \"n\" must be a whole number").arg(line));
+            r.sites.push_back({keep(line), keep(t.value(QLatin1String("label")).toString()), be, lo, hi, std::max(0, n), t.value(QLatin1String("starts")).toBool(true)});
+        }
+        if (r.sites.isEmpty()) return bad(QStringLiteral("no \"sites\""));
+        for (const QJsonValue &e : o.value(QLatin1String("not_checked")).toArray()) r.notChecked << e.toString();
+        if (const QJsonObject c = o.value(QLatin1String("confirm")).toObject(); !c.isEmpty()) {
+            for (int k = 0; k < r.sites.size(); ++k) {
+                if (c.value(QLatin1String("line")).toString() == QLatin1String(r.sites[k].line)) r.confirmLine = k;
+                if (c.value(QLatin1String("in")).toString() == QLatin1String(r.sites[k].line) && c.value(QLatin1String("site")).toString() == QString::fromUtf8(r.sites[k].label)) r.confirmIn = k;
+            }
+            if (r.confirmLine < 0 || r.confirmIn < 0 || QLatin1String(r.sites[r.confirmLine].line) != QLatin1String("F 1s") || QLatin1String(r.sites[r.confirmIn].line) != QLatin1String("C 1s") || r.sites[r.confirmLine].n < 1 || r.sites[r.confirmIn].n < 1)
+                return bad(QStringLiteral("\"confirm\" needs a site in F 1s and one in C 1s, both with \"n\""));
+        }
+        if (const QJsonObject l = o.value(QLatin1String("label")).toObject(); !l.isEmpty()) {
+            LabelRule rule{l.value(QLatin1String("name")).toString(), l.value(QLatin1String("pattern")).toString(), {}};
+            const QJsonObject need = l.value(QLatin1String("needs")).toObject();
+            for (auto it = need.begin(); it != need.end(); ++it) rule.need.push_back({it.key(), it.value().toDouble()});
+            if (rule.name.isEmpty() || rule.pattern.isEmpty() || !QRegularExpression(rule.pattern).isValid() || rule.need.isEmpty()) return bad(QStringLiteral("\"label\" needs \"name\", \"pattern\" and \"needs\""));
+            labels << rule;
+        }
+        QStringList w;
+        for (const QJsonValue &e : o.value(QLatin1String("same_as")).toArray()) w << e.toString().toLower();
+        if (w.size() > 1) same << w;
+        const QString after = o.value(QLatin1String("after")).toString();   // the order decides between equally near energies
+        const auto at = std::find_if(lib.begin(), lib.end(), [&](const SpeciesRef &x) { return after == QString::fromUtf8(x.name); });
+        lib.insert(at == lib.end() ? lib.size() : at - lib.begin() + 1, r);
+    }
+    library() = lib, rules() = labels, words() = same;
+    return true;
+}
 }  // namespace xps

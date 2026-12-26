@@ -1,5 +1,6 @@
 // Our own fits as JSON (docs/fitting.md) and as a table.
 #include "core/fit.h"
+#include "core/species.h"
 #include "core/fit_texts.h"
 #include "core/summary.h"
 #include "core/species.h"
@@ -476,7 +477,7 @@ Evidence evidence(const SampleFit &s, int region, const Peak &k, const QString &
                 for (int j = 0; j < g.be.size(); ++j) if (g.be[j] - shift > t.lo - 1 && g.be[j] - shift < t.hi + 1) var += g.noise.value(j) * g.noise.value(j);
                 limit = var > 0 ? 2 * 3 * std::sqrt(var) * std::abs(g.be[1] - g.be[0]) : NAN;   // 3 sigma of the counts there, twice for the background
             }
-            if (compound == QLatin1String("PVDF") && k.line == QLatin1String("F 1s") && there == QLatin1String("C 1s")) {   // the limit that the text gives
+            if (confirmed() && compound == QString::fromUtf8(confirmed()->name) && k.line == QLatin1String("F 1s") && there == QLatin1String("C 1s")) {   // the limit that the text gives
                 double most = NAN;
                 cf2InCarbon(s, s.fits[region].fit, &most);
                 limit = std::fmin(limit, most);
@@ -764,11 +765,13 @@ QVector<Expected> expected(const SampleFit &s, int region) {
 }
 
 static QString element(const QString &line) { return texts::element(line); }
-// is this F 1s peak PVDF and nothing else? The other compounds at its energy must miss their peak in another measured line; without: which and where
-static bool onlyPvdf(const SampleFit &s, const QString &names, QStringList *without) {
-    bool pvdf = false;
+// is this F 1s peak the compound that C 1s confirms, and nothing else? The other compounds at its energy must miss their peak in another measured line; without: which and where
+static bool onlyConfirmed(const SampleFit &s, const QString &names, QStringList *without) {
+    const SpeciesRef *rule = confirmed();
+    if (!rule) return false;
+    bool it = false;
     for (const QString &name : names.split(QStringLiteral(" or "))) {
-        if (name.startsWith(QLatin1String("PVDF"))) { pvdf = true; continue; }
+        if (name.startsWith(QString::fromUtf8(rule->name))) { it = true; continue; }
         QString missing;
         for (const SpeciesRef &r : speciesLibrary()) {
             if (name != QString::fromUtf8(r.name)) continue;
@@ -781,7 +784,7 @@ static bool onlyPvdf(const SampleFit &s, const QString &names, QStringList *with
         if (missing.isEmpty()) return false;
         *without << texts::noneOf(name, missing);
     }
-    return pvdf;
+    return it;
 }
 // undecided: the peak that only one model has, its first compound in the library, and whether the other lines of that compound have their peak
 static QStringList elsewhere(const SampleFit &s, int region, QString *link, bool *decides) {
@@ -1082,22 +1085,27 @@ static PeakText peakTextFree(const SampleFit &s, int region, const Fit &f, int p
     return t;
 }
 
-// a peak of F 1s that can be PVDF: is its CF₂ seen in C 1s?
+// a peak of F 1s that can be the compound with a rule "confirm": is its CF₂ seen in C 1s?
 static QString cf2InCarbon(const SampleFit &s, const Fit &f, double *most) {   // most: only the largest area CF₂ can have in C 1s, before there are at.%; unchanged when there is no limit
+    const SpeciesRef *rule = confirmed();
+    if (!rule) return QString();
+    const SpeciesSite &fs = rule->sites[rule->confirmLine], &cs = rule->sites[rule->confirmIn];
+    const QString name = QString::fromUtf8(rule->name);
+    const double per = double(fs.n) / cs.n;
     const ChargeRef ref = chargeRef(toSample(s));
     double f1 = 0;
     int only = -1, count = 0;
-    for (const Peak &k : f.model.peaks) if (std::isfinite(k.at) && k.top - ref.shift >= 687.2 && k.top - ref.shift <= 688.1) f1 += k.at, only = int(&k - f.model.peaks.constData()), ++count;   // of PVDF in the species library
+    for (const Peak &k : f.model.peaks) if (std::isfinite(k.at) && k.top - ref.shift >= fs.lo && k.top - ref.shift <= fs.hi) f1 += k.at, only = int(&k - f.model.peaks.constData()), ++count;
     if ((!most && !(f1 > 0)) || !std::isfinite(ref.be)) return QString();
-    const double lo = 290.1 + ref.shift, hi = 291.0 + ref.shift, mid = (lo + hi) / 2;   // of CF₂ in the species library
+    const double lo = cs.lo + ref.shift, hi = cs.hi + ref.shift, mid = (lo + hi) / 2;
     for (int i = 0; i < s.data.size(); ++i) {
         const Fit &g = s.fits[i].fit;
         if (s.data[i].name != QLatin1String("C 1s") || !g.ok || g.misses() || s.fits[i].undecided || (!most && !std::isfinite(g.at)) || g.be.size() < 3 || g.noise.size() != g.be.size() || g.be.first() > lo - 1.5 || g.be.last() < hi + 1.5) continue;
         double other = 0;   // what any other peak has there hides it
         for (const Peak &k : g.model.peaks) {
-            if (k.suggestion.startsWith(texts::sp2Satellite()) && std::abs(k.top - mid) < k.topFwhm / 2 + 0.5) return texts::cf2Hidden();
+            if (k.suggestion.startsWith(texts::sp2Satellite()) && std::abs(k.top - mid) < k.topFwhm / 2 + 0.5) return texts::cf2Hidden(name);
             if (k.line != QLatin1String("C 1s") && std::abs(k.top - mid) < k.topFwhm) return QString();
-            if (k.top > lo - 0.2 && k.top < hi + 0.2 && !notDetected(k)) return std::isfinite(k.at) ? texts::cf2Seen(k.top, k.at, f1 / 2) : QString();
+            if (k.top > lo - 0.2 && k.top < hi + 0.2 && !notDetected(k)) return std::isfinite(k.at) ? texts::cf2Seen(name, k.top, k.at, f1 / per) : QString();
             if (std::abs(k.top - mid) < k.topFwhm) other += k.p[Area].value;
         }
         if (other > 0) return QString();   // a peak beside it holds a part of it: no limit
@@ -1111,7 +1119,7 @@ static QString cf2InCarbon(const SampleFit &s, const Fit &f, double *most) {   /
         if (!(var > 0)) continue;
         const double area = (std::max(0., left) + 3 * std::sqrt(var * std::max(1., g.corr))) / 0.83, at = g.at * area / g.total;
         if (most) { *most = area; return QString(); }
-        return at < f1 / 2 && std::max(at, 0.1) < f1 / 2 ? texts::pvdfMost(100 * std::max(at, 0.1) / (f1 / 2), count == 1 ? numberOf(f, only) : 0) : texts::cf2None(at);
+        return at < f1 / per && std::max(at, 0.1) < f1 / per ? texts::confirmedMost(name, 100 * std::max(at, 0.1) / (f1 / per), count == 1 ? numberOf(f, only) : 0) : texts::cf2None(at);
     }
     return QString();
 }
@@ -1283,25 +1291,25 @@ FitAnswers answers(const SampleFit &s, int region) {
             if (a == &out.species && mine.isEmpty() && !lacks) text << texts::named();
             QString cf2, cf2Most;
             if (a == &out.species && line == QLatin1String("C 1s"))
-                for (int i = 0; i < s.data.size(); ++i) {   // CF2 from F 1s, when one peak there is PVDF and nothing else
+                for (int i = 0; i < s.data.size(); ++i) {   // CF2 from F 1s, when one peak there is the compound that C 1s confirms and nothing else
                     const Fit &g = s.fits[i].fit;
                     if (s.data[i].name != QLatin1String("F 1s") || !g.ok || g.misses() || s.fits[i].undecided) continue;
                     double at = 0;
                     QStringList without;
-                    for (const Peak &k : g.model.peaks) if (QStringList w; std::isfinite(k.at) && onlyPvdf(s, k.suggestion, &w)) {
+                    for (const Peak &k : g.model.peaks) if (QStringList w; std::isfinite(k.at) && onlyConfirmed(s, k.suggestion, &w)) {
                         at += k.at, without += w;
                         for (const Candidate &c : candidates(k.line, k.top - chargeRef(toSample(s)).shift, measuredElements(toSample(s))))   // and those that have left the list of names
-                            if (const QString other = QString::fromUtf8(speciesLibrary()[c.species].name); !k.suggestion.contains(other)) onlyPvdf(s, other, &without);
+                            if (const QString other = QString::fromUtf8(speciesLibrary()[c.species].name); !k.suggestion.contains(other)) onlyConfirmed(s, other, &without);
                     }
                     without.removeDuplicates();
                     const bool asked = std::any_of(mine.cbegin(), mine.cend(), [&](const Note &n) { return n.remedy == texts::cf2(name, 1).remedy; });   // else C 1s shows whether there is CF2
-                    if (!(at > 0) && asked) for (const Peak &k : g.model.peaks) if (std::isfinite(k.at) && k.suggestion.contains(QLatin1String("PVDF"))) {   // not alone: the largest amount it can be
+                    if (!(at > 0) && asked && confirmed()) for (const Peak &k : g.model.peaks) if (std::isfinite(k.at) && k.suggestion.contains(QString::fromUtf8(confirmed()->name))) {   // not alone: the largest amount it can be
                         cf2 = texts::cf2Most(k.at), a->link = s.data[i].name;
                         QStringList names{k.suggestion};   // the list of names is short: every compound with this energy has to be excluded
                         for (const Candidate &c : candidates(k.line, k.top - chargeRef(toSample(s)).shift, measuredElements(toSample(s)))) names << QString::fromUtf8(speciesLibrary()[c.species].name);
-                        cf2Most = texts::reportCf2Most(k.at / 2, wouldDecide(s, i, names.join(QStringLiteral(" or "))));
+                        cf2Most = texts::reportCf2Most(QString::fromUtf8(confirmed()->name), k.at / (double(confirmed()->sites[confirmed()->confirmLine].n) / confirmed()->sites[confirmed()->confirmIn].n), wouldDecide(s, i, names.join(QStringLiteral(" or "))));
                     }
-                    if (at > 0) cf2 = texts::pvdf(at, without), a->link = s.data[i].name;
+                    if (at > 0) cf2 = texts::confirmedF(QString::fromUtf8(confirmed()->name), at, at / (double(confirmed()->sites[confirmed()->confirmLine].n) / confirmed()->sites[confirmed()->confirmIn].n), without), a->link = s.data[i].name;
                 }
             for (const Note &n : mine) {
                 if (!rests.isEmpty() && n.brief.startsWith(element(line) + QStringLiteral(" depends on "))) {   // said already

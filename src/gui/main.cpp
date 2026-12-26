@@ -3,6 +3,7 @@
 #include "gui/mainwindow.h"
 #include "gui/remote.h"
 
+#include <QSettings>
 #include <QApplication>
 #include "app/plot.h"
 
@@ -23,6 +24,7 @@ int main(int argc, char **argv) {
     Theme::apply(&app, Theme::saved("LIBREXPS_THEME"));
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/icon.png")));
     MainWindow w;
+    if (const QString f = QSettings().value("speciesFile").toString(); !f.isEmpty()) w.useSpecies(f);
     const QStringList size = qEnvironmentVariable("LIBREXPS_SIZE", "1536x864").split(QLatin1Char('x'));
     w.resize(size.value(0).toInt(), size.value(1).toInt());
     w.show();
