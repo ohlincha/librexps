@@ -1004,7 +1004,7 @@ void headings() {
     const QString wide = u("Al 20.0 ± 0.5 at.%. Other backgrounds: 17.0 to 20.4 at.%.");
     is(f, Verdict::Range, "Report with range", wide, "Report 16.5 to 20.9 at.% Al.");
     check(!notes(f).contains("choice of background together"), "the range is said once");
-    // the ± is the only reason: the area of Al beside Cu 3p
+    // the ± is the only reason: an area that depends on an overlapping line
     f = sample(29.1, 1.7, 28.9, 29.2);
     f.fits[0].notes << texts::with3p("Al 2p", {2}, "Cu 3p", "Cu 2p", 60, 3, true);
     FitAnswer a = checked(f, 0).amounts;

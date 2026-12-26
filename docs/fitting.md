@@ -343,7 +343,7 @@ Each answer has a verdict, at most two remarks (the heavier first), what to do, 
 **One line per element.** An element measured with several lines (K 2s and K 2p, Al 2p and Al 2s with a factor of the user's own) is in the 100 at.% once.
 The rule is that of the Quantify page: the line in the best order comes first, of equally good ones the one with the smaller counting noise relative to its area, then the larger area.
 Here the order is: free of lines of other elements; with such a line in its fit; with one known to lie there that the fit does not hold (Cu 3s under Al 2s before Cu 3p under Al 2p); the fit bad or leaves signal out; not detected (3σ).
-Quantify takes the order from its own checks. The two can therefore differ for a line near 3σ, and for Al beside Cu: Quantify does not know of Cu 3s under Al 2s. If your table holds one of the lines, Quantify counts that one.
+Quantify takes the order from its own checks. The two can therefore differ for a line near 3σ, and for overlapping lines: Quantify does not know of Cu 3s under Al 2s. If your table holds one of the lines, Quantify counts that one.
 The other lines show the same at.% and "counted with ...".
 
 **Verdict on an amount.** The limits here are assumptions, except 3σ.
