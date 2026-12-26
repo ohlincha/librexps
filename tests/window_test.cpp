@@ -8,6 +8,7 @@
 #include "gui/marks.h"
 #include "core/checks.h"
 #include "core/load.h"
+#include "core/species.h"
 
 #include "gui/remote.h"
 #ifdef __linux__
@@ -301,6 +302,7 @@ static int fitPage(const QString &dir, const QString &only, const QString &shot)
         CHECK(g.table->rowCount() == 3 && g.page->saveTo(path, &why) && loadModels(path, &first, &why, &second) && first["F 1s"].peaks.size() == 2);
     }
     if (part("decided")) {   // two models, and P 2p shows which: one model, one conclusion
+        CHECK(xps::loadSpeciesFile(QStringLiteral(SPECIES_TEST), &why));   // with a salt whose P 2p decides
         FitWindow g({demo("decided")});
         g.propose(), g.tab("F 1s");
         CHECK(!g.by<QCheckBox>("Side by side") && !g.by<QRadioButton>("Also possible") && g.table->columnCount() == 10 && g.table->rowCount() == 4);
@@ -313,6 +315,7 @@ static int fitPage(const QString &dir, const QString &only, const QString &shot)
         CHECK(h.table->rowCount() == 4 && !h.by<QCheckBox>("Side by side") && h.said() == g.said());
         g.select(0), g.choose(1, 1), g.wait();   // edited: a model of the user's own, no choice of the program's
         CHECK(g.table->rowCount() == 4 && g.cell(0, 3).contains("fixed") && !g.said().contains("Model with 3 peaks used"));
+        CHECK(xps::loadSpeciesFile(QString(), &why));
     }
     if (part("edit")) {   // select, fix, tie, add, remove, undo, cancel, save
         FitWindow g({demo("overlap")});
@@ -830,6 +833,10 @@ static int driven(const QString &dir, const QString &cli) {
     say({"save", "f.json"}), must(say({"save", "f.json"}, false)["choices"].toArray().size() == 1, "an existing file is a question"), say({"save", "f.json", "--replace"}), say({"export", "t.txt"}), say({"copy", "table"}), say({"picture", "w.png"});
     must(!QImage(tmp.filePath("w.png")).isNull() && QFileInfo(tmp.filePath("t.txt")).size() > 50, "files written where the client stands");
     for (const char *p : {"Species", "Compare samples", "Quantify", "Estimate sensitivity factors", "Check fits"}) say({"page", p}), say({"answers"});
+    must(say({"species-file", QStringLiteral(SPECIES_TEST)})["species_file"].toString().endsWith("species_test.json"), "own species from a file");
+    say({"species-file", "missing.json"}, false);
+    must(say({"species-file"})["species_file"].toString().endsWith("species_test.json"), "a file that cannot be read changes nothing");
+    must(say({"species-file", "none"})["species_file"].toString().startsWith("none"), "built-in species only");
     say({"check"}), say({"save", "r.txt"}), say({"copy", "report"}), say({"factors"}), say({"factors", "instrument"}), say({"details"}), say({"help", "species"}), say({"theme", "light"}), say({"theme", "dark"}), say({"points", "on"}), say({"points", "off"}), say({"sample", say({"state"})["sample"].toString()});
     QLocalSocket raw;   // what is no command does not disturb the window
     raw.connectToServer(Remote::socketName()), raw.write("no json\n"), raw.flush();

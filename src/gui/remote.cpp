@@ -142,6 +142,14 @@ Remote::Remote(MainWindow *w) : QObject(w), w_(w), f_(w->fit_) {
         if (t["ok"].toBool()) QApplication::clipboard()->setText(t["text"].toString());
         return t["ok"].toBool() ? ok() : t;
     });
+    add("species-file", "[FILE.json | none]", "Your own species: which file is in use, another one, or the built-in species only", "species-file mine.json", [this](QStringList a) {
+        if (a.size() == 1) {
+            const bool none = a[0].compare(QLatin1String("none"), Qt::CaseInsensitive) == 0;
+            if (!w_->useSpecies(none ? QString() : path(a[0]))) return no(w_->status_->text());
+        } else if (!a.isEmpty()) return no(u("One file, or: none."), {"species-file mine.json", "species-file none"});
+        const QString f = QSettings().value("speciesFile").toString();
+        return ok({{"species_file", f.isEmpty() ? u("none, built-in species only") : f}});
+    });
     add("factors", "[instrument | file FILE.csv | estimate | save FILE.csv [--replace]]", "Sensitivity factors: list, choose, estimate from the open files, save the estimate", "factors file rsf.csv", [this](QStringList a) {
         const QString what = a.isEmpty() ? QString() : a.takeFirst();
         const bool replace = a.removeAll(u("--replace"));

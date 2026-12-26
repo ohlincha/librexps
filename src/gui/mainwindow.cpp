@@ -339,12 +339,13 @@ MainWindow::MainWindow() {
     Theme::addAppearanceMenu(menuBar(), this);
     for (QAction *a : menuBar()->actions()) if (a->menu() && a->text().remove(QLatin1Char('&')) == QLatin1String("Settings")) {
         a->menu()->addSeparator();
-        a->menu()->addAction(QStringLiteral("Add species file…"), this, [this] {
+        QAction *more = a->menu()->addAction(QStringLiteral("Add species file…"), this, [this] {
             const QString f = QFileDialog::getOpenFileName(this, QStringLiteral("Add species file"), QSettings().value("dir").toString(), QStringLiteral("Species file (*.json)"));
             if (!f.isEmpty()) useSpecies(f);
         });
         noSpecies_ = a->menu()->addAction(QStringLiteral("Remove species file"), this, [this] { useSpecies(QString()); });
         noSpecies_->setEnabled(false);
+        for (QAction *x : {more, noSpecies_}) x->setProperty("commands", "species-file");
     }
     auto *help = menuBar()->addMenu(QStringLiteral("&Help"));
     help->addAction(QStringLiteral("What the marks mean"), this, [this] { showHelp(QString()); });

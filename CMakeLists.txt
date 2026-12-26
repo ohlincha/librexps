@@ -81,6 +81,7 @@ if(Python3_FOUND AND NOT NO_OPENPYXL)
     set(WT_SOURCES ${GUI_SOURCES})
     list(FILTER WT_SOURCES EXCLUDE REGEX "gui/main.cpp$")
     add_executable(librexps-windowtest tests/window_test.cpp ${WT_SOURCES})
+    target_compile_definitions(librexps-windowtest PRIVATE SPECIES_TEST="${CMAKE_CURRENT_SOURCE_DIR}/tests/species_test.json")
     target_link_libraries(librexps-windowtest PRIVATE xps_core Qt6::Network Qt6::Widgets)
     qt_add_resources(librexps-windowtest wtres PREFIX "/" BASE resources FILES resources/theme.qss resources/icon.png resources/help/problems.html
                  resources/fonts/Inter-Regular.ttf resources/fonts/Inter-Medium.ttf resources/fonts/Inter-SemiBold.ttf
