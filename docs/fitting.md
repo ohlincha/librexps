@@ -249,10 +249,10 @@ A line that takes its area from this one (Cu 3p in Al 2p from Cu 2p) is fitted a
 That the other line has no peak there decides nothing: the additional peak may be a compound that the list does not have.
 
 A name leaves the list when another line of the sample excludes the compound (`evidence()`). The area its peak would have there is calculated from the formula and the sensitivity factors
-(no formula in the list: one atom for six, as P for F in a PF₆ salt), as if only a tenth of this component were the compound. That must be above the limit of the other line: 3σ of the counts within 1 eV of the energies of the compound, twice for the background (when nothing was found there: no lower than its own limit).
+(no formula in the list: one atom for six, as P for F in KPF₆), as if only a tenth of this component were the compound. That must be above the limit of the other line: 3σ of the counts within 1 eV of the energies of the compound, twice for the background (when nothing was found there: no lower than its own limit).
 Nothing is excluded when the energies there were not measured, when another peak lies there or within half its width of there, when the fit there misses its data or is undecided, or without an energy reference. In doubt the name stays.
 
-Synthetic, F 1s at 687.1 eV and P 2p, a PF₆ salt as a part of the F 1s component, 5 spectra each, how often the salt was excluded:
+Synthetic, F 1s at 687.1 eV and P 2p, KPF₆ as a part of the F 1s component, 5 spectra each, how often the salt was excluded:
 
 | F 1s (cps eV) | 0 % | 2 % | 5 % | 10 % | 25 % | 100 % |
 |---|---|---|---|---|---|---|

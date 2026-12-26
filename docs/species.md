@@ -87,12 +87,12 @@ Settings ▸ Add species file… adds the entries of a JSON file to the library 
 --species-file FILE` does the same for one run. A file with an error is refused, with the line of the error.
 
     {"species": [
-      {"name": "PTFE", "source": "own standard",
-       "sites": [{"line": "F 1s", "be": 689.5, "lo": 689.1, "hi": 689.9, "n": 2},
-                 {"line": "C 1s", "label": "CF₂", "be": 292.3, "lo": 291.9, "hi": 292.7, "n": 1}]}
+      {"name": "My standard", "source": "own measurement",
+       "sites": [{"line": "F 1s", "be": 690.0, "lo": 689.5, "hi": 690.5, "n": 2},
+                 {"line": "C 1s", "label": "CF₂", "be": 293.0, "lo": 292.5, "hi": 293.5, "n": 1}]}
     ]}
 
-The energies are an example: use those of your own standard, on the scale C-C/C-H = 284.8 eV. `n` is as in the table; without it only the position is compared. Optional fields:
+The numbers only show the format: enter those of your own standard, on the scale C-C/C-H = 284.8 eV. `n` is as in the table; without it only the position is compared. Optional fields:
 
 - `after`: the entry it follows in the list; the order decides between equally near energies.
 - `starts` (of a site): false when a peak there does not by itself make the compound one to check.
