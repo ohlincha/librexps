@@ -38,11 +38,11 @@ QString reportText(const QVector<Sample> &samples, const QVector<Finding> &acros
 
 // sensitivity factors
 const QMap<QString, double> &publishedRsf();
-// the facility's spectrometer (Kratos AXIS): the published library, which its own analyses reproduce within 1.5 %, plus the
-// lines the library lacks, back-calculated from the facility's analyses (docs/rsf.md)
-const QMap<QString, double> &facilityRsf();
+// the instrument's spectrometer (Kratos AXIS): the published library, which its own analyses reproduce within 1.5 %, plus the
+// lines the library lacks, back-calculated from the instrument's analyses (docs/rsf.md)
+const QMap<QString, double> &instrumentRsf();
 QString &rsfName();                                   // what the set in use is called
-QMap<QString, double> &rsf();                         // the table in use (the facility's unless replaced)
+QMap<QString, double> &rsf();                         // the table in use (the instrument's unless replaced)
 bool loadRsf(const QString &path, QString *error);    // CSV line,rsf[,...] into the table in use
 bool readRsf(const QString &path, QMap<QString, double> *out, QString *error);   // the same, into *out only
 // The scan of its own of each line that was found there. A peak of that line in another scan (K 2p beside C 1s) is the same signal: it is counted once, in its own scan

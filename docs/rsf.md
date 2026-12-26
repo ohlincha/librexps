@@ -12,7 +12,7 @@ LibreXPS quantifies fitted areas as at.% ∝ (area ÷ transmission) ÷ RSF, on t
 | Nb 3d, Cd 3d, W 4f, Bi 4f | 2.921, 6.623, 3.523, 9.140 | same Table 1 |
 | Li 1s, Na 1s, Al 2p, Si 2p | — | no citable published value found; estimate them (below) or give them with `--rsf` |
 
-Transmission: the facility's text exports give the spectrum in cps *not* corrected for the analyser
+Transmission: the instrument's text exports give the spectrum in cps *not* corrected for the analyser
 transmission and a `Transmission Value` column. Dividing the areas by it reproduces the analyst's at.% to
 within 1 % (without it the factors scatter by 5-25 %), so the instrument software quantifies area ÷ T ÷ RSF.
 The .xlsx fit exports tested reproduce their tables without a transmission column: their areas are taken as
@@ -29,11 +29,11 @@ squares of both counting noises and 10 % for each factor (an assumption) is allo
 second line is marked already. A layer on top is named as a cause only when the kinetic energies differ by more than 20 % and the line at
 the higher binding energy gives less.
 
-## Built in: this facility's spectrometer (the default)
+## Built in: one Kratos AXIS spectrometer (the default)
 
-The window, the command line and librexps.py quantify with the facility's own factors by default: the published Kratos library (which the facility's
+The window, the command line and librexps.py quantify with the instrument's own factors by default: the published Kratos library (which the instrument's
 analyses reproduce within 1.5 % for every line it lists) plus the four lines the library lacks, back-calculated from
-the facility's own analyses: Li 1s 0.022, Na 1s 1.685, Al 2p 0.171, Si 2p 0.328, P 2p 0.454. `--rsf` replaces
+the instrument's own analyses: Li 1s 0.022, Na 1s 1.685, Al 2p 0.171, Si 2p 0.328, P 2p 0.454. `--rsf` replaces
 the factors of the lines in its file.
 
 ## Estimating factors from your own data
@@ -65,7 +65,7 @@ upper value; what is left over is reported when it is more than 8 % of the signa
 everything that is not Cu 3p as Al. When only one peak of Cu 2p was fitted, the other is added by the cross-sections.
 From a survey, Cu 2p is taken between 928 and 966 eV and the Al 2p window between 68 and 82 eV.
 
-## Ni in mixed oxides such as NMC: Ni LMM and Ni 3p
+## Ni in mixed oxides with Mn: Ni LMM and Ni 3p
 
 | Overlap | What the program says | Sources |
 |---|---|---|
@@ -77,9 +77,9 @@ From a survey, Cu 2p is taken between 928 and 966 eV and the Al 2p window betwee
 
 - [Azmi] R. Azmi, dissertation, Karlsruhe Institute of Technology, 2018 ([PDF](https://publikationen.bibliothek.kit.edu/1000086921/18931776)),
   section 4.2.3 and Figures 4-10, 4-11, 4-18, Table 4-5: Ni LMM at 637.3, 640.7 and 644.6 eV; the area ratio Ni 2p / Ni LMM of NiO is 1.8.
-- [Haasch] R. T. Haasch, Surf. Sci. Spectra 26 (2019), LiNi0.8Co0.1Mn0.1O2 ([doi](https://doi.org/10.1116/1.5080234)),
-  LiNi0.6Co0.2Mn0.2O2 ([doi](https://doi.org/10.1116/1.5080235)), LiNi0.4Co0.3Mn0.3O2 ([doi](https://doi.org/10.1116/1.5080237)); Kratos Axis Ultra, Al Kα.
-- [Marchesini] S. Marchesini et al., NMC/graphite electrodes, accepted manuscript ([PDF](https://discovery.ucl.ac.uk/id/eprint/10159779/)): with Al Kα,
+- [Haasch] R. T. Haasch, Surf. Sci. Spectra 26 (2019), mixed Ni oxides ([doi](https://doi.org/10.1116/1.5080234)),
+  ([doi](https://doi.org/10.1116/1.5080235)), ([doi](https://doi.org/10.1116/1.5080237)); Kratos Axis Ultra, Al Kα.
+- [Marchesini] S. Marchesini et al., accepted manuscript ([PDF](https://discovery.ucl.ac.uk/id/eprint/10159779/)): with Al Kα,
   Ni LMM makes the areas of Mn 2p and Co 2p hard to determine; no Auger line lies in the 3p region.
 - [Thermo] Thermo Fisher XPS reference pages, Fe ("Fe2p overlaps strongly with Ni LMM Auger peaks") and Co ("Co LMM Auger peak (713eV)").
 - [Klewe] C. Klewe et al., NiFe2O4 films, [arXiv:1312.1086](https://arxiv.org/abs/1312.1086): Ni L3M23M45 overlaps Fe 2p with Al Kα, not with Mg Kα.
@@ -99,11 +99,11 @@ estimate). What is beyond that is reported as missing from the fit.
 **X-rays.** With Mg Kα the Auger lines lie 233 eV lower and none of these overlaps exists. The text exports give kinetic and
 binding energy; their sum is the photon energy. The .xlsx exports do not say it: Al Kα is assumed, and the details say so.
 
-**Under Fe 2p** no ratio is reported. In the survey spectra of [Haasch] the hump at 696-726 eV is 0.17-0.25 of Ni 2p for Ni-rich NMC (Co LMM included). The warning
+**Under Fe 2p** no ratio is reported. In the survey spectra of [Haasch] the hump at 696-726 eV is 0.17-0.25 of Ni 2p for a Ni-rich mixed oxide (Co LMM included). The warning
 is left out when 0.25 of the Ni 2p area is less than 5 % of the Fe 2p area. For Co the same limit is an assumption.
 
-**Not included.** Ni LMM under Co 2p (772 and 779.6 eV): very weak in LiNiO2 [Azmi]; no ratio found. Mn LMM under Ni 2p: needed
-for LiNi0.5Mn1.5O4 but not for Mn/Ni up to 1 [Azmi]; no ratio found. Fe LMM near Co 2p, and Ni, Co or Mn Auger lines under F 1s: no source found.
+**Not included.** Ni LMM under Co 2p (772 and 779.6 eV): very weak [Azmi]; no ratio found. Mn LMM under Ni 2p: needed
+when Mn exceeds Ni, but not for Mn/Ni up to 1 [Azmi]; no ratio found. Fe LMM near Co 2p, and Ni, Co or Mn Auger lines under F 1s: no source found.
 
 ## Weak lines in the survey where Li 1s and Al 2p are looked for
 

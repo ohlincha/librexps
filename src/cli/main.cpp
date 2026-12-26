@@ -29,8 +29,8 @@
 namespace {
 QString whyNot(const QString &path) {
     return QFileInfo(path).suffix().startsWith(QLatin1String("opj"), Qt::CaseInsensitive)
-        ? QStringLiteral(": Origin project, not read. Open the facility's Excel file with the same fits (.xlsx)")
-        : QStringLiteral(": not a file LibreXPS reads (the facility's .xlsx or text export)");
+        ? QStringLiteral(": Origin project, not read. Open the instrument's Excel file with the same fits (.xlsx)")
+        : QStringLiteral(": not a file LibreXPS reads (the instrument's .xlsx or text export)");
 }
 QVector<xps::Sample> run(const QStringList &paths, QVector<xps::TableMatch> *tables) {
     QStringList errors;

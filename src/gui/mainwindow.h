@@ -51,7 +51,7 @@ private:
     void fillQuant();
     void fillSpecies();
     void fillRsf();
-    void setRsfSource(int k); // 0 the facility's, 1 from file, 2 estimated from these files
+    void setRsfSource(int k); // 0 the instrument's, 1 from file, 2 estimated from these files
     void saveReport();
     bool saveReportTo(const QString &path, QString *why);
     bool useRsf(int k, const QString &file, QString *why);   // as setRsfSource, without a question
@@ -67,7 +67,7 @@ private:
     QVector<QVector<xps::Assigned>> assigned_;       // per sample: every component with its likely species
     QString rsfFile_;
     QMap<QString, double> fileRsf_;
-    int rsfMode_ = 0;      // 0 the facility's, 1 from file, 2 estimated from the open files
+    int rsfMode_ = 0;      // 0 the instrument's, 1 from file, 2 estimated from the open files
     void applyRsf();      // the factors in use from the mode
     QStackedWidget *stack_ = nullptr;
     FitPage *fit_ = nullptr;

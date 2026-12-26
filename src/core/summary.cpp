@@ -406,7 +406,7 @@ const QMap<QString, double> &publishedRsf() {
     return t;
 }
 
-const QMap<QString, double> &facilityRsf() {
+const QMap<QString, double> &instrumentRsf() {
     static const QMap<QString, double> t = [] {
         QMap<QString, double> m = publishedRsf();
         m.insert({{"Li 1s", 0.022}, {"Na 1s", 1.685}, {"Al 2p", 0.171}, {"Si 2p", 0.328}, {"P 2p", 0.454}});
@@ -420,7 +420,7 @@ QString &rsfName() {
     return n;
 }
 QMap<QString, double> &rsf() {
-    static QMap<QString, double> t = facilityRsf();   // as the window starts with
+    static QMap<QString, double> t = instrumentRsf();   // as the window starts with
     return t;
 }
 

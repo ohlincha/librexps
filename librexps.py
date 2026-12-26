@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""LibreXPS (formerly XPSChecker): checks XPS peak fits. Reads the facility's .xlsx fit exports (one sheet per
+"""LibreXPS (formerly XPSChecker): checks XPS peak fits. Reads the instrument's .xlsx fit exports (one sheet per
 region: Binding energy, Spectrum, Background, one column per component, Envelope; components include the
 background), its text exports (one region per file) and the analyst's summary table. It flags problems; it never
 removes or renames a species.
@@ -272,7 +272,7 @@ def load_text_survey(path):
 
 
 def load_text(path, hint=None):
-    """the facility's text export, one region per file: 'Dataset Nb 3d:6(sample)', dwell time, sweeps, then columns
+    """the instrument's text export, one region per file: 'Dataset Nb 3d:6(sample)', dwell time, sweeps, then columns
     Kinetic Energy, Binding Energy, Intensity(cps), Transmission, Background(cps), components (net), Envelope (net)"""
     with open(path, encoding="utf-8", errors="replace") as f:
         lines = f.read().splitlines()
@@ -971,7 +971,7 @@ PUBLISHED_RSF = {"C 1s": 0.278, "N 1s": 0.477, "O 1s": 0.780, "F 1s": 1.000, "B 
                  "P 2p": 0.486, "Cl 2p": 0.891, "K 2p": 1.466, "Ca 2p": 1.833, "Ti 2p": 2.001, "V 2p": 2.116,
                  "Mn 2p": 2.659, "Fe 2p": 2.957, "Co 2p": 3.590, "Ni 2p": 4.044, "Cu 2p": 5.321, "Nb 3d": 2.921,
                  "Cd 3d": 6.623, "W 4f": 3.523, "Bi 4f": 9.140}
-# the facility's own factors where they differ from, or are missing in, the published table (docs/rsf.md)
+# the instrument's own factors where they differ from, or are missing in, the published table (docs/rsf.md)
 FACILITY = {"Li 1s": 0.022, "Na 1s": 1.685, "Al 2p": 0.171, "Si 2p": 0.328, "P 2p": 0.454}
 RSF = {**PUBLISHED_RSF, **FACILITY}   # the table in use, as in the window; --rsf FILE replaces entries
 
@@ -1274,7 +1274,7 @@ def run(paths, keep=None):
             if table:
                 summaries.update({(os.path.dirname(os.path.abspath(p)), k): v for k, v in table.items()})
             else:
-                results.append((p, [("Stop", "file", f"Not read: {why}.", "Give the facility's fit export or the summary table.")]))
+                results.append((p, [("Stop", "file", f"Not read: {why}.", "Give the instrument's fit export or the summary table.")]))
     fits, fit_names = {}, {}   # our own fits: a path of the sample's own -> its content
     for p in [p for p in paths if is_fit_file(p)]:
         paths.remove(p)

@@ -2,7 +2,7 @@
 
 (Called XPSChecker until December 2026.)
 
-**Fits XPS spectra and checks peak fits; analysis only.** It controls no instrument. It fits spectra on the Fit page, reads finished peak fits of battery materials
+**Fits XPS spectra and checks peak fits; analysis only.** It controls no instrument. It fits spectra on the Fit page, reads finished peak fits of any material
 and says what is wrong and what to do: unfitted signal, residuals, components outside the data, doublet rules,
 satellites, line overlaps, replica peaks from differential charging, and rigid shifts between samples. It flags;
 it never removes or renames a species.
@@ -13,27 +13,25 @@ The screenshot shows synthetic data (`tests/make_demo.py`).
 
 ## What it reads
 
-- The facility's .xlsx fit exports (one sheet per region).
+- .xlsx fit exports (one sheet per region).
 - Kratos text exports, one region per file, grouped by sample. The fit is lined up with the data, which is
   stored on the measured scale.
 - The analyst's summary table (.xlsx: BE, FWHM and at.% per sample). Each fit is compared with its table:
   positions, labels (including labels one row off), shares within a line, the stated charge correction, species
-  named without their element, and the stoichiometry of labelled species (LiF, CaF2, AlF3, Li2CO3, Li3PO4,
-  LiFePO4, PVDF CF2, oxide O).
+  named without their element, and the stoichiometry of labelled species (such as CaF2, AlF3, TiO2, oxide O).
 
 ## Fitting
 
 The Fit page proposes the peaks and the background of each line, fits them and gives the at.% with one standard deviation (counting noise and peak shape, not the sensitivity factors).
 Above each amount it says whether it can be reported, and what to check if not. When the data allow two models, both are shown and you choose. Peaks can be added, removed and changed, and the fit saved.
-Lines of other elements at the same energy are included when they were measured: here Cu 3p under Al 2p, with its area from Cu 2p. How it works: `docs/fitting.md`.
+Lines of other elements at the same energy are included when they were measured: here K 2p beside C 1s of potassium hydrogen phthalate. How it works: `docs/fitting.md`.
 
-![Fit page: Al 2p with Cu 3p (synthetic data)](docs/fit.png)
+![Fit page: C 1s with K 2p (synthetic data)](docs/fit.png)
 
 ## Likely species
 
-Each fitted component gets a *Likely species* suggestion from a reference library of binding energies for battery
-materials (electrode materials, current collectors, binder, SEI/CEI products; 44 species, every value with its
-published source in `docs/species.md`). The Species mode lists the compounds found and checks that their elements
+Each fitted component gets a *Likely species* suggestion from a reference library of binding energies of common
+compounds (every value with its published source in `docs/species.md`). The Species mode lists the compounds found and checks that their elements
 agree: each element shows a component at the compound's energy, in about the formula's proportions (AlF₃: F 3× Al).
 These are suggestions, never proof; the analyst's names are kept.
 
@@ -41,7 +39,7 @@ These are suggestions, never proof; the analyst's names are kept.
 
 ## Sensitivity factors
 
-The facility's factors, which are the published Kratos library with five lines of its own (`docs/rsf.md`), turn fit areas into at.%. The table's at.% is
+The built-in factors, which are the published Kratos library with five lines measured on the instrument (`docs/rsf.md`), turn fit areas into at.%. The table's at.% is
 checked against them, and stoichiometry is checked from the areas when there is no table. Factors can also be
 estimated from your own fit files plus their tables, saved as CSV and used instead (see `docs/rsf.md`).
 
@@ -66,7 +64,7 @@ The open window can be driven from the command line, by scripts and by AI agents
 uncertainty of the peak shape, not the sensitivity factors; how far another background moves the area is given beside it. It says so when the data do not decide
 between two models, and gives no area when it finds no usable one. Names of species are suggestions. Known limits, from synthetic spectra: when about a quarter of the
 surface is charged and the peaks are drawn out over about 3 eV, the area comes out about 10 % low; whether a weak tail in C 1s is graphite may stay undecided;
-beside PVDF the satellite of graphite is counted in CF₂. Check every fit by eye. Details: docs/fitting.md.
+beside a fluoropolymer the satellite of graphite is counted in CF₂. Check every fit by eye. Details: docs/fitting.md.
 
 ## Build
 

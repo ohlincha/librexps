@@ -167,7 +167,7 @@ MainWindow::MainWindow() {
     fv->addWidget(section(QStringLiteral("Sensitivity factors"), factors_));
     rsfSource_ = new QComboBox(factors_);
     rsfSource_->addItems({QStringLiteral("This spectrometer's"), QStringLiteral("From file…"), QStringLiteral("From these files")});
-    rsfSource_->setItemData(0, QStringLiteral("The facility's factors for its Kratos AXIS"), Qt::ToolTipRole);
+    rsfSource_->setItemData(0, QStringLiteral("The instrument's factors for its Kratos AXIS"), Qt::ToolTipRole);
     rsfSource_->setItemData(2, QStringLiteral("Estimated from these files and their table"), Qt::ToolTipRole);
     fv->addWidget(rsfSource_);
     lv->addWidget(factors_);
@@ -474,7 +474,7 @@ QStringList MainWindow::check() {
         QVector<QPair<xps::Sample, xps::TableEntry>> data;
         QVector<xps::Assessment> as;
         const auto inUse = xps::rsf();
-        xps::rsf() = xps::facilityRsf();
+        xps::rsf() = xps::instrumentRsf();
         for (int k = 0; k < copy.size(); ++k) if (t[k].found) data << qMakePair(copy[k], t[k].entry), as << xps::assess(copy[k], t[k]);
         xps::rsf() = inUse;
         notLearned_.clear();
@@ -503,7 +503,7 @@ QStringList MainWindow::check() {
     copy_->setEnabled(!samples_.isEmpty());
     status_->setText(samples_.isEmpty() ? QStringLiteral("No fit files among those opened")
                                         : QStringLiteral("%1 sample(s), %2 file(s)%3").arg(samples_.size()).arg(paths_.size())
-                                              .arg(rsfMode_ == 2 && estimate_.isEmpty() ? QStringLiteral(" · no estimate from these files: the facility's factors in use") : QString()));
+                                              .arg(rsfMode_ == 2 && estimate_.isEmpty() ? QStringLiteral(" · no estimate from these files: the instrument's factors in use") : QString()));
     errors_ = errors;
     showNotOpened();
     showSample(samples_.isEmpty() ? -1 : 0);
@@ -932,15 +932,15 @@ void MainWindow::fillRsf() {
 }
 
 QString MainWindow::rsfLabel() const {
-    if (rsfMode_ == 1) return QStringLiteral("from ") + QFileInfo(rsfFile_).fileName() + QStringLiteral(" (the facility's for lines it lacks)");
-    if (rsfMode_ == 2) return estimate_.isEmpty() ? QStringLiteral("this facility's; no estimate from these files")
-                                                  : QStringLiteral("estimated from these files (the facility's for lines without an estimate)");
-    return QStringLiteral("this facility's spectrometer");
+    if (rsfMode_ == 1) return QStringLiteral("from ") + QFileInfo(rsfFile_).fileName() + QStringLiteral(" (the instrument's for lines it lacks)");
+    if (rsfMode_ == 2) return estimate_.isEmpty() ? QStringLiteral("this instrument's; no estimate from these files")
+                                                  : QStringLiteral("estimated from these files (the instrument's for lines without an estimate)");
+    return QStringLiteral("one Kratos AXIS spectrometer");
 }
 
 void MainWindow::applyRsf() {
     fit_->factorsChanged();   // its at.% were made with the factors before
-    xps::rsf() = xps::facilityRsf();
+    xps::rsf() = xps::instrumentRsf();
     xps::rsfName() = rsfMode_ == 1 ? QFileInfo(rsfFile_).fileName() : rsfMode_ == 2 && !estimate_.isEmpty() ? QStringLiteral("from these files") : QStringLiteral("Kratos AXIS");
     if (rsfMode_ == 1)
         for (auto it = fileRsf_.cbegin(); it != fileRsf_.cend(); ++it) xps::rsf()[it.key()] = it.value();

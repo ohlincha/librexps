@@ -27,7 +27,7 @@ Each mode's own settings sit under its name (e.g. tolerance for "table vs areas"
   each with "What to do".
 
 ## Files
-- Opens the facility's .xlsx exports, Kratos text exports (one region per file, grouped by sample), summary
+- Opens the instrument's .xlsx exports, Kratos text exports (one region per file, grouped by sample), summary
   tables (.xlsx); more formats (VAMAS .vms) when data come in that form. Drag and drop.
 - File ▸ Save report… (PDF/text) and Copy result, as in LibreEchem/LibreCycler.
 

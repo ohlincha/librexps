@@ -390,7 +390,7 @@ void checkSample(Sample *s) {
         if (r.name == base(r.name)) fit[r.name] = comps;   // a repeated scan of a region is not a second region (ladder test)
         if (r.transMissing > 0 && r.hasFit())
             add(out, Finding::Warning, r.name, QStringLiteral("%1 points without a transmission value. Areas not corrected.").arg(r.transMissing),
-                QStringLiteral("Export again with the transmission column, or use the facility's areas."), QStringLiteral("At.% of this region wrong."), QStringLiteral("transmission"));
+                QStringLiteral("Export again with the transmission column, or use the instrument's areas."), QStringLiteral("At.% of this region wrong."), QStringLiteral("transmission"));
         if (!r.alignProblem.isEmpty())
         {
             if (r.alignProblem.startsWith(QLatin1String("offset taken")))

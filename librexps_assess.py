@@ -8,7 +8,7 @@ import librexps as x
 
 LEVELS = {"ok": "Can be reported", "check": "Check first", "no": "Do not report"}
 RANK = {"ok": 0, "change": 1, "check": 2, "no": 3}
-# the facility's own factors for lines the published library lacks (docs/rsf.md)
+# the instrument's own factors for lines the published library lacks (docs/rsf.md)
 # photoionisation cross-sections at 1487 eV (C 1s = 1): J. H. Scofield, J. Electron Spectrosc. Relat. Phenom. 8 (1976)
 # 129-137, Table 2, p1/2 + p3/2; and the binding energies (eV) used for the electrons' escape depth
 SIGMA = {"Mn": (4.74 + 9.17, 0.485 + 0.938, 641.0, 49.0), "Fe": (5.60 + 10.82, 0.569 + 1.10, 711.0, 55.0),
@@ -282,7 +282,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
             if el in x.ELEMENTS and re.match(r"[A-Z][a-z]?( traces\b| \d[spdf]\b| [KLM]{3}\b|$)", w.strip()):
                 labelled.setdefault(el, l.strip())
     # the rough amounts always from the same factors, so that the window and the report give the same value whatever the
-    # factors in use (P 2p differs between the published and the facility's table: 1.50 became "1" in one, "2" in the other)
+    # factors in use (P 2p differs between the published and the instrument's table: 1.50 became "1" in one, "2" in the other)
     rough = {**rsf, **x.PUBLISHED_RSF, **x.FACILITY}
     total, share, crowded = 0.0, 0.0, set()
     if sv:

@@ -142,7 +142,7 @@ Remote::Remote(MainWindow *w) : QObject(w), w_(w), f_(w->fit_) {
         if (t["ok"].toBool()) QApplication::clipboard()->setText(t["text"].toString());
         return t["ok"].toBool() ? ok() : t;
     });
-    add("factors", "[facility | file FILE.csv | estimate | save FILE.csv [--replace]]", "Sensitivity factors: list, choose, estimate from the open files, save the estimate", "factors file rsf.csv", [this](QStringList a) {
+    add("factors", "[instrument | file FILE.csv | estimate | save FILE.csv [--replace]]", "Sensitivity factors: list, choose, estimate from the open files, save the estimate", "factors file rsf.csv", [this](QStringList a) {
         const QString what = a.isEmpty() ? QString() : a.takeFirst();
         const bool replace = a.removeAll(u("--replace"));
         const QString f = path(a.join(' '));
@@ -153,8 +153,8 @@ Remote::Remote(MainWindow *w) : QObject(w), w_(w), f_(w->fit_) {
         }
         if (!what.isEmpty()) {
             if (f_->running()) return no(u("A fit is running."), {"fit wait", "fit cancel"});
-            const int k = QStringList{"facility", "file", "estimate"}.indexOf(what);
-            if (k < 0) return no(u("Which factors?"), {"factors facility", "factors file FILE", "factors estimate"});
+            const int k = QStringList{"instrument", "file", "estimate"}.indexOf(what);
+            if (k < 0) return no(u("Which factors?"), {"factors instrument", "factors file FILE", "factors estimate"});
             if (k == 1 && f.isEmpty()) return no(u("Which file?"), {"factors file FILE"});
             if (k == 2 && w_->estimate_.isEmpty()) return no(u("No factors can be estimated from the files open."));
             QString why;

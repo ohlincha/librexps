@@ -7,5 +7,5 @@ Exec=LibreXPS %F
 Icon=io.github.ohlincha.librexps
 Terminal=false
 Categories=Science;Chemistry;
-Keywords=XPS;photoelectron;peak fit;sensitivity factor;battery;
+Keywords=XPS;photoelectron;peak fit;sensitivity factor;
 StartupWMClass=LibreXPS

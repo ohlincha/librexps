@@ -259,8 +259,8 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
     A.sample = smp.name;
     QVector<Mark> marks;
     QMap<S, TotalRow> rows;
-    QMap<S, double> factors = rsf();   // the factors in use; the facility's own for lines they lack
-    for (auto it = facilityRsf().cbegin(); it != facilityRsf().cend(); ++it) if (!factors.contains(it.key())) factors[it.key()] = it.value();
+    QMap<S, double> factors = rsf();   // the factors in use; the instrument's own for lines they lack
+    for (auto it = instrumentRsf().cbegin(); it != instrumentRsf().cend(); ++it) if (!factors.contains(it.key())) factors[it.key()] = it.value();
     auto mark = [&](const S &place, Level level, const S &line, const S &text, const S &details, const S &topic) -> Mark & {
         Mark m;
         m.place = place, m.level = level, m.line = line, m.text = text, m.details = details, m.topic = topic;
@@ -329,9 +329,9 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
             if (elements().contains(el) && labelRx.match(w).hasMatch() && !labelled.contains(el)) labelled[el] = l.trimmed();
         }
     // the rough amounts always from the same factors, so that the window and the report give the same value whatever the
-    // factors in use (P 2p differs between the published and the facility's table: 1.50 became "1" in one, "2" in the other)
+    // factors in use (P 2p differs between the published and the instrument's table: 1.50 became "1" in one, "2" in the other)
     QMap<S, double> rough = factors;
-    for (auto it = facilityRsf().cbegin(); it != facilityRsf().cend(); ++it) rough[it.key()] = it.value();
+    for (auto it = instrumentRsf().cbegin(); it != instrumentRsf().cend(); ++it) rough[it.key()] = it.value();
     double total = 0, share = 0, room = 0;
     QSet<S> crowded;
     if (sv) {

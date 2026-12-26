@@ -1,6 +1,6 @@
 #pragma once
 // A minimal .xlsx reader: sheet names and cell values (numbers as double, text as QString), enough for the XPS
-// facility's exports and summary tables. No formulas are evaluated (cached values are read).
+// instrument's exports and summary tables. No formulas are evaluated (cached values are read).
 #include <QString>
 #include <QVariant>
 #include <QVector>

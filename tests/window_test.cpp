@@ -825,12 +825,12 @@ static int driven(const QString &dir, const QString &cli) {
     fitted({"peak", "move", "1", QString::number((lo + hi) / 2 + 0.3)}), fitted({"peak", "set", "1", "area", "fixed"});
     QFile csv(tmp.filePath("own.csv"));
     must(csv.open(QIODevice::WriteOnly) && csv.write("line,rsf\nC 1s,0.3\n") > 0, "a file of factors"), csv.close();
-    must(say({"factors", "file", "own.csv"})["factors"].toObject()["C 1s"].toDouble() == 0.3, "factors from a file"), say({"fit", "wait", "90"}), say({"factors", "facility"}), say({"fit", "wait", "90"});
+    must(say({"factors", "file", "own.csv"})["factors"].toObject()["C 1s"].toDouble() == 0.3, "factors from a file"), say({"fit", "wait", "90"}), say({"factors", "instrument"}), say({"fit", "wait", "90"});
     say({"fit", "start"}), say({"fit", "cancel"});
     say({"save", "f.json"}), must(say({"save", "f.json"}, false)["choices"].toArray().size() == 1, "an existing file is a question"), say({"save", "f.json", "--replace"}), say({"export", "t.txt"}), say({"copy", "table"}), say({"picture", "w.png"});
     must(!QImage(tmp.filePath("w.png")).isNull() && QFileInfo(tmp.filePath("t.txt")).size() > 50, "files written where the client stands");
     for (const char *p : {"Species", "Compare samples", "Quantify", "Estimate sensitivity factors", "Check fits"}) say({"page", p}), say({"answers"});
-    say({"check"}), say({"save", "r.txt"}), say({"copy", "report"}), say({"factors"}), say({"factors", "facility"}), say({"details"}), say({"help", "species"}), say({"theme", "light"}), say({"theme", "dark"}), say({"points", "on"}), say({"points", "off"}), say({"sample", say({"state"})["sample"].toString()});
+    say({"check"}), say({"save", "r.txt"}), say({"copy", "report"}), say({"factors"}), say({"factors", "instrument"}), say({"details"}), say({"help", "species"}), say({"theme", "light"}), say({"theme", "dark"}), say({"points", "on"}), say({"points", "off"}), say({"sample", say({"state"})["sample"].toString()});
     QLocalSocket raw;   // what is no command does not disturb the window
     raw.connectToServer(Remote::socketName()), raw.write("no json\n"), raw.flush();
     for (int i = 0; i < 100 && !raw.canReadLine(); ++i) QApplication::processEvents(QEventLoop::AllEvents, 20), raw.waitForReadyRead(10);

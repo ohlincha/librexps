@@ -116,8 +116,8 @@ The statistics on many spectra (`librexps-fittest study`, many minutes) run only
    Its area is expected from the 2p area: the middle of the range in rsf.md (Cu 0.098 to 0.197), half the range as 1σ, together with the uncertainty of the 2p area (10 % added when that fit misses the data, an assumption).
    Cu 3p: Voigt, mostly Lorentzian as in [11] (m = 0.7 is an assumption), 3/2 and 1/2 line 2.3 eV apart (metal: 75.1 and 77.3 eV [12]; other values up to 2.4 eV), area ratio 2:1, FWHM 1.8-4 eV.
    Two oxidation states give two such doublets, taken when clearly better. The others are one peak, Ni two (1.8 eV apart [12]). Their energy and width limits are assumptions around [12].
-   Areas relative to 2p are those of the checks (rsf.md): one table for both. The shape of Ni 3p differs: for the share of its tail under Al 2p or Li 1s the checks take the peak and the satellites of NMC (67.6 and 70.4 eV, rsf.md), the fit a doublet of free width.
-   On synthetic spectra of Li 1s this doublet gave the Li area within 2σ for a true metal doublet and for the shape in NMC (all of 187 and 46 fits with Ni 3p), with the satellites in the model a true doublet gave 290-380 cps·eV too much Li (mostly beyond 2σ).
+   Areas relative to 2p are those of the checks (rsf.md): one table for both. The shape of Ni 3p differs: for the share of its tail under Al 2p or Li 1s the checks take the peak and the satellites of a mixed Ni oxide (67.6 and 70.4 eV, rsf.md), the fit a doublet of free width.
+   On synthetic spectra of Li 1s this doublet gave the Li area within 2σ for a true metal doublet and for the shape in a mixed oxide (all of 187 and 46 fits with Ni 3p), with the satellites in the model a true doublet gave 290-380 cps·eV too much Li (mostly beyond 2σ).
    A weaker peak more than 1 eV above every compound of the line in the species library (without a C 1s reference: farther from the main peak than any two compounds are apart) is
    "not assigned" and not counted: the 3p model has no satellites or multiplets, and Al has no line there. The text says how much it would add.
    The 3p line alone is tried as well. When it describes the signal, no Li (or Al) is reported, with a limit: the largest area + 3σ of a peak 1.4 or 2.2 eV wide at any energy of the known compounds.
@@ -190,13 +190,13 @@ The statistics on many spectra (`librexps-fittest study`, many minutes) run only
    |---|---|---|---|---|
    | graphite and satellite | 100 % | +0.2 % | 3.5 % | 100 % |
    | the same with C-O, C=O, O-C=O | 100 % | −0.4 % | 2.7 % | 100 % |
-   | graphite and PVDF | 86 % | −1.5 % | 1.8 % | 72 % |
-   | carbon black (sp² peak 0.9-1.3 eV wide), little C-O and O-C=O | 97 % | +0.4 % | 4.2 % | 100 % |
+   | graphite and a fluoropolymer | 86 % | −1.5 % | 1.8 % | 72 % |
+   | fine sp² carbon (peak 0.9-1.3 eV wide), little C-O and O-C=O | 97 % | +0.4 % | 4.2 % | 100 % |
    | adventitious carbon, no sp² | 100 % | 0.0 % | 1.7 % | 0 % |
    | one symmetric peak | 100 % | 0.0 % | 0.6 % | 0 % |
 
    In these spectra α is drawn from 0.048 to 0.11, the range the program allows, so they do not test a line outside it; ξ from 5 to 15 eV (the program has 10), product or Voigt, m from 0 to 0.6.
-   Left: with PVDF the CF₂ peak (290.5 eV) covers the satellite. The CF₂ area then contains it and is within 2σ in 30 % only (11 % before); do not take F : CF₂ from such a fit. How strong the satellite is relative to the main peak would have to be known.
+   Left: with a fluoropolymer the CF₂ peak (290.5 eV) covers the satellite. The CF₂ area then contains it and is within 2σ in 30 % only (11 % before); do not take F : CF₂ from such a fit. How strong the satellite is relative to the main peak would have to be known.
    **Name and energy scale.** When the main (largest) C 1s peak has this tail, and no model without it or with uneven charging comes within 10 in BIC (20 when α stops at a limit), it is named graphite (sp²) whatever its energy, and the energies are compared with sp² C at 284.5 eV instead of C-C/C-H at 284.8 eV.
    A symmetric peak at 284.4 eV stays C-C/C-H on a scale 0.4 eV lower. When the data do not decide, the text says so and the scale is that of C-C/C-H. A peak wider than 2 eV and more than 4.5 eV above is named as the satellite, with CF₂ as the other possibility when F was measured.
 
@@ -235,7 +235,7 @@ A component whose area is below 3σ is "not detected": no name, and value + 3σ 
 When the smaller model describes the data, the additional peak "cannot be excluded" up to that limit; if this is over a fifth of a peak it overlaps with, the shares depend on it.
 An additional peak that is detected but at most a twentieth of the line, while the others stay the same within 5 % of the line, is not reported.
 A Cu 2p peak at 939 to 945 eV is a satellite. It counts as Cu and names no compound. Strong ones belong to Cu(II) (Biesinger 2017); Cu(I) oxide can have a weak one, so the table says "mostly Cu(II)" only when a main peak lies above 933.2 eV.
-For a peak of F 1s at the energy of PVDF the program looks for CF₂ in C 1s (290.1 to 291.0 eV): seen, not seen with a 3σ limit, or hidden under the graphite satellite.
+For a peak of F 1s at the energy of a fluoropolymer that the species file describes (docs/species.md) the program looks for CF₂ in C 1s (290.1 to 291.0 eV): seen, not seen with a 3σ limit, or hidden under the graphite satellite.
 The total of a line with no other element in its model (and its component, when there is only one) counts as seen, whatever its ±, when the area is ten times the noise summed over the range (ten is an assumption). Its ± can then be above a third from the background and the shape, and a range is given instead of an upper limit.
 Of two components that cannot be separated, one below 3σ is "not detected" when the other is above; when neither is, only their sum is given.
 
@@ -249,10 +249,10 @@ A line that takes its area from this one (Cu 3p in Al 2p from Cu 2p) is fitted a
 That the other line has no peak there decides nothing: the additional peak may be a compound that the list does not have.
 
 A name leaves the list when another line of the sample excludes the compound (`evidence()`). The area its peak would have there is calculated from the formula and the sensitivity factors
-(no formula in the list: one atom for six, as P for F in LiPF₆), as if only a tenth of this component were the compound. That must be above the limit of the other line: 3σ of the counts within 1 eV of the energies of the compound, twice for the background (when nothing was found there: no lower than its own limit).
+(no formula in the list: one atom for six, as P for F in a PF₆ salt), as if only a tenth of this component were the compound. That must be above the limit of the other line: 3σ of the counts within 1 eV of the energies of the compound, twice for the background (when nothing was found there: no lower than its own limit).
 Nothing is excluded when the energies there were not measured, when another peak lies there or within half its width of there, when the fit there misses its data or is undecided, or without an energy reference. In doubt the name stays.
 
-Synthetic, F 1s at 687.1 eV and P 2p, LiPF₆ as a part of the F 1s component, 5 spectra each, how often LiPF₆ was excluded:
+Synthetic, F 1s at 687.1 eV and P 2p, a PF₆ salt as a part of the F 1s component, 5 spectra each, how often the salt was excluded:
 
 | F 1s (cps eV) | 0 % | 2 % | 5 % | 10 % | 25 % | 100 % |
 |---|---|---|---|---|---|---|

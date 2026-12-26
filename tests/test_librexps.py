@@ -1,4 +1,4 @@
-"""Synthetic tests for LibreXPS: generated Gaussian spectra written as the facility's .xlsx export, its text
+"""Synthetic tests for LibreXPS: generated Gaussian spectra written as the instrument's .xlsx export, its text
 export (one region per file) and an analyst summary table. No measured data.
 
     python3 -m unittest discover tests
@@ -93,7 +93,7 @@ def peak_row(e, c, h):
 
 
 def write_xlsx(path, regions):
-    """regions: {sheet: (be, spec, bg, comps)}; components include the background, as the facility writes them"""
+    """regions: {sheet: (be, spec, bg, comps)}; components include the background, as the instrument's software writes them"""
     wb = openpyxl.Workbook()
     wb.remove(wb.active)
     for name, (be, spec, bg, comps) in regions.items():
@@ -1513,7 +1513,7 @@ class Answers(Base):
         self.assertIn("fewer than 5", why["B 1s"])
         self.assertIn("N 1s (could not be read)", out.assessment["checked"])
 
-    def test_default_factors_are_the_facilitys(self):
+    def test_default_factors_are_the_instruments(self):
         self.assertEqual((x.RSF["Li 1s"], x.RSF["P 2p"], x.RSF["F 1s"]), (0.022, 0.454, 1.0))   # the same in the window and librexps-cli
 
     def test_too_many_components_named_without_a_ladder(self):
