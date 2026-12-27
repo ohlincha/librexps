@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1
+Faults of 0.3.0 found by a review; look again at the results concerned.
+- Corrected ranges with two overlaps at once (for example Fe 3p under Li 1s and Cu 3p under Al 2p): only the two extreme combinations were tried, so the true at.% could lie outside the range (Li 41 at.% against 31–35 in a calculated case). Now every combination counts; the ranges get wider.
+- A survey that ends inside an element's window no longer gives an upper limit for it (a 0.2 at.% limit for Na was possible with Na 1s outside the survey).
+- Upper limits from the survey now include the noise of the background ends; before, "3 sigma" was about 2.1 sigma, so limits were about 30 % too low.
+- A line with a scan of its own takes its noise from that scan only; a second fit of the same line in another scan made the uncertainty about half as large as it is.
+- Charging in other lines no longer switches off the check for a line of another element (K 2p in C 1s could be counted as carbon).
+- The Python engine no longer approves amounts; it says "Not decided here" and leaves the verdict to the program.
+
 ## 0.3.0
 - Species: when several compounds have the energy of a peak, the alternatives are named at that peak ("C–O or fluoropolymer CH2"); this no longer makes the whole spectrum "Check first". Only overlap with another element, unsettled charging, a fit that misses the data or a line not found does.
 - One statement and one interval for every amount on Fit, Check fits, the reports and the JSON ("Only a range: 20.3–25.9 at.%").
