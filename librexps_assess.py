@@ -286,6 +286,17 @@ def overlap_ends(at, terms, only=None):
     return out
 
 
+def overlap_shares(terms):
+    """each term's share of its line, [lowest, highest], with the other terms on that line anywhere within their ranges: lowest at
+    its own lowest share with the others at their highest, highest the other way round (together no more than the whole line)"""
+    out = []
+    for j, q in enumerate(terms):
+        lo = q[2][0] + sum(r[2][1] for i, r in enumerate(terms) if i != j and r[0] == q[0])
+        hi = q[2][1] + sum(r[2][0] for i, r in enumerate(terms) if i != j and r[0] == q[0])
+        out.append((q[2][0] / max(1.0, lo), q[2][1] / max(1.0, hi)))
+    return out
+
+
 def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
     marks, rows, rsf = [], {}, {**x.FACILITY, **x.RSF}
     order = {"Stop": 0, "Warning": 1, "Note": 2}
@@ -553,10 +564,6 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
 
     # the composition with the overlapping 3p lines taken out of Li 1s and Al 2p, at the two ends of the shares: each end adds to 100
     ends, counts = {}, [q for q in taken if q[5] and (at.get(q[6]) or 0.0) > 0 and not ni_open]
-    much = {q[6]: [sum(w[3][k] for w in counts if w[6] == q[6]) for k in (0, 1)] for q in counts}   # the shares of one line together
-
-    def part(q, k):
-        return q[3][k] / max(1.0, much[q[6]][k])   # no more than the whole line
     terms = [(l, main, q[3], t, w, times if areas.get(main, 0) > 0 else 1.0, areas.get(main, 0) > 0 or any(o.split()[0] == main.split()[0] for o in at))
              for q in counts for (_, _, main, _, t, _, l, w, times) in [q]]
 
@@ -959,7 +966,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
     # only (src/core/sigma.cpp, decideAmounts): what passed every check here is not approved, it is left to the program
     final = checks["amounts"] if amounts[0] != "ok" else {"level": "check", "text": UNDECIDED, "todo": ""}
     return {"sample": sample, "checks": checks, "amounts": final, "species": checks["species"],
-            "explained": explained, "checked": checked, "notes": notes, "marks": marks, "corrected_for": [{"line": q[1], "shares": [part(q, 0), part(q, 1)], "times": q[4], "whole": q[7]} for q in counts] if ends else [],
+            "explained": explained, "checked": checked, "notes": notes, "marks": marks, "corrected_for": [{"line": q[1], "shares": list(sh), "times": q[4], "whole": q[7]} for q, sh in zip(counts, overlap_shares(terms))] if ends else [],
             "corrected": ends, "totals": [{k: r[k] for k in ("line", "at", "table", "level", "text", "details", "topic", "at_alone", "counted_from") if k in r} for r in total_rows]}
 
 

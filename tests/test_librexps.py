@@ -2049,3 +2049,18 @@ class Review032(Base):
         self.inside({"Al 2p": 40.0, "Li 1s": 30.0, "O 1s": 30.0},
                     [("Al 2p", "Cu 2p", (0.1, 0.6), (1, 1), 1.0, 1.0, True), ("Al 2p", "Ni 2p", (0.2, 0.7), (3, 3), 1.0, 1.0, False),
                      ("Al 2p", "Mg 2p", (0.1, 0.5), (0.5, 0.5), 1.0, 1.0, False), ("Li 1s", "Fe 2p", (0.3, 0.9), (2, 2), 1.0, 1.0, False)])
+
+    def test_2_reported_shares(self):   # 0.3.1: 20-80 % beside 20-80 % gave 20-50 %; 40-50 % beside 20-150 % gave 40-25 %
+        a = xa.overlap_shares([("Al 2p", "Cu 2p", (0.2, 0.8)), ("Al 2p", "Ni 2p", (0.2, 0.8))])
+        self.assertAlmostEqual(a[0][0], 0.2)
+        self.assertAlmostEqual(a[0][1], 0.8)
+        b3 = [("Al 2p", "Cu 2p", (0.4, 0.5)), ("Al 2p", "Ni 2p", (0.2, 1.5)), ("Li 1s", "Fe 2p", (0.3, 0.6))]
+        b = xa.overlap_shares(b3)
+        for got, want in zip(b, [(0.4 / 1.9, 0.5), (0.2, 1.5 / 1.9), (0.3, 0.6)]):
+            self.assertAlmostEqual(got[0], want[0])
+            self.assertAlmostEqual(got[1], want[1])
+        rnd = random.Random(33)
+        for _ in range(3000):
+            v = [q[2][0] + (q[2][1] - q[2][0]) * rnd.random() for q in b3]
+            for i, p in enumerate([v[0] / max(1.0, v[0] + v[1]), v[1] / max(1.0, v[0] + v[1]), v[2] / max(1.0, v[2])]):
+                self.assertTrue(b[i][0] - 1e-12 <= p <= b[i][1] + 1e-12)

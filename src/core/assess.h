@@ -71,6 +71,8 @@ struct OverlapTerm { QString line, main; double s[2], t[2], whole = 1, times = 1
 // the corrected composition, lowest and highest of each line over every combination of the ends of independent overlaps
 // and where the shares of one line add to 1 (each term's share and signal per atom stay together); only: this line alone corrected
 QMap<QString, QPair<double, double>> overlapEnds(const QMap<QString, double> &at, const QVector<OverlapTerm> &terms, const QString &only = {});
+// each term's share of its line, lowest and highest, with the other terms on that line anywhere within their ranges
+QVector<QPair<double, double>> overlapShares(const QVector<OverlapTerm> &terms);
 // a window of a survey (BE, counts): the area above its background and that area's standard deviation, the noise of the
 // background's ends included; (0, 0) when the survey does not cover the whole window
 QPair<double, double> surveyArea(const QVector<QPair<double, double>> &points, double lo, double hi);

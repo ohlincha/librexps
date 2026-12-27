@@ -594,9 +594,6 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
     // the composition with the overlapping 3p lines taken out of Li 1s and Al 2p, at the two ends of the shares: each end adds to 100
     QMap<S, QPair<double, double>> ends;
     taken.removeIf([&](const Taken &q) { return niOpen || !q.counts || !(at.value(q.line) > 0); });
-    QMap<S, QPair<double, double>> much;   // the shares of one line together: no more than the whole line
-    for (const Taken &q : taken) much[q.line].first += q.s[0], much[q.line].second += q.s[1];
-    auto part = [&](const Taken &q, int k) { return q.s[k] / std::max(1.0, k ? much[q.line].second : much[q.line].first); };
     QVector<OverlapTerm> terms;
     for (const Taken &q : taken) {
         bool there = areas.value(q.main) > 0;   // or counted from another of its lines
@@ -606,7 +603,11 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
     auto compose = [&](const S &only) { return overlapEnds(at, terms, only); };
     if (!taken.isEmpty()) ends = compose(S());
     A.corrected = ends;
-    for (const Taken &q : taken) A.correctedFor << Assessment::Overlap{q.other, part(q, 0), part(q, 1), q.t[0], q.t[1], q.whole};
+    const auto shares = overlapShares(terms);
+    for (int i = 0; i < taken.size(); ++i) {
+        const Taken &q = taken[i];
+        A.correctedFor << Assessment::Overlap{q.other, shares[i].first, shares[i].second, q.t[0], q.t[1], q.whole};
+    }
     for (const S &line : {S("Al 2p"), S("Mn 2p")}) {
         QStringList others;
         for (const Taken &q : taken) if (q.line == line) others << q.other;
@@ -1378,6 +1379,18 @@ QMap<QString, QPair<double, double>> overlapEnds(const QMap<QString, double> &at
             s2[j] = rest;
             for (double tj : {terms[j].t[0], terms[j].t[1]}) t2[j] = tj, eval(s2, t2);
         }
+    }
+    return out;
+}
+
+QVector<QPair<double, double>> overlapShares(const QVector<OverlapTerm> &terms) {
+    // a term's share of its line is lowest at its own lowest share with the others on the line at their highest, and highest
+    // the other way round: the shares of one line together are no more than the whole line
+    QVector<QPair<double, double>> out;
+    for (int j = 0; j < terms.size(); ++j) {
+        double lo = terms[j].s[0], hi = terms[j].s[1];
+        for (int i = 0; i < terms.size(); ++i) if (i != j && terms[i].line == terms[j].line) lo += terms[i].s[1], hi += terms[i].s[0];
+        out << qMakePair(terms[j].s[0] / std::max(1.0, lo), terms[j].s[1] / std::max(1.0, hi));
     }
     return out;
 }

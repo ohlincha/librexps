@@ -422,6 +422,26 @@ static void review2() {
         }
         check(inside, "review 1 (0.3.1): any shares within the ranges lie within the corrected ranges");
     }
+    // 2: the share of each overlap as reported: two on one line, 20-80 % each, gave 20-50 %; 40-50 % beside 20-150 % gave 40-25 %
+    const QVector<OverlapTerm> a2{{"Al 2p", "Cu 2p", {0.2, 0.8}, {1, 1}, 1, 1, true}, {"Al 2p", "Ni 2p", {0.2, 0.8}, {1, 1}, 1, 1, true}},
+        b2{{"Al 2p", "Cu 2p", {0.4, 0.5}, {1, 1}, 1, 1, true}, {"Al 2p", "Ni 2p", {0.2, 1.5}, {1, 1}, 1, 1, true}, {"Li 1s", "Fe 2p", {0.3, 0.6}, {1, 1}, 1, 1, true}};
+    const auto sa = overlapShares(a2), sb = overlapShares(b2);
+    check(std::abs(sa[0].first - 0.2) < 1e-12 && std::abs(sa[0].second - 0.8) < 1e-12, "review 2 (0.3.1): 20-80 % beside 20-80 %");
+    check(std::abs(sb[0].first - 0.4 / 1.9) < 1e-12 && std::abs(sb[0].second - 0.5) < 1e-12, "review 2 (0.3.1): 40-50 % beside 20-150 %");
+    check(std::abs(sb[1].first - 0.2) < 1e-12 && std::abs(sb[1].second - 1.5 / 1.9) < 1e-12 && sb[2].first == 0.3 && sb[2].second == 0.6, "review 2 (0.3.1): the others");
+    std::mt19937 g2(33);
+    std::uniform_real_distribution<double> u2(0, 1);
+    bool within = true;
+    for (int k = 0; k < 3000; ++k) {
+        double v[3], al = 0;
+        for (int i = 0; i < 3; ++i) v[i] = b2[i].s[0] + (b2[i].s[1] - b2[i].s[0]) * u2(g2);
+        al = v[0] + v[1];
+        for (int i = 0; i < 3; ++i) {
+            const double p = v[i] / std::max(1.0, i < 2 ? al : v[2]);
+            within &= sb[i].first - 1e-12 <= p && p <= sb[i].second + 1e-12;
+        }
+    }
+    check(within, "review 2 (0.3.1): any shares within the ranges lie within the reported ones");
 }
 
 int main(int argc, char **argv) {
