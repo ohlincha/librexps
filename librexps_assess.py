@@ -237,6 +237,38 @@ def line_ranks(regions, fit, out, labels, survey):
     return {r["line"]: {"no": 2, "check": 1}.get(r["level"], 0) for r in assess("", regions, fit1, fit, plain, labels, survey, None)["totals"]}
 
 
+def overlap_ends(at, terms, only=None):
+    """the corrected composition, [lowest, highest] of each line over every combination of the ends of independent overlaps
+    (each term's share and signal per atom stay together; the at.% is monotonic in each share, so the extremes lie at the corners).
+    terms: (line, main, shares[2], signal per atom[2], whole, times, acquired); only: this line alone corrected"""
+    use = [q for q in terms if not only or q[0] == only]
+    n = min(len(use), 16)
+    out = {}
+    for mask in range(1 << n):
+        k = [(mask >> min(j, n - 1)) & 1 if n else 0 for j in range(len(use))]
+        comp = {l: v for l, v in at.items() if v is not None and math.isfinite(v)}
+        much = {}
+        for q, e in zip(use, k):
+            much[q[0]] = much.get(q[0], 0.0) + q[2][e]
+        part = [q[2][e] / max(1.0, much[q[0]]) for q, e in zip(use, k)]
+        total = {}
+        for q, p in zip(use, part):
+            total[q[0]] = total.get(q[0], 0.0) + p
+        for q, e, p in zip(use, k, part):
+            l, main, _, t, w, times, acquired = q
+            comp[l] = at[l] * w * (1 - total[l])
+            if not acquired:   # not acquired: its atoms, from the share and the signal per atom
+                comp[main] = p * at[l] * w / t[e]
+            elif times > 1:   # one peak of the doublet: all of Ni
+                comp[main] = at[main] * times
+        whole = sum(comp.values())
+        for l, v in comp.items():
+            v = 100 * v / whole if whole > 0 else 0.0
+            o = out.setdefault(l, [v, v])
+            o[0], o[1] = min(o[0], v), max(o[1], v)
+    return out
+
+
 def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
     marks, rows, rsf = [], {}, {**x.FACILITY, **x.RSF}
     order = {"Stop": 0, "Warning": 1, "Note": 2}
@@ -508,23 +540,11 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
 
     def part(q, k):
         return q[3][k] / max(1.0, much[q[6]][k])   # no more than the whole line
-    def compose(only=None):   # only: this line alone corrected
-        out = {}
-        for k in (0, 1):
-            comp = {l: v for l, v in at.items() if v is not None}
-            for q in counts:
-                _, _, main, _, t, _, l, w, times = q
-                if only and l != only:
-                    continue
-                comp[l] = at[l] * w * (1 - sum(part(o, k) for o in counts if o[6] == l))
-                if not areas.get(main, 0) > 0 and not any(o.split()[0] == main.split()[0] for o in at):   # not acquired: its atoms, from the share and the signal per atom
-                    comp[main] = part(q, k) * at[l] * w / t[k]
-                elif times > 1:   # one peak of the doublet: all of Ni
-                    comp[main] = at[main] * times
-            whole = sum(comp.values())
-            for l, v in comp.items():
-                out.setdefault(l, []).append(100 * v / whole if whole > 0 else 0.0)
-        return out
+    terms = [(l, main, q[3], t, w, times if areas.get(main, 0) > 0 else 1.0, areas.get(main, 0) > 0 or any(o.split()[0] == main.split()[0] for o in at))
+             for q in counts for (_, _, main, _, t, _, l, w, times) in [q]]
+
+    def compose(only=None):
+        return overlap_ends(at, terms, only)
     if counts:
         ends = compose()
     for line in ("Al 2p", "Mn 2p"):

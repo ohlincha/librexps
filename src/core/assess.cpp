@@ -569,26 +569,13 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
     QMap<S, QPair<double, double>> much;   // the shares of one line together: no more than the whole line
     for (const Taken &q : taken) much[q.line].first += q.s[0], much[q.line].second += q.s[1];
     auto part = [&](const Taken &q, int k) { return q.s[k] / std::max(1.0, k ? much[q.line].second : much[q.line].first); };
-    auto compose = [&](const S &only) {   // only: this line alone corrected
-        QMap<S, QPair<double, double>> out;
-        for (int k = 0; k < 2; ++k) {
-            double whole = 0;
-            QMap<S, double> comp, sum;
-            for (auto it = at.cbegin(); it != at.cend(); ++it) if (std::isfinite(it.value())) comp[it.key()] = it.value();
-            for (const Taken &q : taken) sum[q.line] += part(q, k);
-            for (const Taken &q : taken) {
-                if (!only.isEmpty() && q.line != only) continue;
-                comp[q.line] = at[q.line] * q.whole * (1 - sum[q.line]);
-                bool there = areas.value(q.main) > 0;   // or counted from another of its lines
-                for (auto it = at.cbegin(); it != at.cend(); ++it) there |= el0(it.key()) == q.el;
-                if (!there) comp[q.main] = part(q, k) * at[q.line] * q.whole / q.t[k];   // not acquired: its atoms, from the share and the signal per atom
-                else if (areas.value(q.main) > 0 && q.times > 1) comp[q.main] = at[q.main] * q.times;   // one peak of the doublet: all of Ni
-            }
-            for (double v : comp) whole += v;
-            for (auto it = comp.cbegin(); it != comp.cend(); ++it) (k ? out[it.key()].second : out[it.key()].first) = whole > 0 ? 100 * it.value() / whole : 0;
-        }
-        return out;
-    };
+    QVector<OverlapTerm> terms;
+    for (const Taken &q : taken) {
+        bool there = areas.value(q.main) > 0;   // or counted from another of its lines
+        for (auto it = at.cbegin(); it != at.cend(); ++it) there |= el0(it.key()) == q.el;
+        terms << OverlapTerm{q.line, q.main, {q.s[0], q.s[1]}, {q.t[0], q.t[1]}, q.whole, areas.value(q.main) > 0 ? q.times : 1, there};
+    }
+    auto compose = [&](const S &only) { return overlapEnds(at, terms, only); };
     if (!taken.isEmpty()) ends = compose(S());
     A.corrected = ends;
     for (const Taken &q : taken) A.correctedFor << Assessment::Overlap{q.other, part(q, 0), part(q, 1), q.t[0], q.t[1], q.whole};
@@ -1311,6 +1298,39 @@ static void addNames(Assessment *a, const Sample &s) {
     if (a->species.level == Level::Ok) a->species = {Level::Check, first.join(' '), all[0].todo};
     else if (!first.isEmpty()) a->species.text += " " + first.join(' ');
     if (a->species.todo.isEmpty()) a->species.todo = all[0].todo;
+}
+
+QMap<QString, QPair<double, double>> overlapEnds(const QMap<QString, double> &at, const QVector<OverlapTerm> &terms, const QString &only) {
+    // the overlaps are independent: one may be at its lowest share while another is at its highest, so every combination of
+    // the ends is evaluated (the at.% is monotonic in each share, so the extremes lie at these corners)
+    QVector<int> use;
+    for (int i = 0; i < terms.size(); ++i) if (only.isEmpty() || terms[i].line == only) use << i;
+    const int n = std::min<int>(int(use.size()), 16);
+    QMap<QString, QPair<double, double>> out;
+    for (int mask = 0; mask < (1 << n); ++mask) {
+        QVector<int> k(terms.size(), 0);
+        for (int j = 0; j < use.size(); ++j) k[use[j]] = (mask >> std::min(j, n - 1)) & 1;
+        QMap<QString, double> comp, much, sum;
+        for (auto it = at.cbegin(); it != at.cend(); ++it) if (std::isfinite(it.value())) comp[it.key()] = it.value();
+        for (int i : use) much[terms[i].line] += terms[i].s[k[i]];
+        auto part = [&](int i) { return terms[i].s[k[i]] / std::max(1.0, much[terms[i].line]); };   // no more than the whole line
+        for (int i : use) sum[terms[i].line] += part(i);
+        for (int i : use) {
+            const OverlapTerm &q = terms[i];
+            comp[q.line] = at[q.line] * q.whole * (1 - sum[q.line]);
+            if (!q.acquired) comp[q.main] = part(i) * at[q.line] * q.whole / q.t[k[i]];   // not acquired: its atoms, from the share and the signal per atom
+            else if (q.times > 1) comp[q.main] = at[q.main] * q.times;   // one peak of the doublet: all of Ni
+        }
+        double whole = 0;
+        for (double v : comp) whole += v;
+        for (auto it = comp.cbegin(); it != comp.cend(); ++it) {
+            const double v = whole > 0 ? 100 * it.value() / whole : 0;
+            auto o = out.find(it.key());
+            if (o == out.end()) out.insert(it.key(), qMakePair(v, v));
+            else o->first = std::min(o->first, v), o->second = std::max(o->second, v);
+        }
+    }
+    return out;
 }
 
 Assessment assess(const Sample &s, const TableMatch &table) {

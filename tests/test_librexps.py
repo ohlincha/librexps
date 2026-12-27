@@ -1149,6 +1149,11 @@ class TwoLines(Base):
         self.assertNotIn(", expected ", self.found)
 
 
+def corner(a, line, k):
+    """one overlap: the composition at the low (k=0) or high end of its share, from the ranges (the line falls as the share rises)"""
+    return {l: v[1 - k] if l == line else v[k] for l, v in a["corrected"].items()}
+
+
 class Answers(Base):
     """the two answers, what to do, and the marks at their place (librexps_assess.py, src/core/assess.cpp)"""
     # C 1s, O 1s, F 1s for the survey: heights that go with the regions below
@@ -1277,7 +1282,7 @@ class Answers(Base):
         r0 = 1.669 / 16.42
         self.assertEqual(q["line"], "Fe 3p")
         for k, r in enumerate((r0, r0 * (1431.6 / 775.6) ** 0.75)):
-            end = {l: v[k] for l, v in a["corrected"].items()}
+            end = corner(a, "Li 1s", k)
             self.assertAlmostEqual(sum(end.values()), 100, 6)
             self.assertAlmostEqual(q["times"][k], r * x.RSF["Fe 2p"] / x.RSF["Li 1s"], 6)
             li = self.row(a, "Li 1s")["at"]
@@ -1320,7 +1325,7 @@ class Answers(Base):
         share = [r * 6000 * 2.0 * 1.5 / (2000 * 1.6 * q["whole"]) for r in (r0, r0 * (1411.6 / 553.6) ** 0.75)]
         self.assertEqual([round(10 * v) for v in q["shares"]], [math.floor(10 * share[0]), math.ceil(10 * share[1])])
         for k in (0, 1):
-            end = {l: v[k] for l, v in a["corrected"].items()}
+            end = corner(a, "Al 2p", k)
             self.assertAlmostEqual(sum(end.values()), 100, 6)
             self.assertAlmostEqual(end["Al 2p"] / end["Cu 2p"] * self.row(a, "Cu 2p")["at"] / al, q["whole"] * (1 - q["shares"][k]), 6)
         lo, hi = sorted(a["corrected"]["Al 2p"])
@@ -1355,8 +1360,9 @@ class Answers(Base):
         fe = {"Li 1s": spectrum(48, 62, {"Li 1s A": (55.5, 1.5, 3000)}), "Fe 2p": spectrum(700, 735, {"Fe 2p 3/2": (711.0, 3, 2000), "Fe 2p 1/2": (724.1, 3, 1000)})}
         a = self.ask({**self.al_cu(6000, tail=1000), **fe}, survey(self.COMMON))
         self.assertEqual([q["line"] for q in a["corrected_for"]], ["Fe 3p", "Cu 3p"])
-        for k in (0, 1):
-            self.assertAlmostEqual(sum(v[k] for v in a["corrected"].values()), 100, 6)
+        for k in (0, 1):   # two independent overlaps: the ranges hold the compositions with both shares low and both high
+            self.assertLessEqual(sum(v[0] for v in a["corrected"].values()), 100 + 1e-6)
+            self.assertGreaterEqual(sum(v[1] for v in a["corrected"].values()), 100 - 1e-6)
         al, q = self.row(a, "Al 2p")["at"], a["corrected_for"][1]
         lo, hi = sorted(100 * v / (100 - al + v) for v in (al * q["whole"] * (1 - t) for t in q["shares"]))
         self.assertIn(f"Al is about {lo:.1f}–{hi:.1f} at.%" if hi < 9.95 else f"Al is about {lo:.0f}–{hi:.0f} at.%", self.marks(a, "band", "Al 2p")[0]["basis"])
@@ -1424,7 +1430,7 @@ class Answers(Base):
         true = sum(w * h for _, w, h in self.LMM.values()) / whole
         self.assertTrue(q["shares"][0] <= true <= q["shares"][1], (q, true))
         for k in (0, 1):
-            self.assertAlmostEqual(sum(v[k] for v in a["corrected"].values()), 100, 6)
+            self.assertAlmostEqual(sum(corner(a, "Mn 2p", k).values()), 100, 6)
 
     def test_ni_lmm_only_when_it_can_matter(self):
         for name, reg in (("no Ni", self.mixed(ni=0)), ("no Mn", self.mixed(mn=False)), ("in the fit", self.mixed(comp=True)), ("trace", self.mixed(ni=0.02))):
@@ -1448,7 +1454,7 @@ class Answers(Base):
         self.assertEqual(self.marks(whole, "band")[0]["share"], self.marks(half, "band")[0]["share"])
         self.assertIn("one peak of the doublet", self.marks(half, "band")[0]["basis"])
         for k in (0, 1):   # the completed Ni counts in the corrected composition
-            self.assertAlmostEqual(*(q["corrected"]["Mn 2p"][k] / q["corrected"]["Ni 2p"][k] for q in (whole, half)), delta=0.01)
+            self.assertAlmostEqual(*(corner(q, "Mn 2p", k)["Mn 2p"] / corner(q, "Mn 2p", k)["Ni 2p"] for q in (whole, half)), delta=0.01)
 
     def test_ni_only_in_the_survey(self):
         peaks = self.PLAIN + [(642.2, 4, 2000), (653.9, 4, 1000), (642.0, 10, 1500), (854.9, 4, 3000), (861.2, 5, 1200), (872.5, 4, 1500)]
@@ -1977,3 +1983,18 @@ for _n in [n for n in dir(Window) if n.startswith("test_") and n != "test_window
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Review031(unittest.TestCase):
+    """the faults a review of 0.3.0 found, with its numbers"""
+
+    def test_1_independent_overlaps(self):   # 0.3.0: Li 30.8-35.0, Al 30.8-40.0; the true 41.14 and 27.22 lay outside
+        at = {"Li 1s": 40, "Al 2p": 40, "Cu 2p": 15, "Fe 2p": 1, "O 1s": 4}
+        terms = [("Li 1s", "Fe 2p", (0.3, 0.6), (1, 1), 1.0, 1.0, True), ("Al 2p", "Cu 2p", (0.2, 0.6), (1, 1), 1.0, 1.0, True)]
+        e = xa.overlap_ends(at, terms)
+        self.assertTrue(e["Li 1s"][0] <= 41.14 <= e["Li 1s"][1] and e["Al 2p"][0] <= 27.22 <= e["Al 2p"][1], e)
+        self.assertAlmostEqual(e["Li 1s"][1], 43.75)
+        self.assertAlmostEqual(e["Al 2p"][0], 25.0)
+        alone = xa.overlap_ends(at, terms, "Al 2p")["Al 2p"]
+        self.assertAlmostEqual(alone[0], 1600 / 76)
+        self.assertAlmostEqual(alone[1], 3200 / 92)

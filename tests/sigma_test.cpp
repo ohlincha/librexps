@@ -330,6 +330,19 @@ static void agree() {
     std::printf("%d combinations\n", n);
 }
 
+// the faults a review of 0.3.0 found, with its numbers
+static void review() {
+    // 1: Fe 3p under Li 1s (30-60 %) and Cu 3p under Al 2p (20-60 %), both main lines measured: the true composition with
+    // 35 % and 57 % (Li 41.14, Al 27.22 at.%) must lie inside the corrected ranges; 0.3.0 gave Li 30.8-35.0 and Al 30.8-40.0
+    const QMap<QString, double> at{{"Li 1s", 40}, {"Al 2p", 40}, {"Cu 2p", 15}, {"Fe 2p", 1}, {"O 1s", 4}};
+    const QVector<OverlapTerm> terms{{"Li 1s", "Fe 2p", {0.3, 0.6}, {1, 1}, 1, 1, true}, {"Al 2p", "Cu 2p", {0.2, 0.6}, {1, 1}, 1, 1, true}};
+    const auto e = overlapEnds(at, terms);
+    check(e["Li 1s"].first <= 41.14 && 41.14 <= e["Li 1s"].second && e["Al 2p"].first <= 27.22 && 27.22 <= e["Al 2p"].second, "review 1: independent overlaps, every combination");
+    check(std::abs(e["Li 1s"].second - 43.75) < 1e-9 && std::abs(e["Al 2p"].first - 25) < 1e-9, "review 1: the corners");
+    const auto alone = overlapEnds(at, terms, "Al 2p");
+    check(std::abs(alone["Al 2p"].first - 100 * 16 / 76.0) < 1e-9 && std::abs(alone["Al 2p"].second - 100 * 32 / 92.0) < 1e-9, "review 1: one line alone");
+}
+
 int main(int argc, char **argv) {
     Shapes = qEnvironmentVariableIsSet("SHAPES");   // Gauss-Lorentz peaks, half of the Al 2p lines metal ones with a tail
     if (argc > 2 && !std::strcmp(argv[1], "study")) return study(std::atoi(argv[2]), argc > 3 ? std::atoi(argv[3]) : 1, argc > 4 && !std::strcmp(argv[4], "fit"), !std::strcmp(argv[argc - 1], "each"));
@@ -407,6 +420,7 @@ int main(int argc, char **argv) {
     rsf() = factors;
     faults();
     agree();
+    review();
     std::mt19937 g(6);
     Case c = make(g, false);
     const Assessment a = assess(c.s);

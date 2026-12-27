@@ -64,6 +64,13 @@ struct Assessment {
     QString sigmaText;               // what ± contains, two short sentences
 };
 
+// one overlap correction: the share of the line's signal that is another element's 3p line, at its two ends (s), the 3p signal
+// per atom relative to the line's (t), the line's whole signal relative to the fitted; acquired: that element is counted from
+// its own line; times > 1: one peak of its doublet was fitted
+struct OverlapTerm { QString line, main; double s[2], t[2], whole = 1, times = 1; bool acquired = true; };
+// the corrected composition, lowest and highest of each line over every combination of the ends of independent overlaps
+// (each term's share and signal per atom stay together); only: this line alone corrected
+QMap<QString, QPair<double, double>> overlapEnds(const QMap<QString, double> &at, const QVector<OverlapTerm> &terms, const QString &only = {});
 void decideAmounts(Assessment *a, const QMap<QString, Region::Said> &said = {});   // which amounts can be reported, which only as a ratio, range or limit; the headline says the same
 bool fitAbove(const Region &r);   // a misfit that no missing signal explains
 Assessment assess(const Sample &s, const TableMatch &table = TableMatch());   // after checkSample and applyTables
