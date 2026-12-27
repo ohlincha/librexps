@@ -62,7 +62,14 @@ if CLI:
         if isinstance(a, dict) and isinstance(b, dict):
             # the uncertainties are calculated in C++ only (tests/sigma_test.cpp)
             # so are the corrected ranges, the limits and what is said about polymers (class Chemist)
-            if "checks" in b and "checks" not in a:   # the answers before the uncertainties: these are the same in both
+            if "checks" in b and "checks" in a:   # the answers before the uncertainties: these are the same in both
+                _same(a["checks"], b["checks"], f"{where}/checks")
+                # the final answer: Python approves nothing that needs the uncertainties; a fault it found stands in both
+                fa, fb = a["amounts"], b["amounts"]
+                if fa["level"] == "ok" or (fa["text"] == xa.UNDECIDED) != (a["checks"]["amounts"]["level"] == "ok") or fa["text"] != xa.UNDECIDED and fb["level"] == "ok":
+                    raise AssertionError(f"{where}: final amounts: Python {fa}\nC++ {fb}")
+                a, b = {**a, **a["checks"]}, {**b, **b["checks"]}
+            elif "checks" in b and "checks" not in a:
                 b = {**b, **b["checks"]}
             b = {k: re.sub(r"(^|\n+)(Not corrected|Calculated|Species): .*", "", v) if k == "details" else v for k, v in b.items() if k in a or k not in ("polymers", "species_notes", "species_remarks", "limits", "range", "limit", "checks", "element", "report", "report_as", "report_why", "note", "within_2_sigma", "at_among_certain", "sigma_among_certain", "uncertainty", "sigma", "sigma_statistical", "sigma_systematic")}
             if a.keys() != b.keys():
@@ -95,10 +102,16 @@ if CLI:
             text = subprocess.run([CLI, *paths], capture_output=True, encoding="utf-8").stdout
             text = _plain(text, theirs)
             for a in mine:
+                a = {**a, **a["checks"]}   # the C++ text above has the answers before the uncertainties again
                 if xa.report_text(a) not in text:
                     raise AssertionError(f"reports differ:\n{xa.report_text(a)}\n---\n{text}")
         return res
     x.run = _parity_run
+
+
+def checked(a):
+    """the answers of the checks, before the uncertainties (the final answer on clean amounts is left to the program)"""
+    return {**a, **a["checks"], "final": a["amounts"]}
 
 
 def peak(e, c, w, h):
@@ -410,7 +423,7 @@ class TextExport(Base):
         be, spec, bg, _ = spectrum(195, 214, {"X": (204.0, 1.5, 100)}, scale=10.0)
         b = self.path("T_Nb3d")
         write_text(b, "Nb 3d", be, spec, bg, {}, 0, sweeps=10)
-        out = next(f for p, f in x.run([a, b]) if p.endswith("T")).assessment
+        out = checked(next(f for p, f in x.run([a, b]) if p.endswith("T")).assessment)
         self.assertIn("hardly change", out["amounts"]["text"])
         self.assertEqual({r["line"]: r["level"] for r in out["totals"]}, {"Nb 3d": "check", "O 1s": "ok"})
 
@@ -981,7 +994,7 @@ class CountedOnce(Base):
             try:
                 x.RSF.update(x.load_rsf(csv))
                 keep = []
-                found = {o.assessment["sample"]: o.assessment for _, o in x.run(files, keep) if getattr(o, "assessment", None)}
+                found = {o.assessment["sample"]: checked(o.assessment) for _, o in x.run(files, keep) if getattr(o, "assessment", None)}
                 rsf = dict(x.RSF)
             finally:
                 x.RSF.clear()
@@ -1044,10 +1057,10 @@ class TwoLines(Base):
         try:
             x.RSF.update(x.load_rsf(csv))
             out = next(o for _, o in x.run(files) if getattr(o, "assessment", None))
-            a = out.assessment
+            a = checked(out.assessment)
             if CLI:
                 call = lambda *q: subprocess.run([CLI, "--rsf", csv, *q, *files], capture_output=True, encoding="utf-8").stdout
-                _same([a], json.loads(call("--json")))
+                _same([out.assessment], json.loads(call("--json")))
                 self.assertIn(xa.report_text(a), _plain(call(), json.loads(call("--json"))))
                 buf = io.StringIO()
                 with contextlib.redirect_stdout(buf):
@@ -1164,7 +1177,7 @@ class Answers(Base):
         write_xlsx(self.path(name), regions)
         if sv:
             add_survey(self.path(name), *sv)
-        a = x.run([self.path(name)])[0][1].assessment
+        a = checked(x.run([self.path(name)])[0][1].assessment)
         for w in ("amounts", "species"):   # every answer that is not clean says what to do for it, a clean one nothing
             self.assertEqual(bool(a[w]["todo"]), a[w]["level"] != "ok", a[w])
         self.assertNotIn("neutraliser", a["amounts"]["todo"])

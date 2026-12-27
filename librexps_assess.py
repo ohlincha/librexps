@@ -7,6 +7,8 @@ import re
 import librexps as x
 
 LEVELS = {"ok": "Can be reported", "check": "Check first", "no": "Do not report"}
+# the final answer on the amounts when every check here passed (see the end of assess)
+UNDECIDED = "Not decided here: the uncertainties are calculated by the program (librexps-cli or the window)."
 RANK = {"ok": 0, "change": 1, "check": 2, "no": 3}
 # the instrument's own factors for lines the published library lacks (docs/rsf.md)
 # photoionisation cross-sections at 1487 eV (C 1s = 1): J. H. Scofield, J. Electron Spectrosc. Relat. Phenom. 8 (1976)
@@ -939,7 +941,11 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
     marks = [m for m in marks if not (m["place"] == "component" and m["topic"] == "overlap" and m["component"] in twice)]
     place = ["sample", "line", "component", "band", "total", "survey"]
     marks.sort(key=lambda m: (place.index(m["place"]), m["line"]))
-    return {"sample": sample, "amounts": {"level": amounts[0], "text": amounts[1], "todo": amounts_todo}, "species": {"level": species[0], "text": species[1], "todo": species_todo},
+    checks = {"amounts": {"level": amounts[0], "text": amounts[1], "todo": amounts_todo}, "species": {"level": species[0], "text": species[1], "todo": species_todo}}
+    # the uncertainties, and with them which amounts can be reported, as a range or as a limit, are calculated by the program
+    # only (src/core/sigma.cpp, decideAmounts): what passed every check here is not approved, it is left to the program
+    final = checks["amounts"] if amounts[0] != "ok" else {"level": "check", "text": UNDECIDED, "todo": ""}
+    return {"sample": sample, "checks": checks, "amounts": final, "species": checks["species"],
             "explained": explained, "checked": checked, "notes": notes, "marks": marks, "corrected_for": [{"line": q[1], "shares": [part(q, 0), part(q, 1)], "times": q[4], "whole": q[7]} for q in counts] if ends else [],
             "corrected": ends, "totals": [{k: r[k] for k in ("line", "at", "table", "level", "text", "details", "topic", "at_alone", "counted_from") if k in r} for r in total_rows]}
 
