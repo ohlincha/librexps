@@ -71,6 +71,9 @@ struct OverlapTerm { QString line, main; double s[2], t[2], whole = 1, times = 1
 // the corrected composition, lowest and highest of each line over every combination of the ends of independent overlaps
 // (each term's share and signal per atom stay together); only: this line alone corrected
 QMap<QString, QPair<double, double>> overlapEnds(const QMap<QString, double> &at, const QVector<OverlapTerm> &terms, const QString &only = {});
+// a window of a survey (BE, counts): the area above its background and that area's standard deviation, the noise of the
+// background's ends included; (0, 0) when the survey does not cover the whole window
+QPair<double, double> surveyArea(const QVector<QPair<double, double>> &points, double lo, double hi);
 void decideAmounts(Assessment *a, const QMap<QString, Region::Said> &said = {});   // which amounts can be reported, which only as a ratio, range or limit; the headline says the same
 bool fitAbove(const Region &r);   // a misfit that no missing signal explains
 Assessment assess(const Sample &s, const TableMatch &table = TableMatch());   // after checkSample and applyTables

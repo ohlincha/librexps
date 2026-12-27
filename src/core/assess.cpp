@@ -121,10 +121,11 @@ struct Survey {
         std::sort(d.begin(), d.end());
         return d.isEmpty() ? 0 : d[d.size() / 2] / (0.6745 * std::sqrt(6.0));
     }
-    QPair<double, double> area(double lo, double hi) const {   // above a Shirley background, and its noise
-        const auto y = cut(lo, hi);
+    bool covers(double lo, double hi) const {   // the whole window, both background ends included: a part of it says nothing about the rest
+        return !p.isEmpty() && p.first().first <= lo + step / 2 && p.last().first >= hi - step / 2;
+    }
+    static double net(const QVector<double> &y) {   // the sum above a Shirley background whose ends are the means of three points
         const int n = int(y.size());
-        if (n < 8) return {0, 0};
         const double a = (y[0] + y[1] + y[2]) / 3, b = (y[n - 3] + y[n - 2] + y[n - 1]) / 3;
         QVector<double> bg(n), cum(n);
         for (int i = 0; i < n; ++i) bg[i] = a + (b - a) * i / (n - 1);
@@ -136,7 +137,34 @@ struct Survey {
         }
         double sum = 0;
         for (int i = 0; i < n; ++i) sum += y[i] - bg[i];
-        return {sum * step, noise(lo, hi) * std::sqrt(double(n)) * step};
+        return sum;
+    }
+    QPair<double, double> area(double lo, double hi) const {   // above a Shirley background, and the noise of the points under it
+        if (!covers(lo, hi)) return {0, 0};
+        const auto y = cut(lo, hi);
+        const int n = int(y.size());
+        if (n < 8) return {0, 0};
+        return {net(y) * step, noise(lo, hi) * std::sqrt(double(n)) * step};
+    }
+    // the standard deviation of that area with the noise of the background's ends: they are taken from the same points, so
+    // each point's weight in the area is found by moving it (a straight background: -n/6 + 1 for the six end points)
+    double areaSigma(double lo, double hi) const {
+        if (!covers(lo, hi)) return 0;
+        auto y = cut(lo, hi);
+        const int n = int(y.size());
+        const double s = noise(lo, hi);
+        if (n < 8 || !(s > 0)) return 0;
+        double var = 0;
+        for (int i = 0; i < n; ++i) {
+            const double y0 = y[i];
+            y[i] = y0 + s;
+            const double up = net(y);
+            y[i] = y0 - s;
+            const double down = net(y);
+            y[i] = y0;
+            var += std::pow((up - down) / (2 * s), 2);
+        }
+        return s * std::sqrt(var) * step;
     }
     double mean(double c, double h) const {
         const auto v = cut(c - h, c + h);
@@ -1143,8 +1171,9 @@ void addLimits(Assessment *a, const Sample &s, const Survey *sv) {
         const S l = k.line;
         if (known.contains(el0(l)) || !(f.value(l) > 0)) continue;
         const auto v = sv->area(k.lo - 4, k.hi + k.wide);
-        const double most = (std::max(0.0, v.first) + 3 * v.second) / f[l] / total * share;   // all that lies there, with 3 sigma
-        if (v.second > 0 && most < 5) a->limits << Assessment::Limit{l, most};
+        const double sd = sv->areaSigma(k.lo - 4, k.hi + k.wide);   // 0 when the survey does not cover the window: no limit
+        const double most = (std::max(0.0, v.first) + 3 * sd) / f[l] / total * share;   // all that lies there, with 3 sigma
+        if (sd > 0 && most < 5) a->limits << Assessment::Limit{l, most};
     }
 }
 
@@ -1298,6 +1327,11 @@ static void addNames(Assessment *a, const Sample &s) {
     if (a->species.level == Level::Ok) a->species = {Level::Check, first.join(' '), all[0].todo};
     else if (!first.isEmpty()) a->species.text += " " + first.join(' ');
     if (a->species.todo.isEmpty()) a->species.todo = all[0].todo;
+}
+
+QPair<double, double> surveyArea(const QVector<QPair<double, double>> &points, double lo, double hi) {
+    const Survey s(points, {}, {});
+    return {s.area(lo, hi).first, s.areaSigma(lo, hi)};
 }
 
 QMap<QString, QPair<double, double>> overlapEnds(const QMap<QString, double> &at, const QVector<OverlapTerm> &terms, const QString &only) {

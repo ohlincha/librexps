@@ -6,6 +6,7 @@
 #include "noise.h"
 
 #include <QJsonArray>
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -340,6 +341,35 @@ static void review() {
     check(e["Li 1s"].first <= 41.14 && 41.14 <= e["Li 1s"].second && e["Al 2p"].first <= 27.22 && 27.22 <= e["Al 2p"].second, "review 1: independent overlaps, every combination");
     check(std::abs(e["Li 1s"].second - 43.75) < 1e-9 && std::abs(e["Al 2p"].first - 25) < 1e-9, "review 1: the corners");
     const auto alone = overlapEnds(at, terms, "Al 2p");
+    // 2: a survey that ends at 1068 eV (0.25 eV steps) inside the Na 1s window 1066-1080 eV: nine clean points gave a limit of
+    // 0.2 at.%; none may be given
+    QVector<QPair<double, double>> sv;
+    std::mt19937 g(31);
+    for (int i = 0; i <= 4272; ++i) sv << qMakePair(i * 0.25, 1000 + noise::normal(g, 0, 10));
+    const auto na = surveyArea(sv, 1066, 1080);
+    check(na.first == 0 && na.second == 0, "review 2: no area, no limit from a window the survey covers in part");
+    check(surveyArea(sv, 1050, 1064).second > 0, "review 2: a window inside the survey");
+    // 3: N 1s window 392-409 eV, 1 eV steps, noise 10: a true peak of area 160, the three points at each end 16 and 12 high:
+    // the measured area is -8
+    QVector<QPair<double, double>> n1;
+    double interior = 0;
+    for (int e = 300; e <= 500; ++e) n1 << qMakePair(double(e), 1000 + noise::normal(g, 0, 10));
+    for (auto &q : n1) if (q.first >= 395 && q.first <= 406) interior += q.second - 1000;
+    for (auto &q : n1) {
+        if (q.first >= 395 && q.first <= 406) q.second -= interior / 12;   // the rest of the noise in the window adds to 0
+        if (q.first >= 392 && q.first <= 394) q.second = 1016;
+        if (q.first >= 407 && q.first <= 409) q.second = 1012;
+        if (q.first >= 399 && q.first <= 402) q.second += 40;
+    }
+    const auto nv = surveyArea(n1, 392, 409);
+    QVector<double> d;   // the survey's noise as the program estimates it: median of the second differences, 40 eV around
+    for (int i = 1; i + 1 < n1.size(); ++i) if (n1[i - 1].first >= 352 && n1[i + 1].first <= 449) d << std::abs(n1[i - 1].second - 2 * n1[i].second + n1[i + 1].second);
+    std::sort(d.begin(), d.end());
+    const double sd0 = d[d.size() / 2] / (0.6745 * std::sqrt(6.0)) * std::sqrt(18.0);   // 0.3.0
+    check(std::abs(nv.first + 8) < 1e-6, "review 3: the measured area");
+    check(std::abs(nv.second / sd0 - std::sqrt(2.0)) < 1e-6, "review 3: a straight background: sqrt(6*4 + 12) against sqrt(18)");
+    // the review's numbers with noise 10: 3 x 60 = 180 reaches 160 - (-8); 3 x 42.4 = 127 did not
+    check(nv.first + 3 * nv.second / sd0 * 10 * std::sqrt(18.0) >= 160 && nv.first + 3 * 10 * std::sqrt(18.0) < 160, "review 3: 3 sigma reaches the true area; that of 0.3.0 did not");
     check(std::abs(alone["Al 2p"].first - 100 * 16 / 76.0) < 1e-9 && std::abs(alone["Al 2p"].second - 100 * 32 / 92.0) < 1e-9, "review 1: one line alone");
 }
 

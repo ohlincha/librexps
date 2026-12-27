@@ -1998,3 +1998,9 @@ class Review031(unittest.TestCase):
         alone = xa.overlap_ends(at, terms, "Al 2p")["Al 2p"]
         self.assertAlmostEqual(alone[0], 1600 / 76)
         self.assertAlmostEqual(alone[1], 3200 / 92)
+
+    def test_2_survey_must_cover_the_window(self):   # 0.3.0: nine points of a survey ending at 1068 eV gave an area for Na 1s
+        rnd = random.Random(31)
+        sv = xa.Survey([(i * 0.25, 1000 + rnd.gauss(0, 10)) for i in range(4273)], [], {})
+        self.assertEqual(sv.area(1066, 1080), (0.0, 0.0))
+        self.assertNotEqual(sv.area(1050, 1064), (0.0, 0.0))

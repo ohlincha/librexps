@@ -134,6 +134,8 @@ class Survey:
 
     def area(self, lo, hi):
         """(area above a Shirley background, its noise)"""
+        if not (self.p and self.p[0][0] <= lo + self.step / 2 and self.p[-1][0] >= hi - self.step / 2):
+            return 0.0, 0.0   # the whole window, both background ends included: a part of it says nothing about the rest
         y = self.cut(lo, hi)
         n = len(y)
         if n < 8:
