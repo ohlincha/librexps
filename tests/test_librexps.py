@@ -1985,7 +1985,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class Review031(unittest.TestCase):
+class Review031(Base):
     """the faults a review of 0.3.0 found, with its numbers"""
 
     def test_1_independent_overlaps(self):   # 0.3.0: Li 30.8-35.0, Al 30.8-40.0; the true 41.14 and 27.22 lay outside
@@ -2004,3 +2004,13 @@ class Review031(unittest.TestCase):
         sv = xa.Survey([(i * 0.25, 1000 + rnd.gauss(0, 10)) for i in range(4273)], [], {})
         self.assertEqual(sv.area(1066, 1080), (0.0, 0.0))
         self.assertNotEqual(sv.area(1050, 1064), (0.0, 0.0))
+
+    def test_5_charging_elsewhere_keeps_the_rival_check(self):   # 0.3.0: ladders in O, N and F silenced K 2p in C 1s
+        lad = lambda el, c0: spectrum(c0 - 6, c0 + 10, {f"{el} {k}": (c0 + 2.0 * k, 1.2, h) for k, h in enumerate((2000, 800, 320))})
+        reg = {"O 1s": lad("O 1s", 531.0), "N 1s": lad("N 1s", 399.0), "F 1s": lad("F 1s", 685.0),
+               "C 1s": spectrum(278, 302, {"C 1s A": (284.8, 1.2, 2780), "C 1s B": (292.9, 1.2, 1466), "C 1s C": (295.7, 1.2, 733)})}
+        write_xlsx(self.path("s.xlsx"), reg)
+        res = x.run([self.path("s.xlsx")])
+        a = [f.assessment for _, f in res if getattr(f, "assessment", None)][0]
+        self.assertIn("Laddering due to charging detected", repr(res))
+        self.assertTrue(any(m["line"] == "C 1s" and m["topic"] == "element" and "K 2p" in m["text"] for m in a["marks"]))

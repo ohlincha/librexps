@@ -794,7 +794,7 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
     for (const Rival &q : rivals) {
         const S line = QLatin1String(q.line), other = QLatin1String(q.other), strong = QLatin1String(q.strong), el = el0(line);
         const bool had = areas.contains(strong);   // its strong line was measured: it decides when it finds nothing, or when the overlap is corrected from it
-        if (sure || !regs.contains(line) || (had && (none.contains(el0(other)) || std::any_of(std::begin(bands), std::end(bands), [&](const Band &b) { return line == QLatin1String(b.line) && other == QLatin1String(b.other); })))) continue;
+        if ((sure && lad.hit.contains(line)) || !regs.contains(line) || (had && (none.contains(el0(other)) || std::any_of(std::begin(bands), std::end(bands), [&](const Band &b) { return line == QLatin1String(b.line) && other == QLatin1String(b.other); })))) continue;
         const auto comps = fit.value(line);
         if (regs[line]->other(other) || std::any_of(comps.cbegin(), comps.cend(), [&](const Component &c) { return orbitalOf(c.name, line) == other; })) continue;
         double whole = 0;

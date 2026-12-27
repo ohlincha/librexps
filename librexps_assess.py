@@ -719,7 +719,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
     # components that may be a line of another element, whoever made the fit
     for line, other, lo, hi, split, ratio, lo1, hi1, strong, strong_be in RIVALS:
         had = strong in areas   # its strong line was measured: it decides when it finds nothing, or when the overlap is corrected from it
-        if sure or line not in regs or had and (other.split()[0] in none or any(v[0] == other and k[1] == line for k, v in BANDS.items())):
+        if sure and line in lad["hit"] or line not in regs or had and (other.split()[0] in none or any(v[0] == other and k[1] == line for k, v in BANDS.items())):
             continue
         comps, el = fit.get(line, []), line.split()[0]
         if other in regs[line].others or any(x.orbital(c["name"], line) == other for c in comps):
