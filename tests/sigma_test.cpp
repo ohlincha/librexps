@@ -370,6 +370,29 @@ static void review() {
     check(std::abs(nv.second / sd0 - std::sqrt(2.0)) < 1e-6, "review 3: a straight background: sqrt(6*4 + 12) against sqrt(18)");
     // the review's numbers with noise 10: 3 x 60 = 180 reaches 160 - (-8); 3 x 42.4 = 127 did not
     check(nv.first + 3 * nv.second / sd0 * 10 * std::sqrt(18.0) >= 160 && nv.first + 3 * 10 * std::sqrt(18.0) < 160, "review 3: 3 sigma reaches the true area; that of 0.3.0 did not");
+    // 4: K 2p in a scan of its own (short) and in the C 1s scan (long): the amount is from its own scan alone, so is its noise;
+    // 0.3.0 put both in the noise, which came out about half
+    double kStat[2] = {0, 0};
+    for (int with = 0; with < 2; ++with) {
+        Sample x;
+        Region c, k;
+        c.name = "C 1s", k.name = "K 2p", c.photon = k.photon = 1486.6, c.exposure = 100, k.exposure = 0.01;
+        QVector<double> c1, k1, k2;
+        for (double be = 275; be < 305; be += 0.1) {
+            const double cv = 30000 * gauss(be - 285, 1.6), kv = with ? 3000 * gauss(be - 293, 1.6) : 0;
+            c.be << be, c.bg << 1000, c1 << 1000 + cv, k1 << 1000 + kv, c.env << 1000 + cv + kv, c.spec << c.env.last();
+        }
+        c.comps << qMakePair(QString("C 1s 1"), c1);
+        if (with) c.comps << qMakePair(QString("K 2p 1"), k1);
+        for (double be = 286; be < 300; be += 0.1) k.be << be, k.bg << 1000, k2 << 1000 + 3000 * gauss(be - 293, 1.6), k.env << k2.last(), k.spec << k2.last();
+        k.comps << qMakePair(QString("K 2p 1"), k2);
+        x.regions << c << k;
+        const Assessment q = assess(x);
+        const int i = int(q.sigma.lines.indexOf("K 2p"));
+        if (i >= 0) kStat[with] = q.sigma.sigma(i, 1);
+    }
+    if (!(kStat[0] > 0 && std::abs(kStat[1] / kStat[0] - 1) < 0.05)) std::printf("K 2p statistical sigma %g alone, %g also in C 1s\n", kStat[0], kStat[1]);
+    check(kStat[0] > 0 && std::abs(kStat[1] / kStat[0] - 1) < 0.05, "review 4: a line counted in its own scan has the noise of that scan");
     check(std::abs(alone["Al 2p"].first - 100 * 16 / 76.0) < 1e-9 && std::abs(alone["Al 2p"].second - 100 * 32 / 92.0) < 1e-9, "review 1: one line alone");
 }
 

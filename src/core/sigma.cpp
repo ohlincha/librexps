@@ -2,6 +2,7 @@
 
 #include "core/assess.h"
 #include "core/checks.h"
+#include "core/summary.h"
 
 #include <numeric>
 
@@ -166,10 +167,12 @@ void addSigma(Assessment *a, const Sample &s) {
     struct Scan { Region::AreaErrors e; QMap<QString, double> own; };
     QVector<Scan> scans;
     QMap<QString, double> area, mean, photon;
+    const OwnScans counted(s);   // a line with a scan of its own is counted there only (lineAreas): its peaks in other scans stay in their fit, not in its amount
     for (const Region &r : s.regions) {
         if (r.name != base(r.name)) continue;
         Scan c;
-        for (const Component &k : r.components()) if (const QString line = orbitalOf(k.name, r.name); std::isfinite(k.area)) c.own[line] += k.area, mean[line] += k.area * k.centre;
+        for (const Component &k : r.components())
+            if (const QString line = orbitalOf(k.name, r.name); std::isfinite(k.area) && !counted.elsewhere(r, k)) c.own[line] += k.area, mean[line] += k.area * k.centre;
         c.e = r.errors;
         for (auto l = c.own.cbegin(); l != c.own.cend(); ++l) if (*l > 0 && !c.e.lines.contains(l.key())) { c.e = errorsOf(r); break; }
         for (auto l = c.own.cbegin(); l != c.own.cend(); ++l) if (c.e.lines.contains(l.key())) area[l.key()] += *l, photon[l.key()] = std::isfinite(r.photon) ? r.photon : 1486.6;
