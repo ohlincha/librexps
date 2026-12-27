@@ -442,6 +442,13 @@ static void review2() {
         }
     }
     check(within, "review 2 (0.3.1): any shares within the ranges lie within the reported ones");
+    // 3: a window with no peak, 20 eV at 0.5 eV steps (41 points) on a straight background: the area's standard deviation with
+    // the noise of the background's ends is sqrt(41 * 41 / 6 - 41) = 15.47 times the noise of a point, not sqrt(41) = 6.40
+    QVector<QPair<double, double>> flat;
+    for (int i = 0; i <= 400; ++i) flat << qMakePair(i * 0.5, 5000 - 2.0 * i * 0.5 + (i % 2 ? -5 : 5));
+    const double sd1 = 20 / (0.6745 * std::sqrt(6.0));   // the program's noise: second differences of 20
+    const auto fa = surveyArea(flat, 100, 120);
+    check(std::abs(fa.second - sd1 * std::sqrt(41 * 41 / 6.0 - 41) * 0.5) < 1e-6, "review 3 (0.3.1): the survey's area has the noise of its background's ends");
 }
 
 int main(int argc, char **argv) {

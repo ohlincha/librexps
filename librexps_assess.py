@@ -134,14 +134,10 @@ class Survey:
         d = sorted(abs(y[i - 1] - 2 * y[i] + y[i + 1]) for i in range(1, len(y) - 1))
         return d[len(d) // 2] / (0.6745 * 6 ** 0.5) if d else 0.0
 
-    def area(self, lo, hi):
-        """(area above a Shirley background, its noise)"""
-        if not (self.p and self.p[0][0] <= lo + self.step / 2 and self.p[-1][0] >= hi - self.step / 2):
-            return 0.0, 0.0   # the whole window, both background ends included: a part of it says nothing about the rest
-        y = self.cut(lo, hi)
+    @staticmethod
+    def net(y):
+        """the sum above a Shirley background whose ends are the means of three points"""
         n = len(y)
-        if n < 8:
-            return 0.0, 0.0
         a, b = sum(y[:3]) / 3, sum(y[-3:]) / 3
         bg = [a + (b - a) * i / (n - 1) for i in range(n)]
         if b > a:
@@ -153,7 +149,38 @@ class Survey:
                 if run <= 0:
                     break
                 bg = [a + (b - a) * c / run for c in cum]
-        return sum(y[i] - bg[i] for i in range(n)) * self.step, self.noise(lo, hi) * n ** 0.5 * self.step
+        return sum(y[i] - bg[i] for i in range(n))
+
+    def covers(self, lo, hi):
+        """the whole window, both background ends included: a part of it says nothing about the rest"""
+        return bool(self.p) and self.p[0][0] <= lo + self.step / 2 and self.p[-1][0] >= hi - self.step / 2
+
+    def area(self, lo, hi):
+        """(area above a Shirley background, its standard deviation)"""
+        if not self.covers(lo, hi):
+            return 0.0, 0.0
+        y = self.cut(lo, hi)
+        if len(y) < 8:
+            return 0.0, 0.0
+        return self.net(y) * self.step, self.area_sigma(lo, hi)
+
+    def area_sigma(self, lo, hi):
+        """the standard deviation of that area with the noise of the background's ends: they are taken from the same points, so
+        each point's weight in the area is found by moving it (a straight background: -n/6 + 1 for the six end points)"""
+        if not self.covers(lo, hi):
+            return 0.0
+        y, s = self.cut(lo, hi), self.noise(lo, hi)
+        if len(y) < 8 or not s > 0:
+            return 0.0
+        var = 0.0
+        for i, y0 in enumerate(y):
+            y[i] = y0 + s
+            up = self.net(y)
+            y[i] = y0 - s
+            down = self.net(y)
+            y[i] = y0
+            var += ((up - down) / (2 * s)) ** 2
+        return s * var ** 0.5 * self.step
 
     def flat(self, lo, hi):
         """(area above the level on the low-energy side, its noise)"""

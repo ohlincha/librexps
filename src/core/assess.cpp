@@ -139,12 +139,12 @@ struct Survey {
         for (int i = 0; i < n; ++i) sum += y[i] - bg[i];
         return sum;
     }
-    QPair<double, double> area(double lo, double hi) const {   // above a Shirley background, and the noise of the points under it
+    QPair<double, double> area(double lo, double hi) const {   // above a Shirley background, and its standard deviation (areaSigma)
         if (!covers(lo, hi)) return {0, 0};
         const auto y = cut(lo, hi);
         const int n = int(y.size());
         if (n < 8) return {0, 0};
-        return {net(y) * step, noise(lo, hi) * std::sqrt(double(n)) * step};
+        return {net(y) * step, areaSigma(lo, hi)};
     }
     // the standard deviation of that area with the noise of the background's ends: they are taken from the same points, so
     // each point's weight in the area is found by moving it (a straight background: -n/6 + 1 for the six end points)
@@ -1332,7 +1332,7 @@ static void addNames(Assessment *a, const Sample &s) {
 
 QPair<double, double> surveyArea(const QVector<QPair<double, double>> &points, double lo, double hi) {
     const Survey s(points, {}, {});
-    return {s.area(lo, hi).first, s.areaSigma(lo, hi)};
+    return s.area(lo, hi);
 }
 
 QMap<QString, QPair<double, double>> overlapEnds(const QMap<QString, double> &at, const QVector<OverlapTerm> &terms, const QString &only) {

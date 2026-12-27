@@ -2064,3 +2064,10 @@ class Review032(Base):
             v = [q[2][0] + (q[2][1] - q[2][0]) * rnd.random() for q in b3]
             for i, p in enumerate([v[0] / max(1.0, v[0] + v[1]), v[1] / max(1.0, v[0] + v[1]), v[2] / max(1.0, v[2])]):
                 self.assertTrue(b[i][0] - 1e-12 <= p <= b[i][1] + 1e-12)
+
+    def test_3_survey_area_sigma(self):   # 0.3.1: Survey.area gave sqrt(41) = 6.40 times the noise for 41 points, not 15.47
+        sv = xa.Survey([(i * 0.5, 5000 - 2.0 * i * 0.5 + (-5 if i % 2 else 5)) for i in range(401)], [], {})
+        sd1 = 20 / (0.6745 * 6 ** 0.5)
+        self.assertAlmostEqual(sv.noise(100, 120), sd1)
+        self.assertAlmostEqual(sv.area(100, 120)[1], sd1 * (41 * 41 / 6 - 41) ** 0.5 * 0.5, places=6)
+        self.assertEqual(sv.area(100, 120)[1], sv.area_sigma(100, 120))
