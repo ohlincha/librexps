@@ -2027,3 +2027,25 @@ class Review031(Base):
         a = [f.assessment for _, f in res if getattr(f, "assessment", None)][0]
         self.assertIn("Laddering due to charging detected", repr(res))
         self.assertTrue(any(m["line"] == "C 1s" and m["topic"] == "element" and "K 2p" in m["text"] for m in a["marks"]))
+
+
+class Review032(Base):
+    """the faults a review of the 0.3.1 repairs found, with its numbers"""
+
+    def inside(self, at, terms):   # any shares within the ranges give a composition within the corrected ranges
+        r, rnd = xa.overlap_ends(at, terms), random.Random(32)
+        for _ in range(3000):
+            one = [(l, m, (v, v), t, w, ti, a) for (l, m, s, t, w, ti, a) in terms for v in [s[0] + (s[1] - s[0]) * rnd.random()]]
+            for l, (v, _) in xa.overlap_ends(at, one).items():
+                self.assertTrue(r[l][0] - 1e-9 <= v <= r[l][1] + 1e-9, (l, v, r[l]))
+
+    def test_1_shares_of_a_line_add_to_1(self):   # 0.3.1: the corners alone gave O 1s at most 88.89; at 70 % and 30 % it is 93.02
+        at = {"Al 2p": 50.0, "O 1s": 50.0}
+        two = [("Al 2p", "Cu 2p", (0.2, 0.7), (1, 1), 1.0, 1.0, True), ("Al 2p", "Ni 2p", (0.2, 0.7), (4, 4), 1.0, 1.0, False)]
+        e = xa.overlap_ends(at, two)
+        self.assertAlmostEqual(e["O 1s"][1], 5000 / 53.75)
+        self.assertAlmostEqual(e["O 1s"][0], 5000 / 82.5)
+        self.inside(at, two)
+        self.inside({"Al 2p": 40.0, "Li 1s": 30.0, "O 1s": 30.0},
+                    [("Al 2p", "Cu 2p", (0.1, 0.6), (1, 1), 1.0, 1.0, True), ("Al 2p", "Ni 2p", (0.2, 0.7), (3, 3), 1.0, 1.0, False),
+                     ("Al 2p", "Mg 2p", (0.1, 0.5), (0.5, 0.5), 1.0, 1.0, False), ("Li 1s", "Fe 2p", (0.3, 0.9), (2, 2), 1.0, 1.0, False)])

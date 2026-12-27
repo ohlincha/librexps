@@ -69,7 +69,7 @@ struct Assessment {
 // its own line; times > 1: one peak of its doublet was fitted
 struct OverlapTerm { QString line, main; double s[2], t[2], whole = 1, times = 1; bool acquired = true; };
 // the corrected composition, lowest and highest of each line over every combination of the ends of independent overlaps
-// (each term's share and signal per atom stay together); only: this line alone corrected
+// and where the shares of one line add to 1 (each term's share and signal per atom stay together); only: this line alone corrected
 QMap<QString, QPair<double, double>> overlapEnds(const QMap<QString, double> &at, const QVector<OverlapTerm> &terms, const QString &only = {});
 // a window of a survey (BE, counts): the area above its background and that area's standard deviation, the noise of the
 // background's ends included; (0, 0) when the survey does not cover the whole window

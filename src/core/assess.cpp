@@ -1335,24 +1335,23 @@ QPair<double, double> surveyArea(const QVector<QPair<double, double>> &points, d
 }
 
 QMap<QString, QPair<double, double>> overlapEnds(const QMap<QString, double> &at, const QVector<OverlapTerm> &terms, const QString &only) {
-    // the overlaps are independent: one may be at its lowest share while another is at its highest, so every combination of
-    // the ends is evaluated (the at.% is monotonic in each share, so the extremes lie at these corners)
+    // the overlaps are independent: one may be at its lowest share while another is at its highest. The at.% is monotonic in
+    // each share where the shares of a line add to less than 1 and where they add to more (then they are scaled down to 1), but
+    // not across: so the extremes lie at the corners and where the shares of a line add to exactly 1 with the others at an end
     QVector<int> use;
     for (int i = 0; i < terms.size(); ++i) if (only.isEmpty() || terms[i].line == only) use << i;
     const int n = std::min<int>(int(use.size()), 16);
     QMap<QString, QPair<double, double>> out;
-    for (int mask = 0; mask < (1 << n); ++mask) {
-        QVector<int> k(terms.size(), 0);
-        for (int j = 0; j < use.size(); ++j) k[use[j]] = (mask >> std::min(j, n - 1)) & 1;
+    auto eval = [&](const QVector<double> &s, const QVector<double> &t) {
         QMap<QString, double> comp, much, sum;
         for (auto it = at.cbegin(); it != at.cend(); ++it) if (std::isfinite(it.value())) comp[it.key()] = it.value();
-        for (int i : use) much[terms[i].line] += terms[i].s[k[i]];
-        auto part = [&](int i) { return terms[i].s[k[i]] / std::max(1.0, much[terms[i].line]); };   // no more than the whole line
+        for (int i : use) much[terms[i].line] += s[i];
+        auto part = [&](int i) { return s[i] / std::max(1.0, much[terms[i].line]); };   // no more than the whole line
         for (int i : use) sum[terms[i].line] += part(i);
         for (int i : use) {
             const OverlapTerm &q = terms[i];
             comp[q.line] = at[q.line] * q.whole * (1 - sum[q.line]);
-            if (!q.acquired) comp[q.main] = part(i) * at[q.line] * q.whole / q.t[k[i]];   // not acquired: its atoms, from the share and the signal per atom
+            if (!q.acquired) comp[q.main] = part(i) * at[q.line] * q.whole / t[i];   // not acquired: its atoms, from the share and the signal per atom
             else if (q.times > 1) comp[q.main] = at[q.main] * q.times;   // one peak of the doublet: all of Ni
         }
         double whole = 0;
@@ -1362,6 +1361,22 @@ QMap<QString, QPair<double, double>> overlapEnds(const QMap<QString, double> &at
             auto o = out.find(it.key());
             if (o == out.end()) out.insert(it.key(), qMakePair(v, v));
             else o->first = std::min(o->first, v), o->second = std::max(o->second, v);
+        }
+    };
+    for (int mask = 0; mask < (1 << n); ++mask) {
+        QVector<double> s(terms.size(), 0), t(terms.size(), 1);
+        for (int j = 0; j < use.size(); ++j) {
+            const int k = (mask >> std::min(j, n - 1)) & 1;
+            s[use[j]] = terms[use[j]].s[k], t[use[j]] = terms[use[j]].t[k];   // each term's share and signal per atom together
+        }
+        eval(s, t);
+        for (int j : use) {   // this term takes what the others on its line leave of 1, when that lies within its range
+            double rest = 1;
+            for (int i : use) if (i != j && terms[i].line == terms[j].line) rest -= s[i];
+            if (rest == s[j] || !(rest > std::min(terms[j].s[0], terms[j].s[1]) && rest < std::max(terms[j].s[0], terms[j].s[1]))) continue;
+            QVector<double> s2 = s, t2 = t;
+            s2[j] = rest;
+            for (double tj : {terms[j].t[0], terms[j].t[1]}) t2[j] = tj, eval(s2, t2);
         }
     }
     return out;

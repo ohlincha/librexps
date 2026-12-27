@@ -396,6 +396,34 @@ static void review() {
     check(std::abs(alone["Al 2p"].first - 100 * 16 / 76.0) < 1e-9 && std::abs(alone["Al 2p"].second - 100 * 32 / 92.0) < 1e-9, "review 1: one line alone");
 }
 
+// the faults a review of the 0.3.1 repairs found, with its numbers
+static void review2() {
+    // 1: Cu 3p (measured) and Ni 3p (not measured, 4 times the signal per atom) under Al 2p, both 20-70 %: at 70 % and 30 % the
+    // shares fill the line and O 1s is 93.02 at.%; the corners alone gave at most 88.89
+    const QMap<QString, double> at{{"Al 2p", 50}, {"O 1s", 50}};
+    const QVector<OverlapTerm> two{{"Al 2p", "Cu 2p", {0.2, 0.7}, {1, 1}, 1, 1, true}, {"Al 2p", "Ni 2p", {0.2, 0.7}, {4, 4}, 1, 1, false}};
+    const auto e = overlapEnds(at, two);
+    check(std::abs(e["O 1s"].second - 5000 / 53.75) < 1e-9 && std::abs(e["O 1s"].first - 5000 / 82.5) < 1e-9, "review 1 (0.3.1): the shares of a line add to 1");
+    // any shares within the ranges give a composition within the corrected ranges
+    const QMap<QString, double> at3{{"Al 2p", 40}, {"Li 1s", 30}, {"O 1s", 30}};
+    const QVector<OverlapTerm> box{{"Al 2p", "Cu 2p", {0.1, 0.6}, {1, 1}, 1, 1, true}, {"Al 2p", "Ni 2p", {0.2, 0.7}, {3, 3}, 1, 1, false},
+                                   {"Al 2p", "Mg 2p", {0.1, 0.5}, {0.5, 0.5}, 1, 1, false}, {"Li 1s", "Fe 2p", {0.3, 0.9}, {2, 2}, 1, 1, false}};
+    for (const auto &ts : {two, box}) {
+        const auto &a = ts.size() == 2 ? at : at3;
+        const auto r = overlapEnds(a, ts);
+        std::mt19937 g(32);
+        std::uniform_real_distribution<double> u(0, 1);
+        bool inside = true;
+        for (int k = 0; k < 3000; ++k) {
+            QVector<OverlapTerm> one = ts;
+            for (auto &q : one) q.s[0] = q.s[1] = q.s[0] + (q.s[1] - q.s[0]) * u(g);
+            const auto p = overlapEnds(a, one);
+            for (auto it = p.cbegin(); it != p.cend(); ++it) inside &= r[it.key()].first - 1e-9 <= it->first && it->first <= r[it.key()].second + 1e-9;
+        }
+        check(inside, "review 1 (0.3.1): any shares within the ranges lie within the corrected ranges");
+    }
+}
+
 int main(int argc, char **argv) {
     Shapes = qEnvironmentVariableIsSet("SHAPES");   // Gauss-Lorentz peaks, half of the Al 2p lines metal ones with a tail
     if (argc > 2 && !std::strcmp(argv[1], "study")) return study(std::atoi(argv[2]), argc > 3 ? std::atoi(argv[3]) : 1, argc > 4 && !std::strcmp(argv[4], "fit"), !std::strcmp(argv[argc - 1], "each"));
@@ -474,6 +502,7 @@ int main(int argc, char **argv) {
     faults();
     agree();
     review();
+    review2();
     std::mt19937 g(6);
     Case c = make(g, false);
     const Assessment a = assess(c.s);

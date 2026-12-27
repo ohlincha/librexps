@@ -242,27 +242,28 @@ def line_ranks(regions, fit, out, labels, survey):
 
 
 def overlap_ends(at, terms, only=None):
-    """the corrected composition, [lowest, highest] of each line over every combination of the ends of independent overlaps
-    (each term's share and signal per atom stay together; the at.% is monotonic in each share, so the extremes lie at the corners).
+    """the corrected composition, [lowest, highest] of each line over every combination of the ends of independent overlaps and
+    where the shares of one line add to 1 (each term's share and signal per atom stay together; the at.% is monotonic in each
+    share where a line's shares add to less than 1 and where they add to more, not across, so the extremes lie there).
     terms: (line, main, shares[2], signal per atom[2], whole, times, acquired); only: this line alone corrected"""
     use = [q for q in terms if not only or q[0] == only]
     n = min(len(use), 16)
     out = {}
-    for mask in range(1 << n):
-        k = [(mask >> min(j, n - 1)) & 1 if n else 0 for j in range(len(use))]
+
+    def evaluate(s, t):
         comp = {l: v for l, v in at.items() if v is not None and math.isfinite(v)}
         much = {}
-        for q, e in zip(use, k):
-            much[q[0]] = much.get(q[0], 0.0) + q[2][e]
-        part = [q[2][e] / max(1.0, much[q[0]]) for q, e in zip(use, k)]
+        for q, v in zip(use, s):
+            much[q[0]] = much.get(q[0], 0.0) + v
+        part = [v / max(1.0, much[q[0]]) for q, v in zip(use, s)]   # no more than the whole line
         total = {}
         for q, p in zip(use, part):
             total[q[0]] = total.get(q[0], 0.0) + p
-        for q, e, p in zip(use, k, part):
-            l, main, _, t, w, times, acquired = q
+        for q, tq, p in zip(use, t, part):
+            l, main, _, _, w, times, acquired = q
             comp[l] = at[l] * w * (1 - total[l])
             if not acquired:   # not acquired: its atoms, from the share and the signal per atom
-                comp[main] = p * at[l] * w / t[e]
+                comp[main] = p * at[l] * w / tq
             elif times > 1:   # one peak of the doublet: all of Ni
                 comp[main] = at[main] * times
         whole = sum(comp.values())
@@ -270,6 +271,18 @@ def overlap_ends(at, terms, only=None):
             v = 100 * v / whole if whole > 0 else 0.0
             o = out.setdefault(l, [v, v])
             o[0], o[1] = min(o[0], v), max(o[1], v)
+
+    for mask in range(1 << n):
+        k = [(mask >> min(j, n - 1)) & 1 if n else 0 for j in range(len(use))]
+        s = [q[2][e] for q, e in zip(use, k)]
+        t = [q[3][e] for q, e in zip(use, k)]
+        evaluate(s, t)
+        for j, q in enumerate(use):   # this term takes what the others on its line leave of 1, when that lies within its range
+            rest = 1.0 - sum(v for i, (r, v) in enumerate(zip(use, s)) if i != j and r[0] == q[0])
+            if rest == s[j] or not min(q[2]) < rest < max(q[2]):
+                continue
+            for tj in q[3]:
+                evaluate(s[:j] + [rest] + s[j + 1:], t[:j] + [tj] + t[j + 1:])
     return out
 
 
