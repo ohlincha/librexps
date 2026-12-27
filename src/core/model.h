@@ -20,6 +20,7 @@ struct Component {
 struct Region {
     QString name, path, sample;
     QVector<double> be, spec, bg, env, trans;
+    QVector<double> under;           // the part of bg that is a fitted line of another element (Cu 3p under Al 2p); empty: none
     QVector<QPair<QString, QVector<double>>> comps;   // in file order
     double step = 0.1;
     double correction = NAN;   // charge correction found in a text export (eV)
@@ -34,8 +35,14 @@ struct Region {
     int transMissing = 0;      // points whose transmission is missing or not positive (areas there not corrected)
     double exposure = NAN;     // s per point (dwell × sweeps); NaN: cps taken as counts (noise estimated)
     bool fromText = false;
+    struct AreaErrors { QStringList lines; QVector<QVector<double>> noise, shape; };   // covariances of the areas of these lines, relative: 1 is (100 %)²
+    AreaErrors errors;         // our own fit only: from counting noise, and from background and peak shape
     struct Other { QString line; double areaT = 0, err = NAN; };
     QVector<Other> others;     // our own fit only: 3p and Auger lines of other elements fitted here (area ÷ transmission, 1σ); part of bg, not in comps
+    struct Names { QString text, todo; bool never = false, note = false, alt = false; };   // alt: the note names the peaks with their alternatives   // never: no compound may be named at all; note: only a remark, names may be given
+    Names names;               // our own fit only: what the Fit page says against naming species from this line; empty: nothing
+    struct Said { enum Use { None, Report, Range, Check, Not } use = None; QString text, todo; double from = NAN, to = NAN; };
+    Said amount;               // our own fit only: what the Fit page says of the amount of this line (from, to: the range it reports)
     QString sp2;               // our own fit only: the C 1s component with the shape of graphite
     bool doubt = false;        // these describe the signal without this region's own line about as well
     const Other *other(const QString &line) const { for (const Other &o : others) if (o.line == line) return &o; return nullptr; }

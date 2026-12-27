@@ -1,3 +1,7 @@
+#include <random>
+#include <array>
+#include <QDir>
+#include <QTextDocument>
 // The window's rules on files written by tests/test_librexps.py (class Window): librexps-windowtest FOLDER
 #include "consistent.h"
 #include "app/plot.h"
@@ -93,7 +97,7 @@ struct FitWindow {
     }
     void whole(int line) {   // no text of the table is cut, the footer and the scale stand on one line, nothing is zero
         QApplication::processEvents();
-        for (int r = 0; r < table->rowCount(); ++r) for (int c = 0; c < table->columnCount(); ++c)
+        for (int r = 0; r < table->rowCount(); ++r) for (int c = 0; c < table->columnCount(); ++c) if (!table->isColumnHidden(c))
             if (auto *b = qobject_cast<QComboBox *>(table->cellWidget(r, c))) {
                 QStyleOptionComboBox o;
                 o.initFrom(b);
@@ -625,6 +629,14 @@ static int fitPage(const QString &dir, const QString &only, const QString &shot)
     if (part("source")) {   // Cu 3p by hand: its area from Cu 2p again
         FitWindow g({demo("overlap")});
         g.wait();
+        {   // the notes stand below the table, whole, each once
+            const auto *n = g.w.findChild<QLabel *>("peakNotes");
+            QTextDocument d;
+            d.setHtml(n ? n->text() : QString());
+            const QString t = d.toPlainText();
+            CHECK(n && n->isVisible() && t.contains("hidden under Cu 3p") && t.contains("Peaks 2, 3") && t.count("see Cu 2p") == 1 && !t.contains(QChar(0x2026)));
+            CHECK(n && n->height() >= n->heightForWidth(n->width()) && g.table->isColumnHidden(9));
+        }
         const double al = g.number(0, 5), cu = g.number(1, 5) + g.number(2, 5);
         const auto areas = [&] { QStringList v; auto *c = g.combos()[3]; for (int i = 0; i < c->count(); ++i) v << c->itemText(i); return v; };
         g.select(0);
@@ -709,6 +721,35 @@ static int fitPage(const QString &dir, const QString &only, const QString &shot)
         CHECK(g.by<QRadioButton>("Also possible")->isChecked() && g.table->rowCount() == rows);
         g.tab("C 1s"), g.select(0), g.choose(1, 1), g.wait(), g.tab("F 1s");   // another line edited: the choice made here stays
         CHECK(g.table->rowCount() == rows);
+    }
+    if (part("antimony")) {   // Sb 3d5/2 lies at the energy of lattice O: only its second peak tells them apart
+        for (const bool cut : {true, false}) {   // O 1s that ends before the second peak of Sb 3d: lattice O is not the only name
+            xps::Sample s;
+            s.name = "Example antimony";
+            xps::Region o, c;
+            std::mt19937 g(17);   // counting noise, or every fit is perfect and says that the noise is estimated too high
+            const auto fill = [&](xps::Region &r, const char *name, double from, double to, const QVector<std::array<double, 3>> &peaks) {
+                r.name = name, r.step = 0.1, r.exposure = 1;
+                for (double e = to; e > from; e -= 0.1) {
+                    double y = 800;
+                    for (const auto &p : peaks) y += p[2] * std::exp(-2.7726 * std::pow((e - p[0]) / p[1], 2));
+                    r.be << e, r.spec << std::max(0.0, std::round(y + std::normal_distribution<double>(0, std::sqrt(y))(g)));
+                }
+            };
+            fill(o, "O 1s", 524, cut ? 537 : 546, {{530.5, 1.4, 12000}, {539.84, 1.4, 8000}, {531.6, 1.6, 6000}}), fill(c, "C 1s", 280, 294, {{284.8, 1.3, 9000}});
+            xps::Region m;
+            fill(m, "Ti 2p", 450, 472, {{458.7, 1.2, 15000}, {464.4, 2.0, 4500}});   // 2p1/2: half the area, broader
+            s.regions << o << c << m;
+            QString why;
+            const QString file = QDir::temp().filePath(cut ? "librexps-antimony-cut.json" : "librexps-antimony.json");
+            CHECK(xps::fit::save(file, {xps::fit::fitSample(s)}, &why));
+            FitWindow q({file});
+            q.wait(), q.modes->setCurrentRow(2), QApplication::processEvents();
+            QString all;
+            for (auto *t : q.w.findChildren<QTableWidget *>()) if (t->isVisible()) for (int r = 0; r < t->rowCount(); ++r) for (int k = 0; k < t->columnCount(); ++k) if (t->item(r, k)) all += t->item(r, k)->text() + '\n';
+            CHECK(all.contains("or Sb 3d") == cut && all.contains("measure O 1s up to 545 eV") == cut);
+            if (cut && !(all.contains("or Sb 3d"))) std::printf("%s\n", qPrintable(all));
+        }
     }
     if (part("names")) {   // same name in the plot and the table
         FitWindow g({demo("graphite")});

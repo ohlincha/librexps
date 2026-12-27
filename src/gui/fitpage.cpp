@@ -198,7 +198,6 @@ FitPage::FitPage(QWidget *parent) : QWidget(parent) {
     table_ = new QTableWidget(view_);
     table_->verticalHeader()->hide(), table_->verticalHeader()->setDefaultSectionSize(26), table_->verticalHeader()->setMinimumSectionSize(20);
     table_->setEditTriggers(QAbstractItemView::NoEditTriggers), table_->setSelectionMode(QAbstractItemView::NoSelection), table_->setFocusPolicy(Qt::NoFocus);
-    connect(table_->horizontalHeader(), &QHeaderView::sectionResized, this, [this](int c) { if (c == 9) breakNote(); });
     table_->horizontalHeader()->setMinimumSectionSize(18), table_->setShowGrid(false), table_->setWordWrap(false), table_->setFrameShape(QFrame::NoFrame);
     table_->setStyleSheet(QStringLiteral("QTableWidget { font-size: 13px; } QTableWidget::item { padding: 0 1px; } QHeaderView, QHeaderView::section { background: transparent; } QHeaderView::section { padding: 4px 3px; font-size: 12px; }"));
     table_->setItemDelegate(new Rows(table_));
@@ -207,6 +206,9 @@ FitPage::FitPage(QWidget *parent) : QWidget(parent) {
         const Fit *f = shown();
         if (f && !second_->isVisible() && row < f->model.peaks.size()) select(f->model.peaks[byEnergy(*f)[row]].name);
     });
+    notes_ = new QLabel(view_);
+    notes_->setObjectName(QStringLiteral("peakNotes")), notes_->setWordWrap(true), notes_->setTextFormat(Qt::RichText), notes_->setStyleSheet(QStringLiteral("font-size: 13px"));
+    vv->addWidget(notes_);
     footer_ = new QLabel(texts::footer(), view_);
     footer_->setWordWrap(true);
     vv->addWidget(footer_);
@@ -432,7 +434,7 @@ void FitPage::show(int line) {
     QTimer::singleShot(0, right_, [this] {   // the scroll area around the answers has measured them before the new text was laid out: a text would lose its last line
         for (QWidget *w = right_; w && w->layout(); w = w->parentWidget()) w->layout()->invalidate(), w->updateGeometry();
     });
-    for (QWidget *w : std::initializer_list<QWidget *>{resid_[0], table_, footer_, scale_, add_, remove_, undoButton_}) w->setVisible(good);
+    for (QWidget *w : std::initializer_list<QWidget *>{resid_[0], table_, notes_, footer_, scale_, add_, remove_, undoButton_}) w->setVisible(good);
     plot_[0]->setLabels(good ? QString() : QStringLiteral("Binding energy (eV)"), QStringLiteral("Intensity (cps)"));   // else it stands under the residual
     if (!good) {   // the data alone
         second_->hide(), title_[0]->hide();
@@ -464,7 +466,7 @@ void FitPage::show(int line) {
         const QString one = QStringLiteral("<b>%1 peaks%2</b> &nbsp; reduced χ² %3");
         const QString first = kind() == FromFile ? QStringLiteral(" (from the file)") : QStringLiteral(" (proposed)");
         title_[0]->setText(one.arg(components(p.fit)).arg(first, texts::chiValue(p.fit.chi2r))), title_[1]->setText(one.arg(components(p.other)).arg(take ? QStringLiteral(" (chosen)") : QString(), texts::chiValue(p.other.chi2r)));
-        fillBoth(line);
+        table_->setColumnHidden(9, false), notes_->hide(), fillBoth(line);
     } else fillTable(f, line);
     int h = table_->horizontalHeader()->sizeHint().height() + 4;
     for (int i = 0; i < table_->rowCount(); ++i) h += table_->rowHeight(i);
@@ -556,7 +558,7 @@ void FitPage::curves(Plot *plot, Plot *resid, const Fit &f, int line) {
 void FitPage::fillTable(const Fit &f, int line) {
     const Theme &t = Theme::current();
     const QString name = seen_.data[line].name, own = base(name);
-    heads(table_, {QString(), QStringLiteral("Line"), QStringLiteral("Shape"), QStringLiteral("Compound or state"), QStringLiteral("Position (eV)"), QStringLiteral("FWHM (eV)"), QStringLiteral("Area (cps eV)"), partOnly(seen_).isEmpty() ? QStringLiteral("at.% of\nsample") : QStringLiteral("at.% of\n") + partOnly(seen_), QStringLiteral("Share\nof line"), QStringLiteral("Note")}, 9, {0, 1, 2, 3, 9});
+    heads(table_, {QString(), QStringLiteral("Line"), QStringLiteral("Shape"), QStringLiteral("Compound or state"), QStringLiteral("Position (eV)"), QStringLiteral("FWHM (eV)"), QStringLiteral("Area (cps eV)"), partOnly(seen_).isEmpty() ? QStringLiteral("at.% of\nsample ± fit") : QStringLiteral("at.% of\n") + partOnly(seen_) + QStringLiteral(" ± fit"), QStringLiteral("Share\nof line"), QStringLiteral("Note")}, 3, {0, 1, 2, 3, 9});
     for (const auto &[c, tip] : {std::pair{1, "The line whose amount this peak belongs to"}, {4, "Binding energy of the maximum; in a doublet of the stronger peak"}, {5, "Full width at half maximum"}, {6, "Above the background; in a doublet both peaks together"}, {7, "At.% of the element in the whole sample. 100 % = all elements fitted"}, {8, "Percent of the area of the line named in the row (all its peaks in this scan)"}, {3, "From the energy and the other lines of the sample"}}) table_->horizontalHeaderItem(c)->setToolTip(QLatin1String(tip));
     const QVector<Foreign> others = foreign(seen_, line, f);
     const int totals = 1 + int(std::count_if(others.cbegin(), others.cend(), [](const Foreign &o) { return !o.same; }));
@@ -590,7 +592,7 @@ void FitPage::fillTable(const Fit &f, int line) {
             b->addItems(texts), b->setCurrentIndex(at), b->setMinimumContentsLength(1);
             for (int j = 0; j < tips.size(); ++j) b->setItemData(j, tips[j], Qt::ToolTipRole);
             b->setToolTip(tips.value(at));
-            b->setStyleSheet(QStringLiteral("QComboBox { font-size: 13px; padding: 0 2px 0 4px; min-width: 0; min-height: 20px; max-height: 20px; margin: %1px 2px; } QComboBox::drop-down { width: 0; border: 0; }").arg(w.note.contains(QLatin1Char('\n')) ? 8 : 1));
+            b->setStyleSheet(QStringLiteral("QComboBox { font-size: 13px; padding: 0 2px 0 4px; min-width: 0; min-height: 20px; max-height: 20px; margin: %1px 2px; } QComboBox::drop-down { width: 0; border: 0; }").arg(1));
             table_->setCellWidget(r, c, b), table_->item(r, c)->setData(Qt::SizeHintRole, QSize(QFontMetrics(table_->font()).horizontalAdvance(texts[at]) + 23, 24));
             b->view()->setMinimumWidth(b->sizeHint().width() + 60), b->ensurePolished(), b->setMaximumWidth(QFontMetrics(b->font()).horizontalAdvance(texts[at]) + 24);   // the open list is as wide as its longest text
             connect(b, &QComboBox::activated, this, [=](int j) { if (j != at) chosen(j); }, Qt::QueuedConnection);   // the table is made anew by it
@@ -629,7 +631,7 @@ void FitPage::fillTable(const Fit &f, int line) {
         if (miss && p.line != QLatin1String("not assigned")) for (int c : {7, 8}) table_->item(r, c)->setText(QStringLiteral("–")), table_->item(r, c)->setToolTip(texts::noShare());
         if (w.warn) note->setForeground(t.warn);
         if (QColor c = t.accent; p.name == peak_) { c.setAlpha(55); for (int j = 0; j < 10; ++j) table_->item(r, j)->setData(Qt::UserRole, c); }
-        table_->setRowHeight(r, w.note.contains(QLatin1Char('\n')) ? 40 : 26);
+        table_->setRowHeight(r, 26);
         ++r;
     }
     const bool away = !f.countedWith.isEmpty(), nothing = !wrong && noneDetected(f, own);
@@ -643,7 +645,6 @@ void FitPage::fillTable(const Fit &f, int line) {
     else if (nothing) put(table_, r, 9, texts::notDetected(), false);
     else if (shaken.more) put(table_, r, 9, texts::shakenShort(shaken.lo, shaken.hi), false)->setForeground(t.warn);
     else if (f.low < f.high) put(table_, r, 9, std::isfinite(f.atLow) ? texts::otherBackgroundsShort(f.atLow, f.atHigh, true) : texts::otherBackgroundsShort(f.low, f.high, false), false)->setToolTip(std::isfinite(f.atLow) ? texts::otherBackgrounds(f.atLow, f.atHigh, true) : texts::otherBackgrounds(f.low, f.high, false));
-    if (!away && !wrong && !nothing && (shaken.more || f.low < f.high)) table_->item(r, 9)->setData(Qt::UserRole + 1, table_->item(r, 9)->text());
     QFont b = table_->font();
     b.setBold(true);
     table_->setRowHeight(r, 26);
@@ -661,23 +662,33 @@ void FitPage::fillTable(const Fit &f, int line) {
         table_->setSpan(i, 1, 1, 3);
         for (int j = 1; j < 9; ++j) if (auto *c = table_->item(i, j)) c->setFont(b);
     }
-    breakNote();
+    table_->setColumnHidden(9, true), fillNotes();
 }
 
-void FitPage::breakNote() {   // the range in the total row: on two lines where the column is too narrow for one
-    if (table_->columnCount() != 10) return;
+void FitPage::fillNotes() {   // below the table, each note once with its peaks: a column has no room for them at 1366 px
+    QStringList order;
+    QMap<QString, QStringList> peaks, whole;
+    QSet<QString> warned;
+    const QColor warn = Theme::current().warn;
     for (int r = 0; r < table_->rowCount(); ++r) {
-        auto *c = table_->item(r, 9);
-        const QString one = c ? c->data(Qt::UserRole + 1).toString() : QString();
-        if (one.isEmpty()) continue;
-        const bool two = QFontMetrics(table_->font()).horizontalAdvance(one) + 8 > table_->columnWidth(9);
-        QString t = one;
-        if (two) t.replace(QRegularExpression(QStringLiteral("^(.*:|can be) ")), QStringLiteral("\\1\n"));
-        if (c->text() == t) continue;
-        const int was = table_->rowHeight(r);
-        c->setText(t), table_->setRowHeight(r, two ? 40 : 26);
-        table_->setFixedHeight(table_->height() + table_->rowHeight(r) - was);
+        const auto *c = table_->item(r, 9);
+        const QString note = c ? c->text().simplified() : QString();
+        if (note.isEmpty()) continue;
+        if (!order.contains(note)) order << note;
+        const QString number = table_->item(r, 0) ? table_->item(r, 0)->text() : QString();
+        if (number.isEmpty()) whole[note] << table_->item(r, 1)->text();
+        else peaks[note] << number;
+        if (c->foreground().color() == warn) warned << note;
     }
+    QStringList out;
+    for (const QString &n : order) {
+        QStringList who;
+        if (const QStringList k = peaks.value(n); !k.isEmpty()) who << (k.size() > 1 ? QStringLiteral("Peaks ") : QStringLiteral("Peak ")) + k.join(QStringLiteral(", "));
+        who << whole.value(n);
+        const QString text = n.toHtmlEscaped();
+        out << QStringLiteral("<b>%1</b>&nbsp; %2").arg(who.join(QStringLiteral(", ")).toHtmlEscaped(), warned.contains(n) ? QStringLiteral("<span style=\"color:%1\">%2</span>").arg(warn.name(), text) : text);
+    }
+    notes_->setText(out.join(QStringLiteral("&nbsp;&nbsp;&nbsp;&nbsp; "))), notes_->setVisible(!out.isEmpty());
 }
 
 void FitPage::fillBoth(int line) {   // the peaks of both models, those at the same energy in one row
@@ -700,6 +711,7 @@ void FitPage::fillBoth(int line) {   // the peaks of both models, those at the s
     QStringList h{QStringLiteral("Compound or state")};
     for (const Fit *x : f) for (const char *c : {"position (eV)", "FWHM\n(eV)", "area\n(cps eV)", "at.%", "share"}) h << QStringLiteral("%1 peaks: %2").arg(components(*x)).arg(QLatin1String(c)).replace(QLatin1String(c), QString(QLatin1Char('\n')) + QLatin1String(c));
     if (const QString of = partOnly(one); !of.isEmpty()) h.replaceInStrings(QStringLiteral("at.%"), QStringLiteral("at.% of ") + of);
+    h.replaceInStrings(QRegularExpression(QStringLiteral("(at\\.%.*)$")), QStringLiteral("\\1 ± fit"));   // not the ± of Quantify
     heads(table_, h, 0, {0});
     table_->clearSpans(), table_->setRowCount(int(rows.size()) + 1);
     const bool lost[2] = {lostBy(one, line) > 0, lostBy(two, line) > 0};

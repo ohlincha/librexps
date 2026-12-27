@@ -1,3 +1,4 @@
+#include <QDir>
 // Peak fitting on synthetic spectra with known answers and Poisson noise (no measured data).
 // librexps-fittest rules      one small spectrum per rule of the proposed model (ctest)
 // librexps-fittest excluded [N]   a compound that another line excludes, and one that is there (ctest)
@@ -19,6 +20,7 @@
 #include "noise.h"
 
 #ifdef __linux__
+#include <cstring>
 #include <sys/resource.h>
 #endif
 #include <QElapsedTimer>
@@ -1353,8 +1355,20 @@ void demo(const QString &folder) {
         s.name = name;
         for (const Region &r : rs) s.regions << r;
         QString why;
-        check(save(folder + '/' + name + ".json", {fitSample(s)}, &why), qPrintable(why));
+        const SampleFit f = fitSample(s);
+        check(save(folder + '/' + name + ".json", {f}, &why), qPrintable(why));
+        if (std::strcmp(name, "Example overlap")) return;
+        // Cu 3p fitted under Al 2p is no background: the opened file gives about the uncertainty of the Fit page
+        QStringList errors;
+        const auto back = loadSamples({folder + '/' + name + ".json"}, &errors);
+        check(back.size() == 1, "opened");
+        for (const TotalRow &r : assess(back.value(0)).totals) if (r.line == "Al 2p")
+            if (const FitAnswer m = answers(f, 0).amounts; m.verdict == Verdict::Range)   // the Fit page gives only a range: the same one here
+                check(r.use == TotalRow::Range && m.remedy.contains(QString(atText(r)).replace(QString::fromUtf8("–"), " to ")) && std::abs(r.at - f.fits[0].fit.at) < 1, qPrintable("Al 2p beside Cu 3p, the range of the Fit page: " + atText(r) + " / " + m.remedy));
+            else check(r.sigma < 0.2 * r.at && r.sigma > 0.5 * f.fits[0].fit.atErr && std::abs(r.at - f.fits[0].fit.at) < 1 && r.use == TotalRow::Report, qPrintable("Al 2p beside Cu 3p: " + atText(r)));
     };
+    write("Example potassium", {make("C 1s", 280, 300, {{284.8, 1.3, 9000}, {286.3, 1.3, 2500}, {293, 1.4, 4000, 2.8, 0.5}}, 600, 0.01, 1.3, own), oxygen});
+    write("Example potassium cut", {make("C 1s", 280, 294.5, {{284.8, 1.3, 9000}, {286.3, 1.3, 2500}, {293, 1.4, 4000, 2.8, 0.5}}, 600, 0.01, 1.3, own), oxygen});
     write("Example overlap", {make("Al 2p", 68, 86, {{74.5, 1.6, 9000, 0.44, 0.5}, {75.1, 1.9, 21000, 2.3, 0.5, Shape::Voigt, 0.7}, {77.4, 2.1, 14000, 2.3, 0.5, Shape::Voigt, 0.7}}, 2000, 0.01, 1.3, g),
         make("Cu 2p", 925, 960, {{932.8, 1.8, 150000, 19.8, 0.5}, {935.2, 2.6, 100000, 19.8, 0.5}, {943, 5, 40000}}, 8000, 0.01, 1.3, g), make("O 1s", 526, 540, {{531.6, 1.7, 60000}}, 3000, 0.01, 1.3, g), carbon});
     write("Example overlap, Cu 2p missed", {make("Al 2p", 68, 86, {{74.5, 1.6, 9000, 0.44, 0.5}, {75.1, 1.9, 21000, 2.3, 0.5, Shape::Voigt, 0.7}, {77.4, 2.1, 14000, 2.3, 0.5, Shape::Voigt, 0.7}}, 2000, 0.01, 1.3, g),
@@ -1941,7 +1955,7 @@ void readers() {
         else check(!cf2, "fluoropolymer is a name when its CF2 is there");
         check(f.fits[1].fit.model.peaks[0].suggestion.contains("fluoropolymer") == cf2 && peakText(f, 1, f.fits[1].fit, 0).assignment.contains("fluoropolymer") == cf2, "fluoropolymer leaves the names when C 1s has no CF2");
         check(a.text.contains("fluoropolymer at most 1 % of peak 1.") == !cf2, "and the text draws the conclusion");
-        check((a.verdict == Verdict::Several) == f.fits[1].fit.model.peaks[0].suggestion.contains(" or ") && (a.heading == "Several compounds fit") == (a.verdict == Verdict::Several), "several names, and the heading says so");
+        check((a.verdict == Verdict::Several) == f.fits[1].fit.model.peaks[0].suggestion.contains(" or ") && (a.heading == "Can be named with the alternatives given") == (a.verdict == Verdict::Several), "several names, and the heading says so");
         check(!a.text.contains("other compounds"), "the names are written out");
     }
     for (const double at : {933.6, 932.5}) for (const double sat : {942., 948.}) {   // a satellite is named as one, and only where Cu(II) has it
@@ -1967,7 +1981,7 @@ void readers() {
         k.name = "F 1s 1", k.line = "F 1s", k.top = 685, k.topFwhm = 1.6, k.p[Area].value = 1000, k.suggestion = "LiF or NaF";
         p.fit.ok = true, p.fit.model.peaks << k, p.fit.areaCov = {{100}}, p.fit.chi2r = 1, p.fit.total = 1000, p.fit.totalErr = 10, p.fit.backShift = 0, p.notes << n;
         f.data << r, f.fits << p;
-        check(checked(f, 0).species.heading == (part >= 0.1 ? "Several compounds fit" : "Names possible"), "yellow only where it has weight");
+        check(checked(f, 0).species.heading == (part >= 0.1 ? "Can be named with the alternatives given" : "Names possible"), "yellow only where it has weight");
     }
 }
 // Al 2p with Cu 3p beneath: the misfit of Cu 2p goes into the ± of Al
@@ -2759,6 +2773,226 @@ void besideOthers(const std::string &only = {}) {   // copper, aluminium, oxide,
     }
 }
 }  // namespace
+// Another element's line where one of this line is expected: what is said about it. Energies: docs/fitting.md, "Lines of other elements"
+void otherElements(const char *only, int seed) {
+    std::printf("Another element in the scan\n");
+    struct Q { const char *what, *line; double lo, hi; std::vector<True> t; };
+    const std::vector<Q> all{
+        {"K10", "C 1s", 280, 299, {{284.8, 1.3, 16000}, {293, 1.4, 10000, 2.8, 0.5}}},
+        {"K1", "C 1s", 280, 299, {{284.8, 1.3, 16000}, {286.4, 1.4, 3000}, {293, 1.4, 1600, 2.8, 0.5}}},
+        {"K0.3", "C 1s", 280, 299, {{284.8, 1.3, 16000}, {286.4, 1.4, 3000}, {293, 1.4, 500, 2.8, 0.5}}},
+        {"K weak C", "C 1s", 280, 299, {{284.8, 1.3, 1500}, {286.4, 1.4, 400}, {293, 1.4, 9000, 2.8, 0.5}}},
+        {"K cut", "C 1s", 280, 294.5, {{284.8, 1.3, 16000}, {293, 1.4, 1600, 2.8, 0.5}}},
+        {"K carbonate", "C 1s", 280, 299, {{284.8, 1.3, 16000}, {289.3, 1.4, 4000}, {292.8, 1.4, 8000, 2.8, 0.5}}},
+        {"K low", "C 1s", 280, 299, {{284.8, 1.3, 16000}, {291.7, 1.4, 4000, 2.8, 0.5}}},
+        {"K strong CO3", "C 1s", 280, 299, {{284.8, 1.3, 5000}, {289.3, 1.4, 12000}, {292.8, 1.4, 3000, 2.8, 0.5}}},
+        {"K1 beside a rise", "C 1s", 278, 299, {{285, 1.5, 13500}, {292.9, 1.25, 13400, 2.8, 0.5}, {304, 3, 60000}}},
+        {"CF3", "C 1s", 280, 299, {{284.8, 1.3, 9000}, {292.9, 1.4, 5000}}},
+        {"weak", "S 2p", 155, 176, {{168.5, 1.6, 260, 1.18, 0.5}}},
+        {"weak2", "Al 2p", 66, 86, {{74.5, 1.6, 330, 0.44, 0.5}}},
+        {"end 0.3", "C 1s", 280, 285.1, {{284.8, 1.3, 16000}}},
+        {"end 1", "C 1s", 280, 285.8, {{284.8, 1.3, 16000}}},
+        {"end 1.6", "C 1s", 280, 286.4, {{284.8, 1.3, 16000}}},
+        {"end 1 low", "O 1s", 530.6, 541, {{531.6, 1.6, 16000}}},
+        {"end Ti", "Ti 2p", 450, 460, {{458.7, 1.2, 12000, 5.7, 0.5}}},
+        {"pi-pi*", "C 1s", 280, 299, {{284.8, 1.3, 16000}, {286.4, 1.3, 5000}, {288.9, 1.2, 4500}, {291.6, 2.2, 900}}},
+        {"CF2", "C 1s", 280, 299, {{284.8, 1.3, 6000}, {292.4, 1.4, 16000}}},
+        {"Ru 3d", "C 1s", 276, 294, {{284.8, 1.3, 12000}, {280.7, 1.0, 12000, 4.17, 0.667}}},
+        {"Ru 3d weak", "C 1s", 276, 294, {{284.8, 1.3, 16000}, {280.7, 1.0, 1500, 4.17, 0.667}}},
+        {"Ru 3d only", "C 1s", 276, 294, {{280.7, 1.0, 12000, 4.17, 0.667}}},
+        {"Ba 3d", "Co 2p", 770, 805, {{780.2, 1.9, 30000, 15.3, 0.667}}},
+        {"Co 2p", "Co 2p", 770, 810, {{780.0, 2.2, 30000, 15.0, 0.5}, {786, 5, 6000}}},
+        {"Cu 3p", "Al 2p", 66, 86, {{75.1, 2.6, 9000, 2.4, 0.5}}},
+        {"Cu 3p + Al", "Al 2p", 66, 86, {{74.4, 1.5, 6000, 0.44, 0.5}, {75.1, 2.6, 9000, 2.4, 0.5}}},
+        {"Sb 3d", "O 1s", 524, 546, {{531.6, 1.6, 8000}, {530.5, 1.4, 12000, 9.34, 0.667}}},
+        {"Sb 3d cut", "O 1s", 524, 537, {{531.6, 1.6, 8000}, {530.5, 1.4, 12000, 9.34, 0.667}}},
+        {"Ru 3p", "Ti 2p", 450, 475, {{462.5, 3.6, 12000}}},
+        {"Ru 3p + Ti", "Ti 2p", 450, 475, {{458.7, 1.2, 12000, 5.7, 0.5}, {462.5, 3.6, 9000}}},
+        {"Br 3p", "Si 2p", 95, 112, {{99.3, 0.8, 4000, 0.61, 0.5}, {103.4, 1.5, 9000, 0.61, 0.5}}},
+        {"Al plasmon", "Si 2p", 95, 112, {{102.7, 2.4, 6000}}},
+        {"Mg KLL", "C 1s", 278, 312, {{284.8, 1.3, 9000}, {301.5, 3, 15000}, {306, 3, 9000}}}};
+    if (!*only || !std::strcmp(only, "faint")) {   // a weak line, sloping background: an area, or a limit near its size; never "no model"
+        int seen = 0, limits = 0;
+        for (int i = 0; i < 24; ++i) {
+            std::mt19937 g(500 + i);
+            const double area = 120 + 15 * i;
+            Sample s;
+            s.regions << make("S 2p", 155, 176, {{168.5, 1.6, area, 1.18, 0.5}}, 1500, 0.02, 1.3, g, false, i % 3 * 8);
+            const Proposal p = propose(s.regions[0]);
+            seen += p.fit.ok, limits += !p.fit.ok && std::isfinite(p.limit);
+            if (!p.fit.ok && !p.fit.problem.contains("at the end of the scan")) check(p.limit > area * 0.8 && p.limit < area + 500 && !p.fit.problem.contains("No model"), qPrintable("weak line: a limit of its size: " + p.fit.problem), p.limit);
+        }
+        std::printf("weak line: %d areas, %d limits\n", seen, limits);
+    }
+    for (const Q &q : all) {
+        if (*only && !QString(q.what).startsWith(only)) continue;
+        std::mt19937 g(seed);
+        Sample s;
+        s.regions << make(q.line, q.lo, q.hi, q.t, 1500, 0.02, 1.3, g);
+        const SampleFit f = fitSample(s);
+        const Fit &x = f.fits[0].fit;
+        const auto says = [&](const char *t) { return f.fits[0].notes.join(" ").contains(QLatin1String(t)); };
+        const QString w = q.what;
+        const char *want = w.startsWith("Ru 3d") ? "may be Ru 3d" : w.startsWith("Ru 3p") ? "may be Ru 3p" : w == "Ba 3d" ? "may be Ba 3d" : w == "Sb 3d" ? "may be Sb 3d" : w.startsWith("Cu 3p") ? "may be Cu 3p" : w == "K cut" ? "may be K 2p" : nullptr;
+        if (want) check(says(want), q.what);
+        else check(!says("may be"), qPrintable("no other element: " + w));
+        if (w == "K strong CO3" || w == "K carbonate" || w == "K10" || w == "K low" || w.startsWith("K1")) check(says("is K 2p"), q.what);
+        if (w == "K cut") {   // the same scan with a model from a file
+            QMap<QString, Model> given;
+            given["C 1s"] = x.model;
+            const SampleFit again = fitSample(s, given);
+            check(again.fits[0].notes.join(" ").count("may be K 2p") == 1, "K 2p cut by the end of the scan, model from a file");
+        }
+        if (w == "Sb 3d cut") {   // the scan ends before the second peak of Sb 3d: "lattice O" is not the only name
+            QString t;
+            for (int i = 0; i < x.model.peaks.size(); ++i) if (std::abs(x.model.peaks[i].top - 530.5) < 0.3) t = peakText(f, 0, x, i).note;
+            check(t.contains("Sb 3d, not excluded"), "O 1s that ends before Sb 3d3/2: not lattice O without a reserve");
+            Sample with = s;   // another line of Sb shows it: marked
+            with.regions << make("Sb 4d", 28, 42, {{34, 1.4, 3000, 1.25, 0.667}}, 1500, 0.02, 1.3, g);
+            check(fitSample(with).fits[0].notes.join(" ").contains("may be Sb 3d"), "Sb 3d in a short scan, Sb 4d measured");
+        }
+        if (w == "Cu 3p + Al") {   // 6000 of 15000 are Al: said, and no compound from a peak that holds most of Cu 3p, too
+            const QRegularExpressionMatch m = QRegularExpression(QStringLiteral("Al is then only about (\\d+) %")).match(f.fits[0].notes.join(" "));
+            check(m.hasMatch() && std::abs(m.captured(1).toDouble() - 40) < 12, "Cu 3p under the main peak: the area left for Al", m.captured(1).toDouble());
+            for (int i = 0; i < x.model.peaks.size(); ++i) check(peakText(f, 0, x, i).assignment == texts::notKnown(), "Cu 3p under the main peak: no Al compound", i);
+        }
+        std::printf("== %s in %s: %s\n", q.what, q.line, x.ok ? "fit" : qPrintable("no fit: " + x.problem));
+        for (int i : byEnergy(x)) if (x.ok) {
+            const Peak &k = x.model.peaks[i];
+            const PeakText t = peakText(f, 0, x, i);
+            std::printf("  %7.2f w %.2f area %7.0f  %-10s | %s | %s\n", k.p[Centre].value, k.p[Fwhm].value, k.p[Area].value, qPrintable(k.line), qPrintable(t.assignment), qPrintable(t.note));
+        }
+        const FitAnswers a = checked(f, 0);
+        std::printf("  amounts: %s\n  species: %s\n", qPrintable(a.amounts.text), qPrintable(a.species.text));
+        for (const Note &n : a.more) std::printf("  . %s\n", qPrintable(n.text.left(170)));
+    }
+}
+
+// a fit made with another program: the marks for lines of other elements, on the component, the line's amount, the report and the JSON
+void openedElements() {
+    std::printf("Another element in a fit from elsewhere\n");
+    std::mt19937 g(5);
+    const auto fitted = [&](const char *line, double lo, double hi, const std::vector<True> &t) {
+        Region r = make(line, lo, hi, t, 1500, 0.02, 1.3, g);
+        r.bg.fill(0, r.be.size()), r.env.fill(0, r.be.size()), r.comps.clear();
+        for (int i = 0; i < r.be.size(); ++i) r.bg[i] = r.env[i] = r.spec.first();
+        int n = 0;
+        for (const True &q : t) {
+            QVector<double> c;
+            for (int i = 0; i < r.be.size(); ++i) {
+                const double y = 0.94 * q.area / q.w * std::exp(-2.7726 * std::pow((r.be[i] - q.centre) / q.w, 2));
+                c << r.bg[i] + y, r.env[i] += y;
+            }
+            r.comps << qMakePair(QString("%1 %2").arg(QString(line)).arg(QChar('a' + n++)), c);
+        }
+        r.spec = r.env, r.exposure = 1;
+        return r;
+    };
+    struct Q { const char *line; double lo, hi; std::vector<True> t; const char *other; int marks; std::vector<True> f1s; };
+    const std::vector<True> none, f{{689, 1.6, 9000}};
+    const std::vector<Q> all{{"C 1s", 280, 300, {{284.8, 1.3, 9000}, {293, 1.4, 4000}, {295.8, 1.4, 2000}}, "K 2p", 2, none}, {"C 1s", 280, 300, {{284.8, 1.3, 9000}, {293, 1.4, 4000}}, "K 2p", 1, none},
+        {"C 1s", 280, 300, {{284.8, 1.3, 9000}, {293, 1.4, 4000}}, "", 0, f}, {"C 1s", 280, 300, {{284.8, 1.3, 9000}, {291.3, 3, 800}}, "", 0, none},
+        {"C 1s", 276, 294, {{284.8, 1.3, 9000}, {280.7, 1, 6000}, {284.9, 1.1, 4000}}, "Ru 3d", 2, none}, {"O 1s", 524, 546, {{530.5, 1.4, 9000}, {531.8, 1.4, 5000}, {539.8, 1.4, 6000}}, "Sb 3d", 2, none},
+        {"Ti 2p", 450, 475, {{458.7, 1.2, 8000}, {464.4, 2, 4000}}, "", 0, none}, {"Ti 2p", 450, 475, {{456.9, 1.6, 8000}, {462.6, 2, 4000}}, "", 0, none}, {"Al 2p", 66, 86, {{74.4, 1.5, 6000}}, "", 0, none}};
+    for (const Q &q : all) {
+        Sample s;
+        s.name = "test";
+        s.regions << fitted(q.line, q.lo, q.hi, q.t);
+        if (!q.f1s.empty()) s.regions << fitted("F 1s", 680, 700, q.f1s);
+        checkSample(&s);
+        const Assessment a = assess(s);
+        int n = 0;
+        for (const Mark &m : a.marks) n += m.place == "component" && m.topic == "element" && m.text.contains(QLatin1String(q.other));
+        const QString about = QString("%1 with %2: marked components").arg(q.line, *q.other ? q.other : "nothing else"), says = QString("may be %1, not").arg(q.other);
+        check(n == q.marks, qPrintable(about), n);
+        if (q.marks) check(a.amounts.level == Level::Check && a.amounts.text.contains(says) && a.amounts.todo.startsWith("Add a") && answersText(a).contains(says, Qt::CaseInsensitive)
+                           && QJsonDocument(toJson(a)).toJson().contains(says.toUtf8()), qPrintable("answer, what to do, report and JSON: " + a.amounts.text + " / " + a.amounts.todo));
+        else check(!answersText(a).contains("may be ") || !a.amounts.text.contains(", not "), qPrintable("nothing said: " + a.amounts.text));
+    }
+    {   // the other element's strong line measured and present: its line in N 1s is still marked, and measuring is not asked for
+        Sample s;
+        s.name = "test";
+        s.regions << fitted("N 1s", 388, 416, {{394.6, 1.8, 6000}, {398.4, 1.5, 5000}, {412.2, 1.8, 3000}}) << fitted("Mo 3d", 222, 240, {{229, 1.2, 9000}});
+        checkSample(&s);
+        const Assessment a = assess(s);
+        int n = 0;
+        for (const Mark &m : a.marks) n += m.place == "component" && m.topic == "element" && m.text.contains(QLatin1String("Mo 3p"));
+        check(n == 2 && a.amounts.level != Level::Ok && !answersText(a).contains("Measure Mo 3d"), "N 1s with Mo 3d measured: Mo 3p marked", n);
+    }
+}
+
+// may species be named? the Fit page and the checks say the same of each file: the demo files and overlaps of Al 2p and Li 1s with 3p lines
+void sameNames(const QString &folder) {
+    QStringList files;
+    for (const QString &n : QDir(folder).entryList({"Example*.json"}, QDir::Files)) files << folder + '/' + n;
+    check(files.size() > 5, "demo files");
+    QTemporaryDir own;
+    for (int n = 0; n < 12; n += 3) {
+        std::mt19937 g(unsigned(700 + n));
+        const double apart = 0.3 + 0.5 * (n % 6), cu = n < 6 ? 14000 : 4000;
+        Sample s;
+        s.name = "overlap " + QString::number(n);
+        s.regions << make("Al 2p", 66, 90, {{75.1 - apart, 1.5, 9000, 0.44, 0.5}, {75.1, 1.9, cu, 2.3, 0.5, Shape::Voigt, 0.7}}, 700, 0.01, 1.3, g)
+                  << make("Cu 2p", 925, 960, {{932.7, 1.4, cu * 11, 19.8, 0.5}}, 3000, 0.01, 1.3, g) << make("C 1s", 280, 294, {{284.8, 1.3, 9000}}, 600, 0.01, 1.3, g);
+        QString why;
+        files << own.filePath(s.name + ".json");
+        check(save(files.last(), {fitSample(s)}, &why), "saved");
+    }
+    int hidden = 0, good = 0;
+    for (const QString &path : files) {
+        QStringList errors;
+        auto back = loadSamples({path}, &errors);
+        QMap<QString, Model> given;
+        QString why;
+        QMap<QString, Model> others;
+        check(loadModels(path, &given, &why, &others) && back.size() == 1, "opened");
+        if (back.size() != 1) continue;
+        const SampleFit f = fitSample(back[0], given);
+        checkSample(&back[0]);
+        const Assessment a = assess(back[0]);
+        bool may = true;
+        for (int i = 0; i < f.fits.size(); ++i) {
+            if (others.isEmpty()) {   // the amount: one statement and one interval on both pages
+                const FitAnswer m = answers(f, i).amounts;
+                const auto row = std::find_if(a.totals.cbegin(), a.totals.cend(), [&](const TotalRow &r) { return r.line == f.data[i].name; });
+                const QByteArray at = (QFileInfo(path).fileName() + ", " + f.data[i].name + ", amount").toUtf8();
+                if (row != a.totals.cend() && std::isnan(row->alone)) {
+                    if (m.verdict == Verdict::Range) check(row->use == TotalRow::Range && m.remedy.contains(QString(atText(*row)).replace(QString::fromUtf8("–"), " to ")), at + ": the same range");
+                    if (m.verdict == Verdict::Check) check(row->use == TotalRow::CheckFirst || row->level == Level::Change, at + ": check first on both");
+                    if (m.verdict == Verdict::DoNotUse) check(row->use == TotalRow::Not, at + ": not on both");
+                    if (m.verdict == Verdict::Good) check(row->use != TotalRow::CheckFirst && row->use != TotalRow::Not && row->level != Level::Change, at + ": can be reported on both");   // Change: another line is not settled, the Fit page says it, too
+                }
+            }
+            const FitAnswer q = answers(f, i).species;
+            if (q.verdict == Verdict::Good || q.verdict == Verdict::None) continue;
+            if (q.verdict == Verdict::Several) {   // a remark at the species with the alternatives, no verdict on the spectrum
+                if (others.isEmpty()) check(a.remarks.join('\n').contains(q.text), (QFileInfo(path).fileName() + ", " + f.data[i].name + ": the alternatives are at the species").toUtf8());
+                continue;
+            }
+            may = false;
+            const QByteArray at = (QFileInfo(path).fileName() + ", " + f.data[i].name).toUtf8();
+            if (others.isEmpty()) check(a.names.join('\n').contains(q.text), at + ": the reason is in the details of the checks");
+            if (q.text.contains("hidden under")) {
+                ++hidden, check(a.species.text.contains("hidden under"), at + ": hidden, in the headline, too");
+                for (const Assigned &c : assignSample(back[0])) if (c.region == f.data[i].name && c.region == "Al 2p" && c.partnerOf < 0) check(c.cands.isEmpty() && c.text.startsWith("hidden under"), at + ": no compound suggested on Species");
+            }
+        }
+        good += may;
+        {   // the table of the verdicts: file, species heading, the first reason
+            QString why;
+            for (int i = 0; i < f.fits.size(); ++i) if (const FitAnswer q = answers(f, i).species; q.verdict != Verdict::Good && q.verdict != Verdict::None) {
+                why += " [" + f.data[i].name + " v" + QString::number(int(q.verdict)) + "] " + q.text.left(70);
+                if (std::getenv("LIBREXPS_NAMES_ALL")) for (const Note &n : f.fits[i].notes) if (n.topic == Topic::Species) why += " {w" + QString::number(int(n.weight)) + " " + n.text.left(60) + "}";
+            }
+            std::printf("TABLE %s | %s | %s || %s\n", qPrintable(QFileInfo(path).completeBaseName()), qPrintable(answerWords(a.species)), qPrintable(why), qPrintable(a.species.text.left(150)));
+        }
+        if (check(may || a.species.level != Level::Ok, (path.toUtf8() + ": the checks name no species either").constData()); !may && a.species.level == Level::Ok) std::printf("  %s\n", qPrintable(a.species.text));
+        check(!may || !a.species.text.contains("name"), path.toUtf8() + ": both let species be named");
+    }
+    check(hidden > 1, "Al 2p hidden under Cu 3p occurs");
+    std::printf("%d files, %d with names possible, %d lines hidden\n", int(files.size()), good, hidden);
+}
+
 int main(int argc, char **argv) {
 #ifdef __linux__
     const rlimit most{rlim_t(8) << 30, rlim_t(8) << 30};   // a loop without an end fails here and does not fill the computer's memory
@@ -2772,9 +3006,12 @@ int main(int argc, char **argv) {
         return 77;
     }
     if (argc > 1 && !study) {
+        if (std::string(argv[1]) == "names" && argc > 2) { sameNames(argv[2]); std::printf(failures ? "%d FAILED\n" : "all passed\n", failures); return failures ? 1 : 0; }
         if (std::string(argv[1]) == "demo" && argc > 2) { demo(argv[2]); return failures; }   // files for screenshots
         if (std::string(argv[1]) == "uncertainty") { uncertainty(argc > 2 ? std::atoi(argv[2]) : 300, argc > 3 ? argv[3] : ""); std::printf(failures ? "%d FAILED\n" : "all passed\n", failures); return failures ? 1 : 0; }
         if (std::string(argv[1]) == "lines") { otherLines(); std::printf(failures ? "%d FAILED\n" : "all passed\n", failures); return failures ? 1 : 0; }
+        if (std::string(argv[1]) == "elements") { otherElements(argc > 2 ? argv[2] : "", argc > 3 ? std::atoi(argv[3]) : 1); std::printf(failures ? "%d FAILED\n" : "all passed\n", failures); return failures ? 1 : 0; }
+        if (std::string(argv[1]) == "elsewhere") { openedElements(); std::printf(failures ? "%d FAILED\n" : "all passed\n", failures); return failures ? 1 : 0; }
         if (std::string(argv[1]) == "answers") { answerTexts(); std::printf(failures ? "%d FAILED\n" : "all passed\n", failures); return failures ? 1 : 0; }
         if (std::string(argv[1]) == "beside") { besideOthers(argc > 2 ? argv[2] : ""); std::printf(failures ? "%d FAILED\n" : "all passed\n", failures); return failures ? 1 : 0; }
         if (std::string(argv[1]) == "lacking") { lacking(); std::printf(failures ? "%d FAILED\n" : "all passed\n", failures); return failures ? 1 : 0; }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(LibreXPS VERSION 0.2.1 LANGUAGES CXX)
+project(LibreXPS VERSION 0.3.0 LANGUAGES CXX)
 # LibreXPS: checks XPS peak fits (analysis only).  src/core: files + checks (Qt Core)
 #   src/cli: librexps-cli    src/gui + src/app: the window (Qt Widgets)
 set(CMAKE_CXX_STANDARD 17)
@@ -32,6 +32,9 @@ enable_testing()
 add_executable(librexps-fittest tests/fit_test.cpp)   # peak fitting on synthetic spectra
 target_compile_definitions(librexps-fittest PRIVATE SPECIES_TEST="${CMAKE_CURRENT_SOURCE_DIR}/tests/species_test.json")
 target_link_libraries(librexps-fittest PRIVATE xps_core)
+add_executable(librexps-sigmatest tests/sigma_test.cpp)   # the uncertainty of the at.%
+target_link_libraries(librexps-sigmatest PRIVATE xps_core)
+add_test(NAME uncertainty COMMAND librexps-sigmatest)
 add_test(NAME fitting-noise COMMAND librexps-fittest noise)   # the random numbers of these tests: the same on every computer
 add_test(NAME fitting-rules COMMAND librexps-fittest rules)
 add_test(NAME fitting-same COMMAND librexps-fittest same)   # a given model is judged like a proposed one
@@ -61,6 +64,8 @@ add_test(NAME fitting-stop COMMAND librexps-fittest stop)
 add_test(NAME fitting-answers COMMAND librexps-fittest answers)   # the texts of three samples
 add_test(NAME fitting-bent COMMAND librexps-fittest bent)   # bent backgrounds: ± and other backgrounds reach the true area
 add_test(NAME fitting-sodium COMMAND librexps-fittest sodium)   # Na KLL beside O 1s
+add_test(NAME fitting-elements COMMAND librexps-fittest elements)   # K 2p, Ru 3d, Ba 3d, Sb 3d, Cu 3p, Ru 3p where the scan's own line is; weak lines
+add_test(NAME fitting-elsewhere COMMAND librexps-fittest elsewhere)   # the same in fits made with other programs
 add_test(NAME fitting-lines COMMAND librexps-fittest lines)   # what the other lines of a sample say
 add_test(NAME fitting-study COMMAND librexps-fittest study)   # many minutes: only with LIBREXPS_FIT_STUDY=1
 set_tests_properties(fitting-study PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200)
@@ -89,11 +94,12 @@ if(Python3_FOUND AND NOT NO_OPENPYXL)
     list(APPEND TEST_ENV "LIBREXPS_WINDOWTEST=$<TARGET_FILE:librexps-windowtest>")
     file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/fit-demo)   # mode Fit: every control, on synthetic samples
     add_test(NAME window-fit-files COMMAND librexps-fittest demo ${CMAKE_BINARY_DIR}/fit-demo)
+    add_test(NAME fitting-names COMMAND librexps-fittest names ${CMAKE_BINARY_DIR}/fit-demo)   # may species be named: the checks say what the Fit page says
     add_test(NAME window-fit COMMAND librexps-windowtest fit ${CMAKE_BINARY_DIR}/fit-demo)
     add_test(NAME window-remote COMMAND librexps-windowtest remote ${CMAKE_BINARY_DIR}/fit-demo $<TARGET_FILE:librexps-cli>)   # every control has a command
     set_tests_properties(window-remote PROPERTIES FIXTURES_REQUIRED fitdemo ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     set_tests_properties(window-fit-files PROPERTIES FIXTURES_SETUP fitdemo)
-    set_tests_properties(window-fit PROPERTIES FIXTURES_REQUIRED fitdemo ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    set_tests_properties(window-fit fitting-names PROPERTIES FIXTURES_REQUIRED fitdemo ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   endif()
   set_tests_properties(parity PROPERTIES ENVIRONMENT "${TEST_ENV}")
 else()   # never silently: a test that fails and says why

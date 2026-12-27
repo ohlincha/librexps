@@ -337,6 +337,21 @@ bool loadFits(const QString &path, QVector<Sample> *samples, QString *error) {
                 back.others << Region::Other{q["line"].toString(), q["area_by_transmission"].toDouble(), num(q["uncertainty"])};
             }
             back.doubt = r["others_describe_signal_alone"].toBool() && !back.others.isEmpty();
+            if (const QJsonObject said = r["result"].toObject()["answers"].toObject()["amounts"].toObject(); f.ok && !said.isEmpty()) {   // the amount, too
+                const QString v = said["verdict"].toString();
+                using U = Region::Said::Use;
+                const U use = v == texts::heading(Topic::Amounts, Verdict::Good) ? U::Report : v == texts::heading(Topic::Amounts, Verdict::Range) ? U::Range
+                            : v == texts::heading(Topic::Amounts, Verdict::DoNotUse) ? U::Not : v == texts::heading(Topic::Amounts, Verdict::Check) ? U::Check : U::None;
+                back.amount = {use, said["text"].toString(), said["remedy"].toString()};
+                static const QRegularExpression span(QStringLiteral("Report ([0-9.]+) to ([0-9.]+) at\\.%"));
+                if (const auto m = span.match(back.amount.todo); use == U::Range && m.hasMatch()) back.amount.from = m.captured(1).toDouble(), back.amount.to = m.captured(2).toDouble();
+                else if (use == U::Range) back.amount.use = U::None;
+            }
+            if (const QJsonObject said = r["result"].toObject()["answers"].toObject()["species"].toObject(); f.ok && !said.isEmpty())   // the checks say what the Fit page says
+                if (const QString v = said["verdict"].toString(); v != texts::heading(Topic::Species, Verdict::None)) {
+                    const bool good = v == texts::heading(Topic::Species, Verdict::Good) || v == texts::heading(Topic::Species, Verdict::Several) || v == QLatin1String("Several compounds fit");   // alternatives: a remark at the species, no verdict (0.2 files wrote the last)
+                    if (!good || (!said["text"].toString().isEmpty() && said["text"].toString() != texts::named())) back.names = {said["text"].toString(), good ? QString() : said["remedy"].toString(), v == texts::heading(Topic::Species, Verdict::DoNotUse), good, good && v != texts::heading(Topic::Species, Verdict::Good)};
+                }
             s.regions << back;
         }
         if (!s.regions.isEmpty()) *samples << s;
@@ -1077,10 +1092,17 @@ static PeakText peakTextFree(const SampleFit &s, int region, const Fit &f, int p
             lines.removeDuplicates();
             if (!lines.isEmpty()) t.note = texts::agrees(lines);
         }
+        // Sb 3d5/2 lies at the energy of an oxide's O 1s; only its other peak (540 eV) tells them apart
+        const QVector<double> &be = s.data[region].be;
+        if (line == QLatin1String("O 1s") && say.contains(QLatin1String("lattice O")) && !be.isEmpty() && std::max(be.first(), be.last()) < 541
+            && std::none_of(s.data.cbegin(), s.data.cend(), [](const Region &r) { return r.name.startsWith(QLatin1String("Sb ")); })) {
+            t.tip = (t.tip.isEmpty() ? t.note : t.tip) + (t.note.isEmpty() ? QString() : QStringLiteral("\n")) + texts::antimonyTip(std::max(be.first(), be.last()));
+            t.note = (t.note.isEmpty() ? QString() : t.note + QLatin1Char('\n')) + texts::antimony();
+        }
         return t;
     }
     t.assignment = texts::notKnown(), t.warn = true;
-    if (say == texts::notSpecies()) for (const Peak &g : f.model.peaks) if (g.under && g.line != line && std::abs(g.top - k.top) < g.topFwhm) { t.note = texts::hidden(g.line); return t; }
+    if (say == texts::notSpecies()) for (const Peak &g : f.model.peaks) if (g.under && g.line != line && covers(k.top, g.top, g.topFwhm)) { t.note = texts::hidden(g.line); return t; }
     t.note = say == QLatin1String("?") || say.isEmpty() ? texts::noneFits() : say;
     return t;
 }
@@ -1123,6 +1145,8 @@ static QString cf2InCarbon(const SampleFit &s, const Fit &f, double *most) {   /
     }
     return QString();
 }
+bool covers(double top, double other, double otherFwhm) { return std::abs(top - other) < otherFwhm; }
+
 FitAnswers answers(const SampleFit &s, int region) {
     FitAnswers out;
     const Proposal &p = s.fits[region];
@@ -1145,6 +1169,19 @@ FitAnswers answers(const SampleFit &s, int region) {
         for (int j : shaken.by) from << s.data[j].name;
         for (Note &n : all) if (n.topic == Topic::Amounts && n.brief.startsWith(QLatin1String("Fit misses the data. "))) n.brief = QStringLiteral("Fit misses the data."), n.remedy.clear();   // how far it is off is in the range below
         all.prepend(texts::shaken(line, from, f.misses() || f.totalDoubtful(), shaken.lo, shaken.hi)), out.amounts.link = from[0];
+    }
+    if (!shaken.more && f.ok && std::isfinite(f.at) && !noneDetected(f, line)) {   // one rule with the checks: an amount another line may count wrongly is not settled
+        static const QRegularExpression counted(QStringLiteral("Counted as \\S+: ([0-9.]+) % of the area"));
+        QStringList by;
+        QString how, from;
+        for (int j = 0; j < s.data.size(); ++j) {
+            const Fit &g = s.fits[j].fit;
+            if (j == region || !g.ok || !std::isfinite(g.at) || element(s.data[j].name) == element(line)) continue;
+            for (const Note &n : notes(s.data[j].name, s.fits[j]))
+                if (const auto m = counted.match(n.text); n.topic == Topic::Amounts && n.weight == Weight::Check && m.hasMatch() && g.at * m.captured(1).toDouble() / 100 >= 1 && !by.contains(element(s.data[j].name)))
+                    by << element(s.data[j].name), how = n.remedy, from = from.isEmpty() ? s.data[j].name : from;
+        }
+        if (!by.isEmpty()) all.prepend(texts::changesWhen(line, by, how)), out.amounts.link = from;
     }
     for (FitAnswer *a : {&out.fit, &out.amounts, &out.species}) {
         a->topic = a == &out.fit ? Topic::ThisFit : a == &out.amounts ? Topic::Amounts : Topic::Species;
@@ -1189,6 +1226,7 @@ FitAnswers answers(const SampleFit &s, int region) {
             only = only && most == Weight::Check && !part;
             if (a == &out.species)   // a peak that is not proven: not also "one peak with a tail"
                 for (const Note &q : Notes(all)) if (!q.doubtful.isEmpty()) all.removeIf([&](const Note &n) { return n.remedy == texts::onlySum() && std::any_of(n.peaks.cbegin(), n.peaks.cend(), [&](int k) { return q.doubtful.contains(k); }); });
+            if (a == &out.species) std::stable_partition(all.begin(), all.end(), [](const Note &n) { return n.several; });   // the names with their alternatives first, then the remarks
             // at most two remarks, the heavier first; harmless ones only when there is nothing to check
             for (Weight w : {Weight::DoNotUse, Weight::Check, Weight::Info}) {
                 if (w == Weight::Info && most != Weight::Info) break;

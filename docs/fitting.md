@@ -130,7 +130,7 @@ The statistics on many spectra (`librexps-fittest study`, many minutes) run only
    **K 2p in the C 1s scan.** K 2p3/2 lies at 292.9 (KCl) and 293.2 eV (KBr) with C 1s at 284.8 eV, K 2p1/2 2.8 eV higher [14]; area ratio 1.35 : 2.62 [15], taken as 1:2. CF₂, CF₃ and the satellites of aromatic carbon lie nearby.
    Only when the model has a peak near these energies, or there is no model, a second one is made with this doublet as one more line: 7.2 to 9.6 eV above the largest C 1s peak (an assumption around [14]), FWHM 0.6 to 2.8 eV, area free.
    Shape: the usual product with m = 0.3, or a Voigt line with an m of its own (0 to 0.9) when that lowers BIC, with or without the C peaks within 3 eV of K 2p; all peaks are then proposed again with it. With the usual shape alone the flanks of a line with m = 0.7 went to the background and to C peaks that were not there, and K came out about 24 % low. Without a clear answer from BIC the usual shape stays, and what the free m changes in the areas is added to ±.
-   It is K 2p when both of these hold: the K 2p1/2 peak is in the data (one peak of any width up to 6 eV instead of the doublet raises BIC by more than 10, and the scan reaches 0.5 eV beyond it), and the model without K has no lower BIC.
+   It is K 2p when both of these hold: the K 2p1/2 peak is in the data (one peak of any width up to 6 eV instead of the doublet raises BIC by more than 10, and the scan reaches 0.5 eV beyond it; the range fitted then includes K 2p1/2), and the model without K has no lower BIC.
    When K 2s was measured and has a peak, that shows K: the K 2p area is then expected from it (3.97 ÷ 2.27 [15] with the escape depth as for 3p, ± 15 %, an assumption) and the model without K must be better by more than 10 to be kept.
    A K 2s scan without a peak whose limit is less than half of what the peak would need: C. Otherwise, when the models are within 10 (few counts, or a scan that ends before K 2p1/2), the peak stays C and the text says that it may be K 2p, with its share.
    K 2p is not in the C area; it has its own at.% unless K is counted with another line of it ("One line per element", below). When the scan ends before K 2p1/2, the checks of a saved fit count the measured K 2p3/2 only, two thirds of K. K 2s in a survey is not read. More peaks than these near 293 eV, or K with two chemical states, are not tried.
@@ -340,6 +340,21 @@ Synthetic spectra of the study (566 fits that describe the data): at the ends ne
 All in `src/core/fit_texts.h`: one sentence each, naming the line and what it means for the number, with its remedy.
 `answers()` puts them under three questions: does this fit describe the data, can the amounts be reported, can the peaks be named.
 Each answer has a verdict, at most two remarks (the heavier first), what to do, and the numbers of the peaks it is about; the other remarks follow as "Also".
+**Lines of other elements.** Where a scan can hold a line of an element nobody looked for, the peak is marked "may be ...", with its share of the area and the line to measure. Energies of the elements: [19]; compounds up to 4 eV higher (an assumption); splitting: [19]; ratio: 1:2, 2:3 or 3:4.
+
+| Scan | Other line | Marked when |
+|---|---|---|
+| C 1s | K 2p | see "K 2p in the C 1s scan" |
+| C 1s | Ru 3d | a peak at 279.3-282.3 eV, or both peaks of the doublet |
+| O 1s | Sb 3d | 3d3/2 is in the scan (9.3 eV higher), or Sb was measured. A scan that ends before 540 eV cannot tell: no mark |
+| Co 2p | Ba 3d | the Ba 3d doublet alone describes the scan better than the Co 2p model (15.2 and 15.0 eV apart, ratio 2:3 and 1:2) |
+| Ti 2p | Ru 3p | a peak of its own at 460.6-463.9 eV |
+| Al 2p | Cu 3p | both peaks, or a peak at 75.9-78.5 eV that no known Al compound has. Cu 2p measured: Cu 3p is in the fit |
+| S 2p | Se 3p, Bi 4f | both peaks; Bi 4f also from 156.5-159.8 eV |
+| N 1s | Mo 3p | both peaks |
+
+No mark when the other element's strong line was measured and is not there. Test: `librexps-fittest elements`. Not marked: Br 3p (182 eV) does not lie on Si 2p; the Al plasmon and Mg KLL (Auger) are not recognized, the fit names no compound there.
+
 **One line per element.** An element measured with several lines (K 2s and K 2p, Al 2p and Al 2s with a factor of the user's own) is in the 100 at.% once.
 The rule is that of the Quantify page: the line in the best order comes first, of equally good ones the one with the smaller counting noise relative to its area, then the larger area.
 Here the order is: free of lines of other elements; with such a line in its fit; with one known to lie there that the fit does not hold (Cu 3s under Al 2s before Cu 3p under Al 2p); the fit bad or leaves signal out; not detected (3σ).

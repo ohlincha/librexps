@@ -75,7 +75,9 @@ C++17 and Qt 6:
 
 `librexps.py` is the original Python engine. It is kept as the reference for the tests.
 
-Latest release: [v0.2.1](https://github.com/ohlincha/librexps/releases/tag/v0.2.1): installers for Windows, macOS and Linux (.deb; also in the APT repository).
+Latest release: [v0.3.0](https://github.com/ohlincha/librexps/releases/tag/v0.3.0): installers for Windows, macOS and Linux (.deb; also in the APT repository).
+
+New in 0.3.0: every at.% has an uncertainty (1σ; `docs/uncertainty.md`). K 2p beside C 1s is found in more cases, and peaks that may be a line of another element (Ru 3d, Sb 3d, Ba 3d, Cu 3p and others) are marked. Overlaps give a corrected range, elements not seen a limit, and C 1s says whether a fluoropolymer or a sodium carboxylate fits the other lines. Two samples: what changed most comes first.
 
 New in 0.2.1: Examples and the built-in species are common standard compounds; own species can be added from a file.
 

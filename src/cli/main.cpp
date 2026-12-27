@@ -27,6 +27,14 @@
 #include <cstdio>
 
 namespace {
+const char *usage =
+    "librexps-cli [options] PATH...       checks XPS files (.xlsx, text exports, folders) and prints one report per sample\n"
+    "  --findings   every finding with its numbers      --table   the amounts only      --json   everything as data\n"
+    "  --species    likely species of every peak        --species-file FILE   your own list of species\n"
+    "  --rsf FILE   your sensitivity factors            --rsf-from PATH... [--ref LINE] [--save-rsf FILE] --   factors from your own table\n"
+    "librexps-cli --fit|--from-fit [--region NAME] [--model FILE.json] [--save FILE.json] [--table] PATH...   fits the peaks\n"
+    "librexps-cli --remote COMMAND [arguments]   drives the open window; --remote help lists the commands\n"
+    "librexps-cli --help | --version\n";
 QString whyNot(const QString &path) {
     return QFileInfo(path).suffix().startsWith(QLatin1String("opj"), Qt::CaseInsensitive)
         ? QStringLiteral(": Origin project, not read. Open the instrument's Excel file with the same fits (.xlsx)")
@@ -39,7 +47,7 @@ QVector<xps::Sample> run(const QStringList &paths, QVector<xps::TableMatch> *tab
         const QFileInfo fi(p);
         const bool excel = fi.suffix().compare(QLatin1String("xlsx"), Qt::CaseInsensitive) == 0;
         if (excel) tableFiles += xps::isSummaryTable(p);
-        else if (!fi.exists()) errors << fi.fileName() + QStringLiteral(": no such file");
+        else if (!fi.exists()) continue;   // said already
         else if (!xps::isTextExport(p) && !xps::fit::isFitFile(p))
             errors << fi.fileName() + whyNot(p);
     }
@@ -99,6 +107,12 @@ static int remote(const QStringList &args) {
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
+    for (const QString &a : app.arguments().mid(1)) {
+        if (a == QLatin1String("--")) break;
+        if (a == QLatin1String("--remote")) break;   // its own help
+        if (a == QLatin1String("--help") || a == QLatin1String("-h")) { std::fputs(usage, stdout); return 0; }
+        if (a == QLatin1String("--version")) { std::printf("LibreXPS %s\n", LIBREXPS_VERSION); return 0; }
+    }
     if (app.arguments().value(1) == QLatin1String("--remote")) return remote(app.arguments().mid(2));
     QStringList args = app.arguments().mid(1), paths, from;
     QString ref = QStringLiteral("F 1s"), save;
@@ -126,14 +140,24 @@ int main(int argc, char **argv) {
         else if (a == QLatin1String("--table")) table = true;
         else if (a == QLatin1String("--json")) json = true;
         else if (a == QLatin1String("--")) into = &paths;
+        else if (a.startsWith(QLatin1Char('-')) && !QFileInfo::exists(a)) { std::fprintf(stderr, "%s: no such option, or its value is missing. --help lists the options.\n", qPrintable(a)); return 2; }
         else into->append(a);
     }
     if (paths.isEmpty() && from.isEmpty()) {
-        std::fprintf(stderr, "librexps-cli [--findings] [--table] [--json] [--species] [--species-file FILE] [--rsf FILE] [--rsf-from PATH... [--ref LINE] [--save-rsf FILE] --] PATH...\n"
-                             "librexps-cli --remote COMMAND [arguments]   (drives the open window; --remote help lists the commands)\n"
-                             "librexps-cli --fit|--from-fit [--region NAME] [--model FILE.json] [--save FILE.json] [--table] PATH...\n");
+        std::fputs(usage, stderr);
         return 2;
     }
+    bool missing = false;
+    for (const QString &p : paths + from)
+        if (!QFileInfo::exists(p)) {
+            const QFileInfo fi(p);
+            QString near;   // the name meant: a file of the folder that starts alike
+            const auto there = fi.dir().entryList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot);
+            for (const QString &n : there) if (near.isEmpty() && fi.fileName().size() > 2 && n.startsWith(fi.fileName().left(std::max(3, int(fi.fileName().size()) / 2)), Qt::CaseInsensitive)) near = n;
+            std::fprintf(stderr, "%s: no such file%s%s\n", qPrintable(p), fi.dir().exists() ? "" : ", and no such folder", near.isEmpty() ? "." : qPrintable(QStringLiteral(". Did you mean %1?").arg(near)));
+            missing = true;
+        }
+    if (missing && std::none_of(paths.cbegin(), paths.cend(), [](const QString &p) { return QFileInfo::exists(p); }) && std::none_of(from.cbegin(), from.cend(), [](const QString &p) { return QFileInfo::exists(p); })) return 1;
     if (fit) return fitFiles(paths, region, model, fromFit, saveFit, table);
     if (!from.isEmpty()) {
         QVector<xps::TableMatch> t;
@@ -158,8 +182,10 @@ int main(int argc, char **argv) {
     for (const QString &f : left) std::fprintf(stderr, "%s%s\n", qPrintable(QFileInfo(f).fileName()), qPrintable(whyNot(f)));
     QString text;
     QJsonArray all;
+    QVector<xps::Assessment> as;
     for (int k = 0; k < samples.size(); ++k) {
         const xps::Assessment a = xps::assess(samples[k], t[k]);
+        as << a;
         if (json) all << xps::toJson(a);
         else text += (table ? xps::amountsTable(a) : xps::answersText(a)) + QLatin1Char('\n');
     }
@@ -172,6 +198,12 @@ int main(int argc, char **argv) {
             std::stable_sort(s.findings.begin(), s.findings.end(), [](const xps::Finding &a, const xps::Finding &b) { return a.level < b.level; });
         }
     const QVector<xps::Finding> across = samples.size() > 1 ? xps::checkAcross(samples) : QVector<xps::Finding>();
+    if (samples.size() > 1 && !json && !table) {   // what changed most comes before the shifts
+        QString t;
+        for (int i = 0; i < samples.size(); ++i)
+            for (int j = i + 1; j < samples.size(); ++j) if (const auto f = xps::changeBetween(samples[i], as[i], samples[j], as[j]); !f.what.isEmpty()) t += QStringLiteral("  ") + f.what + QLatin1Char('\n');
+        if (!t.isEmpty()) text += QStringLiteral("Changes in amount\n") + t + QLatin1Char('\n');
+    }
     if (json || table) species = false, reports.clear();
     else if (findings || species) text += xps::reportText(samples, across);
     else if (samples.size() > 1) text += xps::reportText({}, across, true);

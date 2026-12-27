@@ -14,6 +14,7 @@
 namespace xps {
 namespace fit {
 namespace {
+constexpr double WeakTimes = 8;   // a line without a usable model whose area is less than so many errors is a weak one, not one of unknown shape; an assumption
 constexpr double Clear = 10;   // BIC difference that decides (Kass, Raftery 1995: "very strong")
 
 struct Line { double lo = NAN, hi = NAN, wmax = 3.2; bool metal = false; };
@@ -411,8 +412,8 @@ QVector<Peak> tungsten5p(const Region &r, const Fit &f, double end) {
     return out;
 }
 
-// K 2p beside C 1s: distance from the main C 1s peak (KCl 292.9, KBr 293.2 eV with C-C at 284.8 eV; 0.7-1.5 eV more to each side), K 2p / K 2s. docs/fitting.md
-constexpr double KFrom = 7.2, KTo = 9.6, KByS = (1.35 + 2.62) / 2.27;
+// K 2p beside C 1s: distance from the main C 1s peak (KCl 292.9, KBr 293.2 eV with C-C at 284.8 eV; 1.5 eV more to each side: C-C and C-O fitted as one peak lie up to 0.9 eV higher), K 2p / K 2s. docs/fitting.md
+constexpr double KFrom = 6.3, KTo = 9.6, KByS = (1.35 + 2.62) / 2.27;
 Peak potassium2p(double main) {
     Peak k;
     k.name = k.line = potassium, k.under = true, k.from = QStringLiteral("K 2s");
@@ -422,6 +423,19 @@ Peak potassium2p(double main) {
     return k;
 }
 
+// Lines of other elements where a scan has its own line, besides those with a treatment of their own (3p lines, W 5p, Na KLL). lo, hi: where the stronger peak can be;
+// split and ratio of the doublet; alone: here, from..to, no usual compound of the scan's own element has a peak, so that one peak is enough. docs/fitting.md, "Lines of other elements"
+struct Guest { const char *host, *line; double lo, hi, split, ratio, from, to; const char *strong; double strongBe; bool whole, under; };   // whole: compared with the scan's own line, not added to it; under: may also lie under the main peak
+const Guest guests[] = {
+    {"C 1s", "K 2p", 291, 294.6, 2.8, 0.5, 0, 0, "K 2s", 378, false, false},
+    {"C 1s", "Ru 3d", 279.3, 282.3, 4.2, 0.667, 279.3, 282.3, "Ru 3p", 461, false, false},
+    {"Co 2p", "Ba 3d", 778.5, 782, 15.2, 0.667, 0, 0, "Ba 4d", 90, true, false},
+    {"O 1s", "Sb 3d", 527.5, 532, 9.3, 0.667, 0, 0, "Sb 3p", 766, false, false},
+    {"Ti 2p", "Ru 3p", 460.6, 463.9, 22.1, 0.5, 460.6, 463.9, "Ru 3d", 280, false, false},
+    {"Al 2p", "Cu 3p", 74, 77.8, 2.2, 0.5, 75.9, 78.5, "Cu 2p", 933, false, true},
+    {"S 2p", "Se 3p", 160, 163.5, 5.8, 0.5, 0, 0, "Se 3d", 55, false, false},
+    {"S 2p", "Bi 4f", 156.5, 160.5, 5.3, 0.75, 156.5, 159.8, "Bi 4d", 440, false, false},
+    {"N 1s", "Mo 3p", 393.5, 399.5, 17.6, 0.5, 0, 0, "Mo 3d", 229, false, false}};
 // the calls of the functions below; when the caller has stopped the calculation all of it is left at once, by this exception
 struct Stopped {};
 void look(const std::atomic_bool *stop) { if (stop && *stop) throw Stopped(); }
@@ -670,6 +684,7 @@ Proposal proposeIn(const Region &r, bool sodium, const QVector<Peak> &extra, con
     int low = int(std::min_element(sm.cbegin(), sm.cbegin() + top + 1) - sm.cbegin());
     int highFrom = dbl.split > 3 && e.last() > e[top] + dbl.split ? int(std::lower_bound(e.cbegin(), e.cend(), e[top] + dbl.split) - e.cbegin()) : top;
     for (const Peak &p : extra) if (p.line == tungsten) highFrom = std::max(highFrom, int(std::min(e.size() - 1, std::lower_bound(e.cbegin(), e.cend(), p.p[Centre].value) - e.cbegin())));   // counts rising towards this line are its own
+    for (const Peak &p : extra) if (p.line == potassium) highFrom = std::max(highFrom, int(std::min(e.size() - 1, std::lower_bound(e.cbegin(), e.cend(), p.p[Centre].value + p.split + 0.8) - e.cbegin())));   // both peaks of K 2p belong to the scan
     int high = int(std::min_element(sm.cbegin() + highFrom, sm.cend()) - sm.cbegin());
     // a rise of 2 % of the peak counts when the lowest point is well away from the peak: a background that bends inside the scan is not described by one background, so the scan is used up to the bend
     auto rises = [&](int end, int at) { return sm[end] - sm[at] > 8 * std::sqrt(std::max(sm[at], 1 / k) / k) / std::sqrt(3.0) && sm[end] - sm[at] > (!info.metal && std::abs(at - top) * step > (at < top ? 1.3 : 2.5) ? 0.02 : 0.1) * (sm[top] - sm[at]); };
@@ -1108,6 +1123,25 @@ Proposal proposeIn(const Region &r, bool sodium, const QVector<Peak> &extra, con
     int sel = 0;
     for (int n = 1; n <= kmax; ++n)
         if (pick[n] >= 0 && rank(by[n][pick[n]], chat) < rank(by[sel][pick[sel]], chat) - Clear) sel = n;
+    // the largest area that a peak of usual width can have at any energy of the known compounds, and at `also`. A free peak can become as wide as the scan, with any area
+    const auto largestLine = [&](double also, double *times = nullptr) {
+        double limit = NAN;
+        QVector<double> at;
+        for (double c = info.lo + 4; c < info.hi - 3.9; c += 0.5) at << c;
+        if (std::isfinite(also)) at << also;
+        for (double c : at) for (double w : {1.4, 2.2}) {
+            if (c < start.lo + 1 || c > start.hi - 1) continue;
+            Model m = by[0][pick[0]].model;
+            Peak p = peakAt(c, w);
+            p.p[Centre] = Param::fix(c), p.p[Fwhm] = Param::fix(w), p.p[Mix] = Param::fix(0.3);
+            p.p[Area].lo = -std::numeric_limits<double>::infinity();   // free to be negative, so that it always has an uncertainty
+            m.peaks.insert(0, p);
+            Fit g = fitOrStop(r, m, stop);
+            shapeSpread(r, &g);
+            if (const Param &a = g.model.peaks[0].p[Area]; g.ok && std::isfinite(a.err)) limit = std::max(std::isfinite(limit) ? limit : 0.0, std::max(0.0, a.value) + 3 * a.err), times ? void(*times = std::max(*times, a.value / a.err)) : void();
+        }
+        return limit;
+    };
     if (sel == 0) {
         Fit one = by[1].isEmpty() ? by[0][0] : by[1][0];
         shapeSpread(r, &one);
@@ -1116,24 +1150,23 @@ Proposal proposeIn(const Region &r, bool sodium, const QVector<Peak> &extra, con
                 out.fit.remedy = texts::moreBackground();
                 double end, to;
                 bool near;
+                if (extra.isEmpty() && !onFlank(r, &end, &to, &near)) {   // a line, but its area is not known: a limit instead
+                    double times = 0;   // the largest area ÷ its error
+                    const double most = largestLine(f.model.peaks[0].p[Centre].value, &times);
+                    if (std::isfinite(most) && times < WeakTimes) {
+                        out.limit = most, out.signal = false, out.fit.remedy.clear();
+                        return refuse(texts::weak(r.name, out.limit));
+                    }
+                }
                 return refuse(onFlank(r, &end, &to, &near) ? (out.fit.remedy = texts::measureTo(to), texts::onFlank(r.name, end, to < end, near)) : texts::notSeparated(r.name));
             }
-        if (ownCount(one.model) == 1 && extra.isEmpty()) out.limit = std::max(0.0, one.model.peaks[0].p[Area].value) + 3 * one.model.peaks[0].p[Area].err;
+        if (ownCount(one.model) == 1 && extra.isEmpty()) {
+            out.limit = std::max(0.0, one.model.peaks[0].p[Area].value) + 3 * one.model.peaks[0].p[Area].err;
+            if (const double most = largestLine(NAN); std::isfinite(most) && !(out.limit < most)) out.limit = most;
+        }
         if (!extra.isEmpty()) {
             out.bare = by[0][pick[0]];
-            out.limit = 0;   // a peak of usual width at any energy of the known compounds: the largest it can be
-            for (double c = info.lo + 4; c < info.hi - 3.9; c += 0.5)
-                for (double w : {1.4, 2.2}) {
-                    if (c < start.lo + 1 || c > start.hi - 1) continue;
-                    Model m = out.bare.model;
-                    Peak p = peakAt(c, w);
-                    p.p[Centre] = Param::fix(c), p.p[Fwhm] = Param::fix(w), p.p[Mix] = Param::fix(0.3);
-                    p.p[Area].lo = -std::numeric_limits<double>::infinity();   // free to be negative, so that it always has an uncertainty
-                    m.peaks.insert(0, p);
-                    Fit g = fitOrStop(r, m, stop);
-                    shapeSpread(r, &g);
-                    if (g.ok) out.limit = std::max(out.limit, std::max(0.0, g.model.peaks[0].p[Area].value) + 3 * (std::isfinite(g.model.peaks[0].p[Area].err) ? g.model.peaks[0].p[Area].err : 0));
-                }
+            out.limit = largestLine(NAN);
             if (!(out.limit > 0)) out.limit = NAN;
         }
         return refuse(texts::noPeak(r.name, out.limit));
@@ -1670,6 +1703,8 @@ SampleFit sampleOrStop(const Sample &s, const QMap<QString, Model> &models, bool
             const double c = k.p[Centre].value;
             if (p->fit.ok && c > 281 && c < 290 && k.p[Area].value > most) most = k.p[Area].value, main = c;
         }
+        for (const Peak &k : p->fit.model.peaks)   // the distance counts from C-C: a stronger carbonate or C-O lies higher
+            if (const double c = k.p[Centre].value; p->fit.ok && c > 283 && c < main - 1 && k.p[Area].value > 0.1 * most) main = c;
         const Peak *here = nullptr;   // what the model without K has at the energy of K 2p3/2
         bool any = !p->fit.ok && (p->signal || !std::isfinite(p->limit));   // no model: K 2p may be the reason
         for (const Peak &k : p->fit.model.peaks) {
@@ -1700,31 +1735,42 @@ SampleFit sampleOrStop(const Sample &s, const QMap<QString, Model> &models, bool
                 if (2 * byS * o.limit / t < here->areaT) return;
             }
         }
+        const auto maybe = [&](double split) {   // K 2p1/2 not in the scan: it stays open. K measured: named below
+            if (!here || measuredElements(s).contains(QStringLiteral("K"))) return;
+            maybeK = here->p[Centre].value, p->notes.prepend(texts::maybePotassium(r.name, numberOf(p->fit, int(here - p->fit.model.peaks.constData())), maybeK, maybeK + split, 100 * here->p[Area].value / p->fit.total));
+        };
+        const bool ends = here && *std::max_element(r.be.cbegin(), r.be.cend()) < here->p[Centre].value + k.split + 0.5;
         Proposal q = proposeOrStop(r, sodium, {k}, stop);
         if (!q.fit.ok && q.bare.ok && !(most > 0)) {   // K 2p alone: no C 1s in this scan
             q.fit = q.bare, q.bare = Fit(), q.signal = q.cut = false;
             shapeSpread(r, &q.fit);
             spreadOrStop(r, &q.fit, stop);
         }
-        if (!q.fit.ok) return;
+        if (!q.fit.ok) { if (ends) maybe(k.split); return; }
         Fit freeM;
         if (const Proposal t = potassiumShape(r, q, k, sodium, stop, &freeM); t.fit.ok) q = t, freeM = Fit();
         const auto &ps = q.fit.model.peaks;
         const Peak &found = ps.last();
         const double be = found.p[Centre].value;
-        if (found.p[Centre].atLimit || found.p[Fwhm].atLimit || !(found.p[Area].value > 3 * std::sqrt(q.fit.noiseCov.isEmpty() ? INFINITY : q.fit.noiseCov.last().last()))) return;
+        if (found.p[Centre].atLimit || found.p[Fwhm].atLimit || !(found.p[Area].value > 3 * std::sqrt(q.fit.noiseCov.isEmpty() ? INFINITY : q.fit.noiseCov.last().last()))) { if (ends) maybe(found.split); return; }
         Model one = q.fit.model;   // the same with one peak of any width instead of the doublet: does the second line show?
         one.peaks.last().split = one.peaks.last().ratio = 0;
         one.peaks.last().p[Fwhm] = Param::free(found.p[Fwhm].value, 0.6, 6);
         one.peaks.last().p[Area] = Param();
         const Fit single = fitOrStop(r, one, stop);
+        Fit bare = p->fit;   // the model without K, over the same energies
+        if (bare.ok && (std::abs(bare.model.lo - q.fit.model.lo) > 0.05 || std::abs(bare.model.hi - q.fit.model.hi) > 0.05)) {
+            Model m = bare.model;
+            m.lo = q.fit.model.lo, m.hi = q.fit.model.hi;
+            bare = fitOrStop(r, m, stop);
+        }
         double chat = INFINITY, corr = 1;
-        for (const Fit *g : std::initializer_list<const Fit *>{&q.fit, &p->fit, &single}) {
+        for (const Fit *g : std::initializer_list<const Fit *>{&q.fit, &bare, &single}) {
             const double c = g->select / std::max(1, g->points - g->nfree);
             if (g->ok && c < chat) chat = c, corr = g->corr;
         }
         chat = std::max(1.0, chat) * corr;
-        const double score = bic(q.fit, chat), without = p->fit.ok ? bic(p->fit, chat) : INFINITY;
+        const double score = bic(q.fit, chat), without = bare.ok ? bic(bare, chat) : INFINITY;
         const bool second = be + found.split < q.fit.be.last() - 0.5 && single.ok && bic(single, chat) > score + Clear;
         if (sure ? score <= without + Clear : second && score <= without) {
             const double plainChi = p->fit.chi2r;
@@ -1738,8 +1784,7 @@ SampleFit sampleOrStop(const Sample &s, const QMap<QString, Model> &models, bool
             if (without < INFINITY) p->notes.prepend(texts::whyPotassium(r.name, n, plainChi));
             p->notes.prepend(texts::potassium(r.name, n, be, be + found.split, sure));
         }
-        else if (here && !sure && score <= without + Clear && !measuredElements(s).contains(QStringLiteral("K")))   // K measured: named below
-            maybeK = here->p[Centre].value, p->notes.prepend(texts::maybePotassium(r.name, numberOf(p->fit, int(here - p->fit.model.peaks.constData())), maybeK, maybeK + found.split, 100 * here->p[Area].value / p->fit.total));
+        else if (!sure && score <= without + Clear) maybe(found.split);
     };
     auto say5p = [](const Region &r, Proposal *p) {
         QVector<int> n;
@@ -2034,6 +2079,92 @@ SampleFit sampleOrStop(const Sample &s, const QMap<QString, Model> &models, bool
         if (!out.fits[i].fit.ok && !std::any_of(s.regions.cbegin(), s.regions.cend(), [&](const Region &g) { return base(g.name) != base(out.data[i].name) && g.name.section(' ', 0, 0) == out.data[i].name.section(' ', 0, 0); }))
             elementsHere.remove(out.data[i].name.section(' ', 0, 0));
     const bool sodiumHere = alK && elementsHere.contains(QStringLiteral("Na"));
+    // a line of another element that explains a peak as well as the scan's own one does: energies of these peaks and the name of the line
+    const auto otherElements = [&](int i, Proposal *p) {
+        QVector<QPair<double, QString>> found;
+        const Region &r = out.data[i];
+        const QString line = base(r.name);
+        if (!p->fit.ok) return found;
+        const auto own = [&](const Peak &k) { return k.line == line && !k.under && !k.copy && k.p[Area].value > 3 * k.p[Area].err / std::sqrt(std::max(1.0, p->fit.chi2r)); };
+        for (const Guest &g : guests) {
+            const QString name = QLatin1String(g.line);
+            if (line != QLatin1String(g.host) || std::any_of(p->fit.model.peaks.cbegin(), p->fit.model.peaks.cend(), [&](const Peak &k) { return k.line.startsWith(name); })) continue;
+            if (std::any_of(p->notes.cbegin(), p->notes.cend(), [&](const Note &x) { return (x.first && x.text.contains(name)) || x.text.contains(QStringLiteral("may be ") + name); })) continue;   // already said
+            bool absent = false;   // its strong line was measured, and is not there
+            for (int j = 0; j < out.fits.size(); ++j) absent |= base(out.data[j].name) == QLatin1String(g.strong) && !out.fits[j].fit.ok && !out.fits[j].signal && !out.fits[j].cut;
+            if (absent) continue;
+            const double end = p->fit.be.isEmpty() ? NAN : std::max(p->fit.be.first(), p->fit.be.last());
+            QVector<int> at;
+            bool second = false;
+            const auto &ks = p->fit.model.peaks;
+            for (int a = 0; a < ks.size() && at.isEmpty(); ++a) if (own(ks[a]) && ks[a].p[Centre].value > g.lo && ks[a].p[Centre].value < g.hi)
+                for (int b = 0; b < ks.size() && at.isEmpty(); ++b) if (own(ks[b])) {
+                    const double d = ks[b].p[Centre].value - ks[a].p[Centre].value, q = ks[b].p[Area].value / ks[a].p[Area].value;
+                    if (std::abs(d - g.split) < 0.35 && q > 0.6 * g.ratio && q < 1.5 * g.ratio) at = {a, b}, second = true;
+                }
+            const bool there = elementsHere.contains(name.section(' ', 0, 0));   // the element was found in another scan
+            if (at.isEmpty() && (there || g.to > 0)) for (int a = 0; a < ks.size(); ++a)
+                if (const double c = ks[a].p[Centre].value; own(ks[a]) && (there ? c > g.lo && c < g.hi : c > g.from && c < g.to && candidates(line, c).isEmpty())) at << a;
+            if (at.isEmpty() && name == potassium && !elementsHere.contains(QStringLiteral("F")))   // a given fit of a scan that ends before the second peak of K 2p: only that one could tell
+                for (int a = 0; a < ks.size(); ++a) if (const double c = ks[a].p[Centre].value; own(ks[a]) && c > 292.3 && c < g.hi && end < c + g.split + 0.5 && ks[a].p[Fwhm].value < 2.6) at << a;
+            if (at.isEmpty() && g.split > 5 && end > g.lo + g.split + 1) {   // both peaks of the doublet in the scan: is it needed (whole: does it alone describe the scan better)?
+                Model m = p->fit.model;
+                if (g.whole) m.peaks.clear();
+                Peak k;
+                k.name = k.line = name, k.split = g.split, k.ratio = g.ratio;
+                double top = 0, be = NAN;
+                for (int j = 0; j < p->fit.model.peaks.size(); ++j) top = std::max(top, p->fit.model.peaks[j].p[Area].value);
+                for (const Peak &o : ks) if (const double c = o.p[Centre].value; c > g.lo && c < g.hi && !std::isfinite(be)) be = c;
+                if (!std::isfinite(be)) continue;
+                k.p[Centre] = Param::free(be, g.lo, g.hi), k.p[Fwhm] = Param::free(1.5, 0.7, 3.5), k.p[Area] = Param::free(0.5 * top, 0, INFINITY);
+                m.peaks << k;
+                const Fit with = fitOrStop(r, m, stop);
+                if (!with.ok || with.model.peaks.last().p[Centre].atLimit || !(with.model.peaks.last().p[Area].value > 0.03 * top)) continue;
+                m.peaks.last().split = m.peaks.last().ratio = 0;
+                const Fit single = g.whole ? Fit() : fitOrStop(r, m, stop);
+                const double chat = std::max(1.0, with.select / std::max(1, with.points - with.nfree)) * with.corr, score = bic(with, chat);
+                if (!(score < bic(p->fit, chat) - Clear) || (single.ok && !(score < bic(single, chat) - Clear))) continue;
+                second = true;
+                double near = INFINITY;
+                int best = -1;
+                for (int j = 0; j < ks.size(); ++j) if (const double d = std::abs(ks[j].p[Centre].value - with.model.peaks.last().p[Centre].value); ks[j].line == line && d < near) near = d, best = j;
+                if (best >= 0) at << best;
+            }
+            if (at.isEmpty()) continue;
+            const QVector<int> order = byEnergy(p->fit);
+            QVector<int> n;
+            double part = 0;
+            for (int a : at) n << numberOf(p->fit, a), part += ks[a].p[Area].value, found << qMakePair(ks[a].p[Centre].value, name);
+            std::sort(n.begin(), n.end());
+            // the marked peaks are what stands out of the other line; most of it may be under the main peak: the area of the scan's own line without it
+            double rest = NAN;
+            if (g.under && !second) {
+                int main = -1;
+                for (int a = 0; a < ks.size(); ++a) if (own(ks[a]) && !at.contains(a) && (main < 0 || ks[a].p[Area].value > ks[main].p[Area].value)) main = a;
+                if (main >= 0) {
+                    Model m = p->fit.model;
+                    Peak k;
+                    k.name = k.line = name, k.split = g.split, k.ratio = g.ratio;
+                    k.p[Centre] = Param::free(0.5 * (g.lo + g.hi), g.lo, g.hi), k.p[Fwhm] = Param::free(2.5, 1.5, 4), k.p[Area] = Param::free(part, 0, INFINITY);
+                    m.peaks = {ks[main], k};
+                    const Fit with = fitOrStop(r, m, stop);
+                    if (with.ok) {
+                        const double left = with.model.peaks[0].p[Area].value;
+                        if (with.chi2r < 1.5 * std::max(1.0, p->fit.chi2r) && left < 0.9 * (p->fit.total - part)) {
+                            rest = 100 * left / p->fit.total;
+                            found << qMakePair(ks[main].p[Centre].value, QString(QLatin1String("")));   // its name rests on an area and width that are not known
+                        }
+                    }
+                }
+            }
+            p->notes.prepend(texts::otherElement(r.name, n, name, !second && at.size() == 1 && g.split < 5 && at[0] != order.last() ? g.split : 0, second, 100 * part / p->fit.total, QLatin1String(g.strong), g.strongBe, rest));
+        }
+        return found;
+    };
+    const auto otherAt = [](const QVector<QPair<double, QString>> &o, const Peak &k) {
+        for (const auto &q : o) if (std::abs(k.p[Centre].value - q.first) < 0.3) return q.second;   // empty: no name for it, not null
+        return QString();
+    };
     const auto sodiumArea = [&](double *err, QString *peak) {   // area of Na 1s ÷ transmission; peak: its name when there is only one
         const QString na = QStringLiteral("Na 1s");
         Fit f;
@@ -2265,6 +2396,7 @@ SampleFit sampleOrStop(const Sample &s, const QMap<QString, Model> &models, bool
         if (p.undecided) groups(&p.other, ownPeaks(p.other, base(out.data[i].name)));
         // of two that cannot be separated one is not detected when the other is; when neither is, only their sum says something
         const auto apart = [](const Fit &f, const Peak &k) { return !k.group || std::any_of(f.model.peaks.cbegin(), f.model.peaks.cend(), [&](const Peak &g) { return &g != &k && g.group == k.group && !notDetected(g); }); };
+        const QVector<QPair<double, QString>> others = otherElements(i, &p);
         // the largest peak of a line that stands clear of the noise is there, however uncertain its area is with this background
         const auto largest = [](const Fit &f, const Peak &k) { return clearlySeen(f, k.line) && std::none_of(f.model.peaks.cbegin(), f.model.peaks.cend(), [&](const Peak &g) { return g.p[Area].value > k.p[Area].value; }); };
         for (Fit *f : {&p.fit, &p.other})
@@ -2272,7 +2404,7 @@ SampleFit sampleOrStop(const Sample &s, const QMap<QString, Model> &models, bool
                 if (noArea(k) && k.line == base(out.data[i].name)) { k.suggestion = texts::notDetected(); continue; }
                 if (notDetected(k) && k.line == base(out.data[i].name) && !largest(*f, k) && !under.contains(i) && !f->misses() && !partly(*f)) { k.suggestion = apart(*f, k) ? texts::notDetected() : texts::notSpecies(); continue; }
                 if (k.copy) { k.suggestion = texts::copyMark(); continue; }
-                k.suggestion = k.line == notAssigned() ? (k.suggestion.isEmpty() ? texts::otherLine() : k.suggestion) : k.line == QLatin1String("Na KLL") ? texts::augerMark() : k.line == tungsten ? texts::tungstenMark() : k.line != base(p.fit.model.region) ? texts::otherLine() : k.line == QLatin1String("C 1s") && std::abs(k.p[Centre].value - maybeK) < 0.3 ? texts::mayBe(potassium) : under.contains(i) ? texts::mayBe(under[i]) : f->misses() ? texts::notDescribed() : p.totalOnly || k.merged ? texts::notSpecies() : named(*f, k);
+                k.suggestion = k.line == notAssigned() ? (k.suggestion.isEmpty() ? texts::otherLine() : k.suggestion) : k.line == QLatin1String("Na KLL") ? texts::augerMark() : k.line == tungsten ? texts::tungstenMark() : k.line != base(p.fit.model.region) ? texts::otherLine() : k.line == QLatin1String("C 1s") && std::abs(k.p[Centre].value - maybeK) < 0.3 ? texts::mayBe(potassium) : !otherAt(others, k).isNull() ? (otherAt(others, k).isEmpty() ? texts::notSpecies() : texts::mayBe(otherAt(others, k))) : under.contains(i) ? texts::mayBe(under[i]) : f->misses() ? texts::notDescribed() : p.totalOnly || k.merged ? texts::notSpecies() : named(*f, k);
             }
     }
     // what the other lines of the sample exclude leaves the list of names; all of them are judged before any is changed

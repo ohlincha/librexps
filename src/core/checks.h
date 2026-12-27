@@ -21,6 +21,10 @@ struct Ladder {   // equal spacings that recur in three or more lines
     int rungLines = 0;
     double mean = 0, g = 0;             // mean spacing; the spacing pairs are matched with (±0.2 eV)
     QStringList hit;                    // the lines it is seen in
+    // a peak at the ladder's spacing above another. A charged copy cannot be larger than its parent, and the charged part of the
+    // sample is the same in every line: only then ok (docs: the same share within a factor of 2 in three or more lines)
+    struct Copy { int peak, parent; double ratio; bool ok; };
+    QMap<QString, QVector<Copy>> copies;
     QMap<QString, QVector<int>> main;   // per hit line: components that are not the second peak of a doublet
 };
 Ladder ladderTest(const QMap<QString, QVector<Component>> &fit);

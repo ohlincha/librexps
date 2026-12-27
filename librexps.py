@@ -598,7 +598,20 @@ def ladder_test(fit):
         return None
     nl, nh, beyond, hit, mean, g = max(cands, key=lambda c: c[:2])
     ids = {id(c) for n in hit for c in fit[n] if id(c) not in partners(fit[n], n)}
-    return {"nl": nl, "nh": nh, "hit": sorted(hit), "mean": mean, "g": g, "sure": nl >= 3 and beyond, "ids": ids}
+    # a charged copy cannot be larger than its parent, and the charged part of the sample is the same in every line
+    copies = {}
+    for n in sorted(hit):
+        cs = [c for c in fit[n] if id(c) in ids]
+        for c in cs:
+            near = [(abs(c["centre"] - q["centre"] - g), k) for k, q in enumerate(cs) if abs(c["centre"] - q["centre"] - g) <= 0.2]
+            if near:
+                q = cs[min(near)[1]]
+                copies.setdefault(n, []).append([c, q, c["area"] / q["area"] if q["area"] > 0 else math.inf, False])
+    for v in copies.values():
+        for c in v:
+            c[3] = c[2] <= 1 and sum(any(0 < o[2] <= 1 and o[2] <= 2 * c[2] and c[2] <= 2 * o[2] for o in w) for w in copies.values()) >= 3
+    agree = sum(any(c[3] for c in v) for v in copies.values())
+    return {"nl": nl, "nh": nh, "hit": sorted(hit), "mean": mean, "g": g, "sure": nl >= 3 and beyond and agree >= 3, "ids": ids, "copies": copies}
 
 
 def ladders(fit, out):
@@ -675,11 +688,10 @@ def rigid(files, out):
                 out.append(("Warning", ", ".join(group), f"{fa} → {fb}: {moves} eV moved together (gap {group[0]}–{group[1]} {gap} eV unchanged), "
                             f"while " + ", ".join(f"{m} {shifts[m][0]:+.1f}" for m in rest) + " eV did not. Probably differential charging or referencing, no new species.",
                             "Vary the neutraliser settings. Reference both samples the same way."))
-        for n1, n2 in combinations(shifts, 2):
-            s1, s2 = shifts[n1][0], shifts[n2][0]
-            if abs(s1 - s2) > 0.3 and min(abs(s1), abs(s2)) < 0.1:
-                out.append(("Note", f"{n1}, {n2}", f"{fa} → {fb}: {n1} moved by {s1:+.1f} eV, {n2} by {s2:+.1f} eV.",
-                            "Measure with other neutraliser settings."))
+        ns = sorted(shifts)   # the rest in one note, not one per pair of lines
+        if not done and any(abs(shifts[p][0] - shifts[q][0]) > 0.3 and min(abs(shifts[p][0]), abs(shifts[q][0])) < 0.1 for p, q in combinations(ns, 2)):
+            moves = ", ".join(f"{m} {shifts[m][0]:+.1f}" for m in ns)
+            out.append(("Note", ", ".join(ns), f"{fa} → {fb}: the lines moved by different amounts: {moves} eV.", "Measure with other neutraliser settings."))
 
 
 # --- the analyst's summary table: blocks of BE, FWHM, at.% per sample, a label after each block -------------

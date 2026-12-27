@@ -60,6 +60,7 @@ inline Note without(const QStringList &lines, const QString &remedy) {
 inline QString measureTo(double be) { return s("Measure to about %1 eV.").arg(fixed(be, 0)); }
 inline QString widerRange() { return s("Measure again with a wider range."); }
 inline QString moreBackground() { return s("Choose a range with one line and flat background on both sides, or measure it."); }
+inline QString weak(const QString &line, double limit) { return s("%1: signal too weak for an area. Area below %2 cps eV.").arg(line, fixed(limit, 0)); }
 inline QString cutOff(const QString &line) { return s("%1: no area. Scan ends inside the peak.").arg(line); }
 // the counts rise towards an end of the scan where this line cannot be
 inline QString otherLineBegins(const QString &line, double limit) {
@@ -124,7 +125,7 @@ inline Note leaves(const QString &line, double be) {
 inline Note several(const QString &line, int peak) {
     return {Topic::Species, Weight::Check, s("%1: peak %2 is too wide for a single species. It stands for several.").arg(line).arg(peak), s("Use its area only as their sum."), {peak}};
 }
-inline Note manyPeaks(const QString &line) { return {Topic::Species, Weight::Check, s("%1: one oxidation state gives several peaks. A single peak is not the amount of a species.").arg(line), s("Use the total. Find the oxidation state from the shape of the whole line."), {}}; }
+inline Note manyPeaks(const QString &line) { return {Topic::Species, Weight::Info, s("%1: one oxidation state gives several peaks. A single peak is not the amount of a species.").arg(line), s("Use the total. Find the oxidation state from the shape of the whole line."), {}}; }
 // Na KLL at the high-energy end of O 1s; percent: its area relative to Na 1s
 inline QString peaksAt(const QVector<int> &n, const QString &be) { return s("%1 (%2 eV)").arg(peaks(n), be); }
 inline Note augerNot(const QVector<int> &n, const QString &be) {
@@ -163,6 +164,13 @@ inline Note whyTail(const QString &line, int peak, bool graphite, double chi, in
 }
 inline Note maybePotassium(const QString &line, int peak, double be, double be2, double percent) {
     return {Topic::Amounts, Weight::Check, s("%1: peak %5 (%2 eV) may be K 2p, not C. K 2p₁/₂ at %3 eV is uncertain. Counted as C: %4 % of the area.").arg(line, fixed(be, 1), fixed(be2, 1), percentText(percent)).arg(peak), s("Measure K 2s (378 eV)."), {peak}};
+}
+// a line of another element where the scan has its own; second: both peaks of its doublet are in the data; split: its other peak may be under the rest
+inline Note otherElement(const QString &line, const QVector<int> &n, const QString &other, double split, bool second, double percent, const QString &strong, double be, double rest = NAN) {   // rest: % of the area left for the scan's own line when the other line is also under the main peak
+    QStringList t;
+    for (int k : n) t << QString::number(k);
+    return {Topic::Amounts, Weight::Check, s("%1: %2 %3 may be %4, not %5.%6 Counted as %5: %7 % of the area.").arg(line, n.size() > 1 ? s("peaks") : s("peak"), t.join(s(" and ")), other, element(line),
+            second ? s(" Both peaks of the doublet fit.") : split > 0 ? s(" Its second peak is then under the rest, %1 eV higher.").arg(fixed(split, 1)) : QString(), percentText(percent)) + (std::isfinite(rest) ? s(" More of it may be under the main peak: %1 is then only about %2 % of the area.").arg(element(line), fixed(rest, 0)) : QString()), s("Measure %1 (%2 eV).").arg(strong, fixed(be, 0)), n};
 }
 inline Note copies(const QString &line, double distance) {
     return {Topic::Species, Weight::Check, s("%1: peaks %2 eV apart may be copies from uneven charging. Use the total, not the components.").arg(line, fixed(distance, 1)), s("Measure again with better charge compensation."), {}};
@@ -307,7 +315,7 @@ inline Note severalNames(const QString &line, const QVector<int> &n, const QStri
             lines.isEmpty() ? s("Choose from what the sample can contain.") : s("Measure %1.").arg(which), n, brief.join(QLatin1Char(' '))};
 }
 inline Note unknown(const QString &line, const QVector<int> &n) {
-    return {Topic::Species, Weight::Check, s("%1: energy of %2 not in the compound list.").arg(line, peaks(n)), s("Check the energy scale with C 1s. Then look for a compound with this energy."), n};
+    return {Topic::Species, Weight::Info, s("%1: energy of %2 not in the compound list.").arg(line, peaks(n)), s("Check the energy scale with C 1s. Then look for a compound with this energy."), n};
 }
 inline Note cf2(const QString &line, int peak) {
     return {Topic::Species, Weight::Check, s("%1: CF₂ amount not visible. It lies under the graphite satellite (peak %2).").arg(line).arg(peak), s("Use the C-F peak in F 1s (near 688 eV)."), {peak}, s("CF₂ hidden under the graphite satellite.")};
@@ -404,7 +412,7 @@ inline QString topic(Topic t) { return t == Topic::ThisFit ? s("This fit") : t =
 inline QString heading(Topic t, Verdict v) {
     if (v == Verdict::Undecided) return s("Undecided");
     if (v == Verdict::Check) return s("Check first");
-    if (v == Verdict::Several) return s("Several compounds fit");
+    if (v == Verdict::Several) return s("Can be named with the alternatives given");
     if (v == Verdict::Range) return s("Report with range");
     if (v == Verdict::NotDetected) return s("Not detected");
     if (v == Verdict::None) return t == Topic::Amounts ? s("Not determined") : s("No result");
@@ -427,6 +435,10 @@ inline QString uncertain(const QStringList &from) { return listed(from) + (from.
 inline Note shaken(const QString &line, const QStringList &from, bool misses, double lo, double hi) {   // misses: the fit of this line, too
     const QStringList better = misses ? QStringList{line} + from : from;
     return {Topic::Amounts, Weight::Check, s("%1: %2 can be %3, with ± and other backgrounds.").arg(uncertain(from), element(line), span(lo, hi, true)), better.size() > 1 ? s("Improve the fits of %1 first.").arg(listed(better)) : improve(better[0]), {}};
+}
+// another line counts area that may be another element's (K 2p in C 1s): every at.% changes when that is known; as "Will change when ... known" of the checks
+inline Note changesWhen(const QString &line, const QStringList &by, const QString &how) {
+    return {Topic::Amounts, Weight::Check, s("%1 will change when %2 %3 known.").arg(element(line), listed(by), by.size() > 1 ? s("are") : s("is")), how, {}};
 }
 inline QString shakenShort(double lo, double hi) { return s("can be %1").arg(span(lo, hi, true)); }
 // the same once for the sample. check: the elements whose at.% have that range
@@ -524,6 +536,8 @@ inline QString more() { return s("Also"); }
 inline QString notKnown() { return s("compound not known"); }
 inline QString noNumber() { return s("not known"); }
 inline QString notC() { return s("not C"); }
+inline QString antimony() { return s("or Sb 3d, not excluded"); }
+inline QString antimonyTip(double end) { return s("Sb 3d₅/₂ lies at the same energy. Its second peak (540 eV) would show it, but the scan ends at %1 eV. If the sample may contain Sb: measure O 1s up to 545 eV.").arg(fixed(end, 0)); }
 inline QString notCounted() { return s("not counted"); }
 inline QString seeLine(const QString &element, const QString &from) { return s("%1; state: see %2").arg(element, from); }
 inline QString areaFrom(const QString &line, const QString &from) { return s("not %1; area from %2").arg(element(line), from); }

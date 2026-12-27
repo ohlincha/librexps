@@ -282,6 +282,7 @@ MainWindow::MainWindow() {
         head->setProperty("role", "section");
         bv->addWidget(head);
         answerWord_[k] = new QLabel(box);
+        answerWord_[k]->setWordWrap(true);   // "Can be named with the alternatives given" is longer than the panel
         answerText_[k] = new QLabel(box);
         answerText_[k]->setWordWrap(true);
         answerText_[k]->setStyleSheet(QStringLiteral("font-size: 14px"));
@@ -502,7 +503,11 @@ QStringList MainWindow::check() {
         s.findings += species_.last().findings;
         std::stable_sort(s.findings.begin(), s.findings.end(), [](const xps::Finding &a, const xps::Finding &b) { return a.level < b.level; });
     }
-    across_ = samples_.size() > 1 ? xps::checkAcross(samples_) : QVector<xps::Finding>();
+    across_.clear();
+    for (int i = 0; i < samples_.size(); ++i)   // what changed most comes before the shifts
+        for (int j = i + 1; j < samples_.size(); ++j)
+            if (const auto f = xps::changeBetween(samples_[i], assessed_[i], samples_[j], assessed_[j]); !f.what.isEmpty()) across_ << f;
+    if (samples_.size() > 1) across_ += xps::checkAcross(samples_);
     const QSignalBlocker b(sample_);
     sample_->clear();
     for (const auto &s : samples_) sample_->addItem(s.name);
@@ -673,7 +678,7 @@ void MainWindow::showRegion(int k) {
         // no mark: which compounds have a peak here (Species compares their other elements)
         QString sp = i < here.size() ? here[i].text : QString();
         if (sp.startsWith(QLatin1String("uncertain"))) sp = QStringLiteral("Uncertain: the sample charged unevenly");
-        else if (sp.startsWith(QLatin1String("doublet"))) sp[0] = QLatin1Char('D');
+        else if (sp.startsWith(QLatin1String("doublet")) || sp.startsWith(QLatin1String("hidden"))) sp[0] = sp[0].toUpper();
         const QString say = m ? m->text : sp.isEmpty() ? QString() : sp == QLatin1String("?") ? QStringLiteral("No compound in the library at this energy")
                             : here[i].cands.isEmpty() ? sp : QStringLiteral("Energy fits ") + sp;
         const QStringList v{c.name, QString::number(c.centre, 'f', 1), QString::number(c.fwhm, 'f', 1), QString::number(c.area, 'f', 0), say};
@@ -707,7 +712,7 @@ void MainWindow::updateAnswers() {
         const xps::Answer &w = k ? a.species : a.amounts;
         const QString c = marks::colour(w.level).name();
         answerBox_[k]->setStyleSheet(QStringLiteral("QFrame#answer { border: 0; border-left: 4px solid %1; }").arg(c));
-        answerWord_[k]->setText(xps::answerWords(w.level));
+        answerWord_[k]->setText(xps::answerWords(w));
         answerWord_[k]->setStyleSheet(QStringLiteral("color: %1; font-size: 19px; font-weight: 700").arg(c));
         answerText_[k]->setText(w.text);
         answerTodo_[k]->setText(w.todo);
@@ -823,11 +828,11 @@ void MainWindow::fillQuant() {
     const auto &tot = assessed_[s].totals;
     const bool own = std::any_of(tot.cbegin(), tot.cend(), [](const xps::TotalRow &r) { return std::isfinite(r.table); });
     const int last = own ? 3 : 2;
-    columns(grid_, own ? QStringList{QStringLiteral("Line"), QStringLiteral("at.%"), QStringLiteral("at.% in your table"), QString()} : QStringList{QStringLiteral("Line"), QStringLiteral("at.%"), QString()}, last, {1, 2 - (own ? 0 : 1)});
+    columns(grid_, own ? QStringList{QStringLiteral("Line"), QStringLiteral("at.% ± total"), QStringLiteral("at.% in your table"), QString()} : QStringList{QStringLiteral("Line"), QStringLiteral("at.% ± total"), QString()}, last, {1, 2 - (own ? 0 : 1)});
     for (int j = 0; j < last; ++j) grid_->horizontalHeader()->setSectionResizeMode(j, QHeaderView::Fixed), grid_->setColumnWidth(j, j == 2 ? 170 : 105);
     grid_->setRowCount(int(tot.size()));
-    if (std::any_of(tot.cbegin(), tot.cend(), [](const xps::TotalRow &r) { return std::isfinite(r.alone); }))
-        gridNote_->setHtml(muted(QStringLiteral("In brackets: second line of an element, not in the 100 at.%. Value from this line alone.")));
+    const bool second = std::any_of(tot.cbegin(), tot.cend(), [](const xps::TotalRow &r) { return std::isfinite(r.alone); });
+    gridNote_->setHtml(muted(assessed_[s].sigmaText + (second ? QStringLiteral(" In brackets: second line of an element, not in the 100 at.%. Value from this line alone.") : QString())));
     for (int i = 0; i < tot.size(); ++i) {
         const auto &t = tot[i];
         const QColor c = t.level == xps::Level::Ok ? Theme::current().text : marks::colour(t.level);
@@ -838,7 +843,7 @@ void MainWindow::fillQuant() {
             q->setForeground(c);
             if (t.level == xps::Level::No) { QFont f = grid_->font(); f.setBold(true); q->setFont(f); }
         }
-        auto *w = cell(grid_, i, last, t.text);
+        auto *w = cell(grid_, i, last, xps::noteText(t));
         w->setForeground(t.level == xps::Level::Ok ? Theme::current().muted : c);
         w->setToolTip(QStringLiteral("Click for details"));
         for (int j = 0; j <= last; ++j) grid_->item(i, j)->setData(AnchorRole, marks::anchor(t.line));
@@ -870,9 +875,35 @@ void MainWindow::fillSpecies() {
     for (const auto &r : rep.rows) if (!r.checked) rows << r;
     columns(grid_, {QStringLiteral("Likely compound"), QStringLiteral("Found at"), QStringLiteral("Do its elements agree?")}, 2, {});
     grid_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-    grid_->setRowCount(int(rows.size()));
+    double end = NAN, lattice = NAN;   // Sb 3d5/2 lies at the energy of an oxide's O 1s: only its other peak, at 540 eV, tells them apart
+    for (const auto &g : samples_[s].regions) {
+        if (g.name == QLatin1String("O 1s") && !g.be.isEmpty()) {
+            end = std::max(g.be.first(), g.be.last());
+            for (const auto &c : g.components()) if (c.centre >= 529 && c.centre <= 531 && !(lattice >= c.centre)) lattice = c.centre;   // lattice O of a metal oxide
+        }
+        if (g.name.startsWith(QLatin1String("Sb "))) { end = NAN; break; }
+    }
+    // O 1s starts no compound: lattice O has no row of its own, so the reserve gets one
+    const bool reserve = end < 541 && std::isfinite(lattice) && std::none_of(rows.cbegin(), rows.cend(), [](const xps::SpeciesRow &r) { return r.name.startsWith(QLatin1String("lattice O")); });
+    if (reserve) {
+        xps::SpeciesRow r;
+        r.name = QStringLiteral("lattice O (metal oxide)"), r.where << QStringLiteral("O 1s %1 eV").arg(xps::fixed(lattice, 1)), r.agreement = QStringLiteral("one line only: nothing to compare");
+        rows << r;
+    }
+    grid_->setRowCount(int(rows.size() + a.polymers.size()));
+    for (int k = 0; k < a.polymers.size(); ++k) {   // what C 1s, F 1s and Na 1s say about polymers and coatings
+        const auto &q = a.polymers[k];
+        const int r = int(rows.size()) + k;
+        cell(grid_, r, 0, q.name);
+        cell(grid_, r, 1, std::isfinite(q.be) ? QStringLiteral("C 1s %1 eV").arg(xps::fixed(q.be, 1)) : QStringLiteral("–"));
+        const bool sure = q.verdict == QLatin1String("supported");
+        cell(grid_, r, 2, (q.verdict == QLatin1String("undecided") ? QStringLiteral("Cannot be decided") : q.verdict.left(1).toUpper() + q.verdict.mid(1)) + QStringLiteral(": ") + q.why
+             + (q.other.isEmpty() ? QString() : QStringLiteral(" Other causes: ") + q.other + QLatin1Char('.')))->setForeground(marks::colour(sure ? xps::Level::Ok : xps::Level::Change));
+        for (int j = 0; j < 3; ++j) grid_->item(r, j)->setData(AnchorRole, QString());
+    }
     for (int r = 0; r < rows.size(); ++r) {
         const auto &row = rows[r];
+        const bool antimony = end < 541 && row.name.startsWith(QLatin1String("lattice O"));
         QString say = !row.checked ? QStringLiteral("One line only: nothing to compare")
                       : (row.level == xps::Finding::Warning ? QStringLiteral("No: ") : row.partial ? QStringLiteral("Not fully checked: ") : QStringLiteral("Yes: ")) + row.agreement;
         xps::Level l = !row.checked || row.partial ? xps::Level::Change : row.level == xps::Finding::Warning ? xps::Level::Check : xps::Level::Ok;
@@ -884,7 +915,8 @@ void MainWindow::fillSpecies() {
                     for (const QString &w : row.where)
                         if (at.isEmpty() && w.startsWith(xps::base(g.name)) && w.contains(QStringLiteral(" %1 eV").arg(xps::fixed(c.centre, 1))))
                             say = QStringLiteral("%1, %2: %3").arg(marks::word(m->level), c.name, m->text), l = m->level, at = marks::anchor(m->line, m->component);
-        cell(grid_, r, 0, row.name);
+        if (antimony) say += QStringLiteral(". Sb 3d not excluded: measure O 1s up to 545 eV"), l = std::max(l, xps::Level::Change);
+        cell(grid_, r, 0, antimony ? row.name + QStringLiteral(" or Sb 3d") : row.name);
         cell(grid_, r, 1, row.where.join(QStringLiteral(", ")));
         cell(grid_, r, 2, say)->setForeground(marks::colour(l));
         for (int j = 0; j < 3; ++j) grid_->item(r, j)->setData(AnchorRole, at);
@@ -894,7 +926,7 @@ void MainWindow::fillSpecies() {
 
 void MainWindow::fillCompare() {
     if (samples_.size() < 2) return gridNote_->setHtml(muted(QStringLiteral("Open two or more samples to compare.")));
-    QStringList heads{QStringLiteral("at.%")}, lines;
+    QStringList heads{QStringLiteral("at.% ± total")}, lines;
     for (const auto &a : assessed_) {
         heads << a.sample;
         for (const auto &t : a.totals) if (!lines.contains(t.line)) lines << t.line;
@@ -911,7 +943,7 @@ void MainWindow::fillCompare() {
             const xps::TotalRow *t = nullptr;
             for (const auto &q : assessed_[k].totals) if (q.line == lines[i]) t = &q;
             auto *it = cell(grid_, i, k + 1, marks::amountCell(t), true);
-            if (t) it->setToolTip(t->text);
+            if (t) it->setToolTip(xps::noteText(*t));
             it->setForeground(!t ? Theme::current().muted : t->level == xps::Level::Ok ? Theme::current().text : marks::colour(t->level));
         }
     }

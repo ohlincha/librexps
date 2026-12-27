@@ -103,6 +103,10 @@ ratio in the fit.</p>
 <p>Cu<sup>2+</sup> always shows strong "shake-up" satellites between 940 and 946 eV. If they are absent, the component is probably not
 Cu<sup>2+</sup> but Cu<sup>+</sup> or metallic Cu.</p>
 
+<h3 id="element"><a name="element"></a>A peak that may be another element</h3>
+<p>Some lines of two elements have the same energy: K 2p and C 1s (293 eV), Ru 3d and C 1s (281 eV), Cu 3p and Al 2p, Ba 3d and Co 2p, Sb 3d and O 1s,
+Ru 3p and Ti 2p. Counted as the wrong element, both at.% are wrong. Measure the other line named there: it shows whether the element is present.</p>
+
 <h3 id="empty"><a name="empty"></a>Empty components</h3>
 <p>Components with no area change no number, but a reader takes every component in a figure as a species found.
 Remove them.</p>
@@ -142,6 +146,14 @@ Fe 2p; how much they add is not known. With Mg Kα X-rays these overlaps do not 
 <p>Ni 3p (67–71 eV) lies beside Al 2p, and its high-energy side reaches under it. Only that part is counted. Fit Ni 3p in Al 2p, named Ni 3p, with
 its area fixed from Ni 2p. It is too far from Li 1s to matter, unless a peak near 67 eV was named Li.</p>
 
+<h3 id="polymer"><a name="polymer"></a>Polymers and coatings</h3>
+<p>A C 1s peak at 290&ndash;291 eV can be CF2 or carbonate. The distance from CF2 to its F 1s does not depend on charging, and there are 2 F per CF2. The program looks for F 1s 396.4&ndash;397.4 eV above the C 1s peak. "Supported": F fits, and carbonate (3 O per C), shake-up and fluorophosphate fit clearly worse. "Possible": one of them fits, too. "Excluded": too little F there. None of this is proof.</p>
+<p>A sodium carboxylate needs Na: with no Na above the limit there is little or none. C&ndash;H polymers have the energy of surface carbon and cannot be told from it.</p>
+<h3 id="amounts"><a name="amounts"></a>What changed between two samples</h3>
+<p>An amount has changed when the two values, each with 2&sigma;, or the two corrected ranges, do not overlap. Percentages add to 100: one large change moves the others.</p>
+<h3 id="report"><a name="report"></a>What can be reported</h3>
+<p><b>Report in part</b>, <b>Report as ranges</b> or <b>Only in part</b> stands above the amounts when not all of them are certain. Every element is then named once: with its at.%; only as a range, when 1&sigma; is more than a fifth of it (the range is 2&sigma;, or the corrected range of an overlap); only as a limit, when it is not above 2&sigma; of the noise.
+An uncertain element makes all at.% uncertain, because they add to 100. The others are then given without it: their ratio does not depend on it.</p>
 <h3 id="survey"><a name="survey"></a>Seen in the survey, not measured</h3>
 <p>The survey shows an element (its label, or a clear peak at its energy) that has no measured region. It is missing from
 the percentages, so the others come out too high. The amount given is rough: it could be wrong by a factor of two or more. When the element also has a line under Li 1s (Fe, Mn, Co, Ni) or Al 2p (Cu), the amount is a range, from the same estimate as its share of that signal: the low amount usually goes with the low share ("about 0.6–2.2 at.%. Enough to explain 20–90 % of the Li 1s signal"). It is always
@@ -188,7 +200,8 @@ What stands above an amount asks this of you:</p>
 <tr><td><b>Not detected</b></td><td>No signal above three standard deviations. Report the limit, not zero.</td></tr>
 <tr><td><b>Not determined</b></td><td>The scan does not give an amount. The text says why.</td></tr>
 </table>
-<p><b>± and range.</b> ± is one standard deviation: counting noise and the uncertainty of the peak shape. The range covers the backgrounds that were tried, with ±.
+<p><b>± on Check and Quantify.</b> One standard deviation of the at.%: counting noise, background and fit, and 10 % for each sensitivity factor (the scatter between measured and calculated factors). On Fit, ± is only noise and fit. Surface layers, uneven samples and elements not measured are not in it.</p>
+<p><b>± and range on the Fit page.</b> ± is one standard deviation: counting noise and the uncertainty of the peak shape. The range covers the backgrounds that were tried, with ±.
 Neither contains the error of the sensitivity factors, often 10 % or more, nor layers and gradients in depth: at.% assumes a homogeneous sample.
 An at.% is a share of the lines measured. An element without a scan is missing from it, and the others are then too high.</p>
 <p><b>K 2p</b> (near 293 and 296 eV) lies in the scan of C 1s but is potassium: its area is left out of C.

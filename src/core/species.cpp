@@ -3,6 +3,7 @@
 #include <QHash>
 #include <QRegularExpression>
 #include "core/checks.h"
+#include "core/fit.h"
 #include "core/summary.h"
 
 #include <QFile>
@@ -124,6 +125,17 @@ ChargeRef chargeRef(const Sample &s) {
     return r;
 }
 
+QString hiddenUnder(const Region &r) {
+    static const QRegularExpression said(QStringLiteral("hidden under (.+? 3p)"));   // our own fit: as its page says
+    if (const auto m = said.match(r.names.text); m.hasMatch()) return m.captured(1);
+    const QString line = base(r.name);
+    if (line != QLatin1String("Al 2p") && line != QLatin1String("Li 1s")) return {};
+    const QVector<Component> cs = r.components();
+    for (const Component &c : cs) if (c.area > 0 && orbitalOf(c.name, r.name) == line)
+        for (const Component &o : cs) if (const QString l = orbitalOf(o.name, r.name); l.endsWith(QLatin1String(" 3p")) && o.area > 0 && fit::covers(c.centre, o.centre, o.fwhm)) return l;
+    return {};
+}
+
 QVector<Assigned> assignSample(const Sample &s) {
     const QSet<QString> meas = measuredElements(s);
     const ChargeRef cr = chargeRef(s);
@@ -156,6 +168,7 @@ QVector<Assigned> assignSample(const Sample &s) {
         for (const auto &p : doubletPairs(cs, r.name))
             for (const auto &pr : p.pairs) if (own.elsewhere(r, cs[pr.first]) == own.elsewhere(r, cs[pr.second])) mate[pr.first] = pr.second, mainOf[pr.second] = pr.first;   // else one of the two is counted in its own scan
         const int first = int(out.size());
+        const QString over = hiddenUnder(r);
         for (int i = 0; i < cs.size(); ++i) {
             const Component &c = cs[i];
             Assigned a;
@@ -166,7 +179,8 @@ QVector<Assigned> assignSample(const Sample &s) {
                 if (r.name == base(r.name) && at.contains(a.orbital) && tot > 0 && !own.elsewhere(r, c))
                     a.at = at[a.orbital] * (c.areaT + (mate.contains(i) ? cs[mate[i]].areaT : 0)) / tot;
                 static const QRegularExpression sat(QStringLiteral("\\bsat(ellite)?s?\\b"), QRegularExpression::CaseInsensitiveOption);
-                if (sat.match(c.name).hasMatch()) a.text = QStringLiteral("satellite"), a.link = false;
+                if (!over.isEmpty() && a.orbital == base(r.name)) a.text = QStringLiteral("hidden under ") + over, a.link = false;
+                else if (sat.match(c.name).hasMatch()) a.text = QStringLiteral("satellite"), a.link = false;
                 else if (s.laddered() && !doubletTail(c, a.orbital)) a.text = QStringLiteral("uncertain (laddering)");
                 else if (a.orbital == QLatin1String("Cu 2p") && ((c.centre > 937.5 && c.centre < 946.5) || (c.centre > 957.5 && c.centre < 965.5)))
                     // [B] Biesinger 2017: Cu(II) shake-up satellites ~939-945 eV (2p3/2), ~960-963 eV (2p1/2); Cu(0)/Cu(I) have none

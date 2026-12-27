@@ -326,9 +326,9 @@ QVector<Part> parts(const Assessment &a, const xps::Sample &s) {
     // from area to at.%
     Part n;
     n.title = QStringLiteral("From area to at.%");
-    n.intro = QStringLiteral("at.% = area ÷ sensitivity factor, scaled to 100 %."), n.topic = QStringLiteral("quant"), n.link = QStringLiteral("More");
+    n.intro = QStringLiteral("at.% = area ÷ sensitivity factor, scaled to 100 %. ") + a.sigmaText, n.topic = QStringLiteral("quant"), n.link = QStringLiteral("More");
     const bool mine = std::any_of(a.totals.cbegin(), a.totals.cend(), [](const xps::TotalRow &r) { return std::isfinite(r.table); });
-    n.heads = {c("Line"), num("at.%"), num("Area ÷ transmission"), num("Factor"), c("Note")};
+    n.heads = {c("Line"), num("at.% ± total"), num("Area ÷ transmission"), num("Factor"), c("Note")};
     if (mine) n.heads.insert(2, num("at.% in your table"));
     if (std::any_of(a.totals.cbegin(), a.totals.cend(), [](const xps::TotalRow &r) { return std::isfinite(r.alone); }))
         n.foot = QStringLiteral("In brackets: second line of an element, not in the 100 at.%. Value from this line alone.");
@@ -337,7 +337,7 @@ QVector<Part> parts(const Assessment &a, const xps::Sample &s) {
         const auto *r = total(a, l);
         if (!r) continue;
         Row w{at(c(l), l), num(xps::atText(*r)), num(areas.contains(l) ? xps::fixed(areas[l], 0) : QStringLiteral("–")),
-              num(xps::rsf().contains(l) ? xps::fixed(xps::rsf()[l], 3) : areas.contains(l) ? QStringLiteral("none") : QStringLiteral("–")), about(r->text, r->topic, r->level)};
+              num(xps::rsf().contains(l) ? xps::fixed(xps::rsf()[l], 3) : areas.contains(l) ? QStringLiteral("none") : QStringLiteral("–")), about(xps::noteText(*r), r->topic, r->level)};   // as in Quantify and the report
         if (mine) w.insert(2, num(std::isfinite(r->table) ? f1(r->table) : QStringLiteral("–")));
         n.rows << w;
     }
@@ -354,7 +354,10 @@ QVector<Part> parts(const Assessment &a, const xps::Sample &s) {
         const bool table = f.topic == QLatin1String("table") || f.topic == QLatin1String("quant");
         (table ? y : z).rows << Row{c(f.where), about(f.what, table ? QString() : f.topic, f.level == xps::Finding::Note ? Level::Ok : Level::Check), c(f.todo)};
     }
+    for (const QString &w : a.names) z.rows << Row{c(QStringLiteral("Species")), about(w, QStringLiteral("overlap")), c(QString())};
     for (const QString &w : a.notes) z.rows << Row{c(QStringLiteral("Peaks")), about(w, w.contains(QStringLiteral("KLL")) ? QStringLiteral("auger") : QStringLiteral("charging")), c(QString())};
+    for (const auto &w : a.polymers) z.rows << Row{c(QStringLiteral("C 1s")), about(w.text, QStringLiteral("polymer")), c(QString())};
+    if (!a.limits.isEmpty()) z.rows << Row{c(QStringLiteral("Not seen")), about(xps::limitsText(a), QStringLiteral("survey")), c(QStringLiteral("Upper limits from the survey."))};
     if (!y.rows.isEmpty()) out << y;
     if (!z.rows.isEmpty()) out << z;
     return out;
@@ -378,7 +381,7 @@ QString detailsHtml(const Assessment &a, const xps::Sample &s) {
     // joined, never arg() over arg(): a name from a file may hold "%1"
     QString h = QStringLiteral("<a name='top'></a><h2>") + esc(s.name) + QStringLiteral("</h2>") + open;
     auto answer = [&](const QString &what, const xps::Answer &w, const QString &todo) {
-        h += QStringLiteral("<tr>") + cell(what, false, false, "width='90'") + cell(QStringLiteral("<b style='color:") + colour(w.level).name() + QStringLiteral("'>") + xps::answerWords(w.level).replace(QLatin1Char(' '), QStringLiteral("&nbsp;")) + QStringLiteral("</b>"), false, false, "width='130'")
+        h += QStringLiteral("<tr>") + cell(what, false, false, "width='90'") + cell(QStringLiteral("<b style='color:") + colour(w.level).name() + QStringLiteral("'>") + xps::answerWords(w).replace(QLatin1Char(' '), QStringLiteral("&nbsp;")) + QStringLiteral("</b>"), false, false, "width='130'")
              + cell(esc(w.text) + (todo.isEmpty() ? QString() : QStringLiteral("<br><span style='color:") + link + QStringLiteral("'>") + esc(todo) + QStringLiteral("</span>")), false, false) + QStringLiteral("</tr>");
     };
     answer(QStringLiteral("Amounts"), a.amounts, a.amounts.todo);
@@ -445,7 +448,8 @@ QVector<QPair<xps::Sample, xps::TableEntry>> usableForFactors(const QVector<QPai
 QString amountCell(const xps::TotalRow *r) {
     if (!r) return QStringLiteral("–");
     if (std::isfinite(r->alone)) return r->level == Level::No ? QStringLiteral("(do not use)") : xps::atText(*r);
-    if (!std::isfinite(r->at)) return r->topic == QLatin1String("detection") ? QStringLiteral("not found") : QStringLiteral("not measured");
-    return r->level == Level::No ? QStringLiteral("do not use") : f1(r->at) + (r->level == Level::Check ? QStringLiteral(", check") : r->level == Level::Change ? QStringLiteral(", will change") : QString());
+    if (!std::isfinite(r->at)) return r->topic == QLatin1String("detection") ? (std::isfinite(r->limit) ? xps::atText(*r) : QStringLiteral("not found")) : QStringLiteral("not measured");
+    if (std::isfinite(r->lo)) return xps::atText(*r) + QStringLiteral(", corrected");
+    return r->level == Level::No ? QStringLiteral("do not use") : xps::atText(*r) + (r->level == Level::Check ? QStringLiteral(", check") : r->level == Level::Change ? QStringLiteral(", will change") : QString());
 }
 }  // namespace marks

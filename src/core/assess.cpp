@@ -1,5 +1,7 @@
 #include "core/assess.h"
 #include "core/checks.h"
+#include "core/fit.h"
+#include "core/species.h"
 
 #include <QHash>
 #include <QJsonArray>
@@ -20,6 +22,14 @@ S el0(const S &line) { return line.section(' ', 0, 0); }
 S full(const Finding &f) { return f.what + "\nWhat to do: " + f.todo; }
 S notEmpty(const S &a, const S &b) { return a.isEmpty() ? b : b.isEmpty() ? a : a + "\n\n" + b; }
 
+// Lines of another element at the energies of this one, for the components of any fit (our own Fit page has more to go on: otherElements in fit_propose.cpp).
+// lo-hi: energies of the stronger peak; split, ratio: its doublet; from-to: here one narrow component alone is suspicious (0: only as a doublet, or when the element is known to be there)
+struct Rival { const char *line, *other; double lo, hi, split, ratio, from, to; const char *strong; double strongBe; };
+const Rival rivals[] = {{"C 1s", "K 2p", 291.0, 294.6, 2.8, 0.5, 292.3, 294.6, "K 2s", 378}, {"C 1s", "Ru 3d", 279.3, 282.3, 4.2, 0.667, 279.3, 281.0, "Ru 3p", 461},
+                        {"Co 2p", "Ba 3d", 778.5, 782.0, 0, 0, 0, 0, "Ba 4d", 90}, {"O 1s", "Sb 3d", 527.5, 532.0, 9.3, 0.667, 0, 0, "Sb 3p", 766},
+                        {"Ti 2p", "Ru 3p", 460.6, 463.9, 22.1, 0.5, 0, 0, "Ru 3d", 280}, {"Al 2p", "Cu 3p", 74.0, 77.8, 2.2, 0.5, 75.9, 78.5, "Cu 2p", 933},
+                        {"S 2p", "Se 3p", 160.0, 163.5, 5.8, 0.5, 0, 0, "Se 3d", 55}, {"S 2p", "Bi 4f", 156.5, 160.5, 5.3, 0.75, 156.5, 159.8, "Bi 4d", 440},
+                        {"N 1s", "Mo 3p", 393.5, 399.5, 17.6, 0.5, 0, 0, "Mo 3d", 229}};
 struct Band { const char *el, *line, *other; double b0, b1; };
 constexpr double Apart = 1.5;   // a fitted 3p area this far outside the range its 2p line gives is wrong (an assumption: a thin layer on top changes the ratio)
 const Band bands[] = {{"Fe", "Li 1s", "Fe 3p", 53, 56}, {"Mn", "Li 1s", "Mn 3p", 48, 50}, {"Co", "Li 1s", "Co 3p", 60, 61},
@@ -765,6 +775,40 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
         if (lines[line].isEmpty()) lines.remove(line);
     }
 
+    // components that may be a line of another element, whoever made the fit
+    for (const Rival &q : rivals) {
+        const S line = QLatin1String(q.line), other = QLatin1String(q.other), strong = QLatin1String(q.strong), el = el0(line);
+        const bool had = areas.contains(strong);   // its strong line was measured: it decides when it finds nothing, or when the overlap is corrected from it
+        if (sure || !regs.contains(line) || (had && (none.contains(el0(other)) || std::any_of(std::begin(bands), std::end(bands), [&](const Band &b) { return line == QLatin1String(b.line) && other == QLatin1String(b.other); })))) continue;
+        const auto comps = fit.value(line);
+        if (regs[line]->other(other) || std::any_of(comps.cbegin(), comps.cend(), [&](const Component &c) { return orbitalOf(c.name, line) == other; })) continue;
+        double whole = 0;
+        for (const Component &c : comps) whole += c.area;
+        const auto weighs = [&](const Component &c) { return c.area > 0.02 * whole; };
+        QStringList who;
+        double part = 0, be = NAN;
+        for (const Component &a : comps) if (q.split > 0 && who.isEmpty() && weighs(a) && a.centre > q.lo && a.centre < q.hi)
+            for (const Component &b : comps) if (who.isEmpty() && std::abs(b.centre - a.centre - q.split) < 0.35 && b.area > 0.6 * q.ratio * a.area && b.area < 1.5 * q.ratio * a.area)
+                who = QStringList{a.name, b.name}, part = a.area + b.area, be = a.centre;
+        const bool pair = !who.isEmpty(), there = present.contains(el0(other)) && !none.contains(el0(other));
+        const bool fluorine = areas.value("F 1s") > 0;   // CF2, CF3 and AlF3 have these energies
+        if (!pair && (there || (q.to > 0 && !fluorine)))
+            for (const Component &a : comps) {
+                const double lo = there ? q.lo : q.from, hi = there ? q.hi : q.to;
+                const bool partner = std::any_of(comps.cbegin(), comps.cend(), [&](const Component &b) { return line == "Ti 2p" && a.centre - b.centre > 5.2 && a.centre - b.centre < 6.3 && b.area > a.area; });
+                if (weighs(a) && a.centre > lo && a.centre < hi && !partner && (there || a.fwhm < 2.6)) who << a.name, part += a.area, be = a.centre;
+            }
+        if (who.isEmpty()) continue;
+        const double sh = part / whole;
+        const S d = S(had ? "%1: %3 has a peak at %2 eV.%4 It is counted as %5 here: %6 % of the area.\nWhat to do: %7 (%8 eV) is measured: fit this peak as %3 and leave it out of %5."
+                          : "%1: %3 has a peak at %2 eV.%4 It is counted as %5 here: %6 % of the area.\nWhat to do: Measure %7 (%8 eV). If it is %3, fit it as %3 and leave it out of %5.")
+            .arg(join(who), f1(be), other, pair ? S(" Distance and ratio of the two peaks fit %1, too.").arg(other) : there ? S(" %1 is in the sample.").arg(el0(other)) : S(), el, f0(100 * sh), strong, f0(q.strongBe));
+        for (const S &w : who) mark("component", C, line, "May be " + other + ", not " + el + ".", d, "element").component = w;
+        row(line, C, "Check: " + f0(100 * sh) + " % of it may be " + other + ", not " + el + ".", d, "element", std::max(at.contains(line) && !std::isnan(at[line]) ? at[line] : 0.0, 0.0) * sh,
+            f0(100 * sh) + " % of " + line + " may be " + other + ", not " + el + ".", had ? "fit it as " + other : "measure " + strong + " too");
+        lines[line] << Q{1, C, "Some of it may be " + other + ", not " + el + ".", d, "element", "a peak may be " + other + ", not " + el + ", in {}"};
+    }
+
     // charging: which peaks may be copies of which. Only when laddering is detected: equal distances alone are common
     // chemistry, so a merely possible ladder marks nothing and is one sentence in the details.
     if (lad.found && !sure) {
@@ -775,18 +819,12 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
     for (const Finding &f : found) if (f.topic == "auger") A.notes << f.what;
     if (sure)
         for (const S &line : lad.hit)
-            for (int i : lad.main[line]) {
-                const Component &c = fit[line][i];
-                int best = -1;
-                double off = 0;
-                for (int k : lad.main[line]) {
-                    const double o = std::abs(c.centre - fit[line][k].centre - lad.g);
-                    if (o <= 0.2 && (best < 0 || o < off)) best = k, off = o;
-                }
-                if (best < 0) continue;
-                const Component &q = fit[line][best];
-                Mark &m = mark("component", N, line, "May be " + shortName(q.name, line, q.centre) + ", shifted " + f1(c.centre - q.centre) + " eV by charging.", ladFull, "charging");
-                m.component = c.name, m.partner = q.name, m.distance = f1(c.centre - q.centre).toDouble();
+            for (const Ladder::Copy &k : lad.copies[line]) {
+                const Component &c = fit[line][k.peak], &q = fit[line][k.parent];
+                const S from = shortName(q.name, line, q.centre), d = f1(c.centre - q.centre);
+                Mark &m = k.ok ? mark("component", N, line, "May be " + from + ", shifted " + d + " eV by charging.", ladFull, "charging")
+                               : mark("component", C, line, S(k.ratio > 1 ? "Probably a species: larger than " : "Probably a species: share not repeated in the other lines. No simple copy of ") + from + ". Position may be shifted by charging.", ladFull, "charging");
+                m.component = c.name, m.partner = q.name, m.distance = d.toDouble();
             }
     QStringList marked = lines.keys() + hit;
     std::sort(marked.begin(), marked.end());
@@ -1035,8 +1073,383 @@ QMap<QString, QString> countedLines(const Sample &s, const TableEntry *t) {
     return out;
 }
 
-Assessment assess(const Sample &s, const TableMatch &table) { return assessWith(s, table, countedLines(s, table.found ? &table.entry : nullptr)); }
+namespace {
+S span(double lo, double hi) {   // "4–29", "0.6–2.2"
+    const int d = hi < 10 ? 1 : 0;
+    const S a = fixed(lo, d), b = fixed(hi, d);
+    return a == b ? a : a + "–" + b;
+}
+S least(double v) { return v < 1 ? fixed(std::max(0.1, std::ceil(v * 10) / 10), 1) : fixed(std::ceil(v), 0); }   // a limit, rounded up
+Region const *scanOf(const Sample &s, const S &line) {
+    for (const Region &r : s.regions) if (r.name == line) return &r;
+    return nullptr;
+}
 
+// Al 2p with Cu 3p in it: the second way, from Al 2s and Cu 3s beside each other in the survey. Cross-sections at 1487 eV (C 1s = 1):
+// Scofield, J. Electron Spectrosc. Relat. Phenom. 8 (1976) 129, Table 2 (as in sigmas())
+bool alFrom2s(const Survey &sv, double *lo, double *hi) {   // the share of Al in the signal of Al 2p + Cu 3p
+    constexpr double Al2s = 0.753, Al2p = 0.1811 + 0.356, Cu3s = 0.957, Cu3p = 0.848 + 1.63, Off = 0.15;   // Off: escape depth, background
+    const auto s = sv.area(112, 128), p = sv.area(68, 84);
+    if (s.first <= 5 * s.second || p.first <= 5 * p.second) return false;
+    const double q = s.first / p.first, err = std::hypot(Off, std::hypot(s.second / s.first, p.second / p.first)), cu = Cu3s / Cu3p, al = Al2s / Al2p;
+    *lo = std::clamp((q * (1 - err) - cu) / (al - cu), 0.0, 1.0), *hi = std::clamp((q * (1 + err) - cu) / (al - cu), 0.0, 1.0);
+    return true;
+}
+
+void addRanges(Assessment *a, const Survey *sv) {
+    QMap<S, QPair<double, double>> ends = a->corrected;
+    S basis;
+    TotalRow *al = nullptr;
+    bool cu = false;
+    for (TotalRow &r : a->totals) if (std::isfinite(r.at) && std::isnan(r.alone)) { if (r.line == "Al 2p") al = &r; cu |= r.line == "Cu 2p"; }
+    double x0 = 0, x1 = 0;
+    if (sv && al && cu && a->correctedFor.size() == 1 && a->correctedFor[0].line == "Cu 3p" && alFrom2s(*sv, &x0, &x1)) {
+        const auto &q = a->correctedFor[0];
+        const S said = f0(100 * x0) + "–" + f0(100 * x1) + " % of the Al 2p scan is Al (Al 2s and Cu 3s in the survey)";
+        const double s0 = std::max(q.low, 1 - x1), s1 = std::min(q.high, 1 - x0);
+        if (s0 > s1) basis = " " + said + ". This disagrees with Cu 2p: layers, or Al 2s too weak.";
+        else {
+            basis = " " + said + ", used with Cu 2p.";
+            for (int k = 0; k < 2; ++k) {
+                QMap<S, double> c;
+                double whole = 0;
+                for (const TotalRow &r : a->totals) if (std::isfinite(r.at) && std::isnan(r.alone)) whole += c[r.line] = &r == al ? r.at * q.whole * (1 - (k ? s1 : s0)) : r.at;
+                for (auto it = c.cbegin(); it != c.cend(); ++it) (k ? ends[it.key()].second : ends[it.key()].first) = whole > 0 ? 100 * it.value() / whole : 0;
+            }
+        }
+    }
+    if (ends.isEmpty()) return;
+    for (TotalRow &r : a->totals) {
+        if (!ends.contains(r.line) || std::isfinite(r.alone)) continue;
+        r.lo = std::min(ends[r.line].first, ends[r.line].second), r.hi = std::max(ends[r.line].first, ends[r.line].second);
+        if (std::isfinite(r.at)) r.details += (r.details.isEmpty() ? S() : S("\n")) + "Not corrected: " + plusMinus(r.at, r.sigma) + " at.%." + (&r == al ? basis : S());
+    }
+    QStringList o;
+    for (const auto &q : a->correctedFor) if (!o.contains(q.line)) o << q.line;
+    a->sigmaText += (a->sigmaText.isEmpty() ? S() : S(" ")) + "Ranges: corrected for " + join(o) + ", least to most.";
+}
+
+void addLimits(Assessment *a, const Sample &s, const Survey *sv) {
+    QMap<S, double> f = rsf();   // the factors the at.% were calculated with; the instrument's own for lines they lack
+    for (auto it = instrumentRsf().cbegin(); it != instrumentRsf().cend(); ++it) if (!f.contains(it.key())) f[it.key()] = it.value();
+    const QMap<S, double> areas = lineAreas(s, true);
+    double scan = 0, total = 0, share = 0;   // signal per factor: scans; survey, and the at.% it stands for
+    QSet<S> known;
+    for (const TotalRow &r : a->totals) {
+        known << el0(r.line);
+        if (!std::isfinite(r.at) || std::isfinite(r.alone)) continue;
+        if (r.at > 0 && f.value(r.line) > 0) scan = std::max(scan, r.at > 5 ? areas.value(r.line) / f[r.line] / r.at * 100 : 0.0);
+        for (const Look &k : looks) if (sv && r.line == QLatin1String(k.line) && f.value(r.line) > 0) total += std::max(0.0, sv->area(k.lo - 4, k.hi + k.wide).first) / f[r.line], share += r.at;
+    }
+    for (TotalRow &r : a->totals) {
+        const Region *q = scanOf(s, r.line);
+        if (std::isfinite(r.at) || !q || !r.text.startsWith("Not found") || !(scan > 0) || !(f.value(r.line) > 0) || q->spec.isEmpty()) continue;
+        double var = 0, t = 0;
+        int n = 0;
+        for (int i = 0; i < q->spec.size(); ++i) if (std::isfinite(q->spec[i])) var += std::pow(q->sigma(i), 2), t += i < q->trans.size() && q->trans[i] > 0 ? q->trans[i] : 1, ++n;
+        if (!n) continue;
+        const double points = (r.line.endsWith("1s") ? 4 : 6) / q->step;   // eV a line covers; twice the variance: the background is not known better
+        r.limit = 3 * std::sqrt(2 * points * var / n) * q->step / (t / n) / f[r.line] / scan * 100;
+    }
+    if (!sv || share < 30 || !(total > 0)) return;
+    for (const Look &k : looks) {
+        const S l = k.line;
+        if (known.contains(el0(l)) || !(f.value(l) > 0)) continue;
+        const auto v = sv->area(k.lo - 4, k.hi + k.wide);
+        const double most = (std::max(0.0, v.first) + 3 * v.second) / f[l] / total * share;   // all that lies there, with 3 sigma
+        if (v.second > 0 && most < 5) a->limits << Assessment::Limit{l, most};
+    }
+}
+
+// polymers in C 1s. The distance from CF2 to its F 1s does not depend on charging; Gap and Off are settings of this search, not measured here
+void addPolymers(Assessment *a, const Sample &s) {
+    constexpr double Gap = 396.9, Off = 0.5;
+    QMap<S, const TotalRow *> rows;
+    for (const TotalRow &r : a->totals) if (std::isfinite(r.at) && std::isnan(r.alone)) rows[r.line] = &r;
+    const Region *c1 = scanOf(s, "C 1s");
+    if (!c1 || !rows.contains("C 1s")) return;
+    struct P { double be, at; };
+    auto parts = [&](const S &line) {   // the line's own peaks and their at.%, not corrected: only ratios are used
+        QVector<P> v;
+        const Region *r = scanOf(s, line);
+        if (!r || !rows.contains(line)) return v;
+        double sum = 0;
+        for (const Component &c : r->components()) if (orbitalOf(c.name, r->name) == line) sum += c.area;
+        for (const Component &c : r->components()) if (orbitalOf(c.name, r->name) == line && c.area > 0) v << P{c.centre, rows[line]->at * c.area / sum};
+        return v;
+    };
+    const auto c = parts("C 1s"), f = parts("F 1s"), p = parts("P 2p");
+    double most = 0, o = rows.contains("O 1s") ? rows["O 1s"]->at : 0, low = 0;
+    for (const P &q : c) if (q.at > most) most = q.at, low = q.be;
+    const TotalRow &cr = *rows["C 1s"];
+    const double k0 = std::isfinite(cr.lo) ? cr.lo / cr.at : 1, k1 = std::isfinite(cr.hi) ? cr.hi / cr.at : 1;
+    auto much = [&](double at) { return span(at * k0, at * k1) + " at.%"; };
+    const bool noK = !rows.contains("K 2p");
+    const P *cf = nullptr, *acid = nullptr;
+    for (const P &q : c) {
+        if (q.be >= 289.6 && q.be <= 293 && q.at > 0.2 && (!cf || q.at > cf->at) && (noK || q.be < 291.5)) cf = &q;
+        if (q.be >= 287.9 && q.be < 289.6 && q.at > 0.2 && (!acid || q.at > acid->at)) acid = &q;
+    }
+    auto add = [&](const S &name, const S &verdict, const P &q, const S &why, const QStringList &other = {}) {
+        const S rest = other.isEmpty() ? S() : " Other causes: " + join(other) + ".";
+        a->polymers << Assessment::Polymer{name, verdict, q.be, q.at * k0, q.at * k1, why, other.join("; "),
+            "C 1s " + f1(q.be) + " eV, " + much(q.at) + ": " + name + (verdict == "undecided" ? S(" cannot be decided") : " " + verdict) + ". " + why + rest};
+    };
+    if (cf) {
+        double ch2 = 0, near = 0, dist = NAN, phos = 0;
+        for (const P &q : c) if (std::abs(cf->be - q.be - 4.5) <= 0.6) ch2 += q.at;
+        for (const P &q : f) if (std::abs(q.be - cf->be - Gap) <= Off) { near += q.at; if (std::isnan(dist) || std::abs(q.be - cf->be - Gap) < std::abs(dist - Gap)) dist = q.be - cf->be; }
+        for (const P &q : p) if (q.be > 135.3) phos += 6 * q.at;   // fluorophosphates have F 1s at the same energy: up to PF6
+        const double need = 2 * cf->at;
+        QStringList other;   // what fits as well
+        if (o >= 0.8 * 3 * cf->at) other << "carbonate (O enough for it)";
+        if (low < 284.9 && cf->at <= 0.1 * most) other << "shake-up of aromatic or graphitic carbon";   // no more than a tenth of the main peak
+        const S kind = ch2 > 0.4 * cf->at ? "CF2 groups (fluoropolymer with CH2)" : near > 0 ? "CF2 groups (fluoropolymer without CH2)" : "CF2 groups (fluoropolymer)";
+        const S found = "F needed " + much(need) + ", found " + much(near) + (std::isfinite(dist) ? " in F 1s at " + f1(cf->be + dist) + " eV." : S("."));   // where, not how far from C 1s
+        if (!rows.contains("F 1s")) add(kind, "undecided", *cf, scanOf(s, "F 1s") ? "F 1s has no amount." : "F 1s was not measured.", other);
+        else if (near < 0.7 * need) add(kind, "excluded", *cf, near > 0 ? "Too little F: " + S(found).replace(0, 1, "f") : S("No F 1s peak at the distance of CF2."), other);
+        else if (near - phos < 0.7 * need) add(kind, "possible", *cf, found, other << "F in fluorophosphate");
+        else add(kind, other.isEmpty() ? "supported" : "possible", *cf, found + (other.isEmpty() ? S(" Too little O for carbonate, too strong for a shake-up.") : S()), other);
+        if (a->polymers.last().why.contains("too strong") && cf->at <= 0.1 * most) a->polymers.last().text.replace(", too strong for a shake-up", ""), a->polymers.last().why.replace(", too strong for a shake-up", "");
+    }
+    if (acid) {
+        const S name = "sodium carboxylate";
+        double na = NAN;
+        for (const auto &l : std::as_const(a->limits)) if (l.line == "Na 1s") na = l.at;
+        for (const TotalRow &r : a->totals) if (r.line == "Na 1s" && std::isfinite(r.limit)) na = r.limit;
+        const QStringList other{"carboxylic acid", "ester", "another salt"};
+        if (rows.contains("Na 1s")) {
+            const bool enough = rows["Na 1s"]->at >= 0.5 * acid->at;
+            add(name, enough ? "possible" : "excluded", *acid, (enough ? "Na is enough for it: " : "Too little Na for most of it: ") + atText(*rows["Na 1s"]) + " at.%.", other);
+        } else if (std::isfinite(na)) add(name, na < 0.5 * acid->at ? "excluded" : "possible", *acid, "Na is below " + least(na) + " at.%" + (na < 0.5 * acid->at ? ", too little for most of it." : "."), other);
+        else add(name, "undecided", *acid, "Na 1s was not measured.", other);
+    }
+    if (cf || acid) a->polymers << Assessment::Polymer{"C–H polymers", "undecided", NAN, NAN, NAN, "Same energy as surface carbon.", {}, "C–H polymers cannot be told from surface carbon."};
+}
+}  // namespace
+
+Finding changeBetween(const Sample &a, const Assessment &x, const Sample &b, const Assessment &y) {
+    struct V { bool known = false; double lo = 0, hi = 0; double mid() const { return (lo + hi) / 2; } S text; };
+    auto of = [](const Assessment &q, const S &el) {
+        V v;
+        for (const TotalRow &r : q.totals) {
+            if (el0(r.line) != el || std::isfinite(r.alone)) continue;
+            if (std::isfinite(r.at) && std::isfinite(r.limit)) v.known = true, v.hi = r.limit;
+            else if (std::isfinite(r.lo)) v.known = true, v.lo = 0.85 * r.lo, v.hi = 1.15 * r.hi, v.text = span(r.lo, r.hi);
+            else if (std::isfinite(r.from) && r.sigma > 0.2 * r.at) v.known = true, v.lo = r.from, v.hi = r.to, v.text = span(r.from, r.to);
+            else if (std::isfinite(r.at)) { const double s = std::isfinite(r.sigma) ? 2 * r.sigma : 0.2 * r.at; v.known = true, v.lo = std::max(0.0, r.at - s), v.hi = r.at + s, v.text = span(r.at, r.at); }
+            else if (std::isfinite(r.limit)) v.known = true, v.hi = r.limit;
+        }
+        for (const auto &l : q.limits) if (el0(l.line) == el) v.known = true, v.hi = l.at;
+        return v;
+    };
+    QStringList els;
+    for (const Assessment *q : {&x, &y}) for (const TotalRow &r : q->totals) if (!els.contains(el0(r.line))) els << el0(r.line);
+    struct C1 { double d; S t; };
+    QVector<C1> changed;
+    QStringList same, open, single;
+    for (const S &el : els) {
+        const V p = of(x, el), q = of(y, el);
+        if (p.text.isEmpty() && q.text.isEmpty()) continue;
+        if (!p.known || !q.known) { single << el; continue; }
+        const double d = std::abs(q.mid() - p.mid());
+        const bool apart = q.lo > p.hi || p.lo > q.hi;
+        if (p.text.isEmpty() || q.text.isEmpty()) {
+            if (!apart) { open << el; continue; }
+            changed << C1{d, p.text.isEmpty() ? el + " new, " + q.text + " at.%" : el + " " + p.text + " → below " + least(q.hi) + " at.%"};
+        } else if (apart) changed << C1{d, el + " " + p.text + " → " + q.text + " at.%"};
+        else (d > 0.3 * std::max(p.mid(), q.mid()) ? open : same) << el;
+    }
+    Finding f;
+    if (changed.isEmpty() && same.isEmpty() && open.isEmpty()) return f;
+    std::stable_sort(changed.begin(), changed.end(), [](const C1 &p, const C1 &q) { return p.d > q.d; });
+    QStringList t;
+    for (const C1 &q : changed) t << q.t;
+    if (changed.isEmpty()) t << "no amount changed beyond its uncertainty";
+    if (!same.isEmpty()) t << join(same) + " unchanged";
+    if (!open.isEmpty()) t << join(open) + " not decided";
+    if (!single.isEmpty()) t << join(single) + " measured in one sample only";
+    f.level = Finding::Note, f.where = "Amounts", f.topic = "amounts";
+    f.what = a.file + " → " + b.file + ": " + t.join("; ") + ".";
+    f.todo = open.isEmpty() ? S("Percentages add to 100: one large change moves the others.") : "Smaller uncertainties are needed for " + join(open) + ".";
+    return f;
+}
+
+// May species be named? One rule for both pages, the reports and the JSON: what the Fit page says of a line fitted here holds here, too;
+// in a fit of another program, a peak under a line of another element says nothing about a compound
+static void addNames(Assessment *a, const Sample &s) {
+    struct Said { S line, text, todo; bool never; };
+    QVector<Said> all;
+    QStringList alt;   // peaks named with their alternatives: said at the species, no verdict on the spectrum
+    for (const Region &r : s.regions) {
+        const S line = base(r.name);
+        if (r.names.note) {   // a remark at the species, no verdict
+            a->remarks << (r.names.text.startsWith(line) ? r.names.text : r.name + ": " + r.names.text);
+            if (r.names.alt) alt << S(r.names.text).replace(QRegularExpression("^Peak "), r.name + " peak ").replace(QRegularExpression("\\. Peak "), ". " + r.name + " peak ").section(QRegularExpression("(?<=\\.) (?![A-Z][a-z]? [0-9][spdf] peak )"), 0, 0);
+            continue;
+        }
+        if (!r.names.text.isEmpty()) { all << Said{r.name, r.names.text, r.names.todo, r.names.never}; continue; }
+        const S over = hiddenUnder(r), el = el0(line);
+        if (!over.isEmpty()) all << Said{r.name, r.name + " hidden under " + over + ".", "Do not name " + S(el == "Al" ? "an " : "a ") + el + " compound from this line.", false};
+    }
+    if (all.isEmpty() && !alt.isEmpty() && a->species.level == Level::Ok) {   // the verdict first, then the names
+        if (alt.size() > 2) alt = alt.mid(0, 2) << S("More in Details.");
+        a->species.word = "Can be named with the alternatives given";
+        a->species.text = (a->species.text == "No problem found." ? S() : a->species.text + " ") + alt.join(' ');
+    }
+    if (all.isEmpty()) return;
+    std::stable_sort(all.begin(), all.end(), [](const Said &x, const Said &y) { return x.never > y.never; });
+    QStringList first;
+    for (Said &q : all) {
+        if (!q.text.startsWith(base(q.line))) q.text = q.line + ": " + q.text;
+        if (!q.todo.isEmpty() && !q.todo.contains(base(q.line)) && !q.todo.contains("this line")) q.todo = q.line + ": " + q.todo;
+        a->names << q.text + (q.todo.isEmpty() ? S() : " " + q.todo);
+        const int end = int(q.text.indexOf(". "));   // the first sentence; the rest is in the details
+        if (!a->species.text.contains(q.line)) first << (end > 0 ? q.text.left(end + 1) : q.text);
+    }
+    if (first.size() > 2) first = first.mid(0, 2) << S("More in Details.");
+    if (a->species.level == Level::Ok) a->species = {Level::Check, first.join(' '), all[0].todo};
+    else if (!first.isEmpty()) a->species.text += " " + first.join(' ');
+    if (a->species.todo.isEmpty()) a->species.todo = all[0].todo;
+}
+
+Assessment assess(const Sample &s, const TableMatch &table) {
+    Assessment a = assessWith(s, table, countedLines(s, table.found ? &table.entry : nullptr));
+    addSigma(&a, s);
+    a.amountsBefore = a.amounts, a.speciesBefore = a.species;
+    double lo = 1e9, hi = -1e9;
+    for (const auto &p : s.survey) lo = std::min(lo, p.first), hi = std::max(hi, p.first);
+    QScopedPointer<Survey> sv;
+    if (s.survey.size() > 50 && lo <= 49 && hi >= 735) {
+        QVector<Region> first;
+        QMap<S, QVector<Component>> fit;
+        for (const Region &r : s.regions) if (r.name == base(r.name)) first << r, fit[r.name] = r.components();
+        sv.reset(new Survey(s.survey, first, fit));
+    }
+    addRanges(&a, sv.data());
+    addLimits(&a, s, sv.data());
+    QMap<S, Region::Said> said;   // what the Fit page says of the amounts: one statement on both pages
+    for (const Region &r : s.regions) if (r.amount.use != Region::Said::None) said[base(r.name)] = r.amount;
+    decideAmounts(&a, said);
+    addPolymers(&a, s);
+    addNames(&a, s);
+    return a;
+}
+
+// one rule for the table, the headline and the JSON (docs/uncertainty.md, "What can be reported")
+void decideAmounts(Assessment *a, const QMap<S, Region::Said> &said) {
+    constexpr double Much = 0.2;   // 1 sigma above a fifth of the amount: a range, as on the Fit page
+    QVector<TotalRow *> rows;
+    QSet<S> cured;   // elements whose overlap the ranges take into account
+    for (const auto &q : a->correctedFor) cured << (q.line == "Cu 3p" ? S("Al") : S("Li"));
+    for (TotalRow &r : a->totals) if (std::isfinite(r.at) && std::isnan(r.alone)) rows << &r;
+    for (TotalRow &r : a->totals)   // without an amount of its own
+        if (!std::isfinite(r.at) && std::isfinite(r.lo)) r.use = TotalRow::Range, r.why = "Not measured. Estimated from the survey.";
+        else if (!std::isfinite(r.at) && std::isfinite(r.limit)) r.use = TotalRow::Limit, r.why = "Not found in its scan.";
+    const bool open = a->amounts.level != Level::Ok && std::none_of(rows.cbegin(), rows.cend(), [](const TotalRow *r) { return r->level != Level::Ok; });   // concerns all; second lines do not count
+    for (TotalRow *r : rows) {
+        const double rel = r->at > 0 ? r->sigma / r->at : NAN, x = r->at / 100;
+        if (std::isfinite(rel) && x > 0 && x < 1) {   // an amount n that is wrong by q gives n(1+q) / (rest + n(1+q)): between 0 and 100 always
+            const double q = 2 * rel / (1 - x);
+            r->from = 100 * std::max(0.0, 1 - q) * x / (1 - x + std::max(0.0, 1 - q) * x), r->to = 100 * (1 + q) * x / (1 + q * x);
+            if (r->own <= Much) r->from = 100 * x / (x + (1 - x) * (1 + q)), r->to = 100 * x / (x + (1 - x) * std::max(0.0, 1 - q));   // the rest is wrong, not this amount: it cannot be 0, and the rest may be smaller, too
+        }
+        const bool wide = rel > Much, wait = r->level == Level::Change, covered = std::isfinite(r->lo) && wait && [&] {
+            const S who = r->text.section(" when ", 1).section(" is ", 0, 0).section(" are ", 0, 0);
+            for (const S &e : S(who).replace(" and ", ", ").split(", ")) if (!cured.contains(e)) return false;
+            return true;
+        }();
+        if (covered) r->use = TotalRow::Range, r->why = "Corrected for the overlap at " + S(cured.contains("Al") ? cured.size() > 1 ? "Al 2p and Li 1s" : "Al 2p" : "Li 1s") + ".";
+        else if (std::isfinite(r->lo) && (r->level == Level::Ok || r->topic == "overlap")) r->use = TotalRow::Range, r->why = "Corrected for an overlapping line.";
+        else if (wait || (open && r->level == Level::Ok)) r->use = TotalRow::CheckFirst, r->why = wait ? r->text : a->amounts.text;
+        else if (r->level == Level::No) r->use = TotalRow::Not, r->why = r->text;
+        else if (r->level == Level::Check) r->use = TotalRow::CheckFirst, r->why = r->text;
+        else if (wide && r->own > Much) r->use = TotalRow::Range, r->why = "Uncertainty above a fifth of the amount.";
+        else if (wide) r->use = TotalRow::Ratio;
+        else r->use = TotalRow::Report, r->why = "No problem found.";
+        if (const auto q = said.constFind(r->line); q != said.cend()) {   // our own fit: as its page says
+            using U = Region::Said::Use;
+            const S why = S(q->text).section(QRegularExpression("\\. "), 1, -1).remove(QRegularExpression("^Other backgrounds: [^%]*%\\. ?")).trimmed();   // after the amount itself and its other backgrounds
+            if (q->use == U::Range && r->level != Level::No && r->level != Level::Check)   // a range does not settle what the checks found
+                r->use = TotalRow::Range, r->from = q->from, r->to = q->to, r->lo = std::isfinite(r->lo) ? q->from : r->lo, r->hi = std::isfinite(r->hi) ? q->to : r->hi, r->range = fixed(q->from, 1) + "–" + fixed(q->to, 1), r->why = "With ± and other backgrounds, as on the Fit page.";
+            else if (q->use == U::Check) r->use = TotalRow::CheckFirst, r->why = why.isEmpty() ? q->text : why;
+            else if (q->use == U::Not) r->use = TotalRow::Not, r->why = why.isEmpty() ? q->text : why;
+            if (q->use != U::Report) continue;
+        }
+        if (!std::isfinite(r->lo) && wide && r->own > Much) {
+            if (r->from <= 0) {   // not shown to be there
+                r->details = notEmpty(r->details, "Calculated: " + plusMinus(r->at, r->sigma) + " at.%, not significant.");
+                if (r->sigmaStat > r->sigmaSys) { r->limit = r->to; if (r->use == TotalRow::Range) r->use = TotalRow::Limit, r->why = "Not above twice its uncertainty."; }
+            }
+        }
+    }
+    // the lines that are certain themselves: their ratio does not depend on the others
+    QVector<int> sure;
+    QStringList loose, names;
+    for (const TotalRow *r : rows) {
+        if (r->use == TotalRow::Report || r->use == TotalRow::Ratio) { if (const int i = int(a->sigma.lines.indexOf(r->line)); i >= 0) sure << i, names << el0(r->line); }
+        else if (r->own > Much && r->use != TotalRow::CheckFirst) loose << el0(r->line);
+    }
+    loose.sort(), names.sort();
+    const bool some = std::any_of(rows.cbegin(), rows.cend(), [](const TotalRow *r) { return r->use == TotalRow::Ratio; });
+    double part = 0;
+    for (int i : sure) part += a->sigma.at[i];
+    QStringList ratios;
+    for (TotalRow *r : rows) {
+        const int i = int(a->sigma.lines.indexOf(r->line));
+        if (!some || !sure.contains(i)) continue;
+        if (sure.size() < 2 || loose.isEmpty()) {
+            if (r->use == TotalRow::Ratio) r->use = TotalRow::Range, r->why = "Uncertain because the other amounts are.";
+            continue;
+        }
+        const double y = a->sigma.at[i] / part;
+        double var = 0;
+        for (int p : sure) for (int q : sure) var += ((p == i) - y) * ((q == i) - y) * (a->sigma.statistical[p][q] + a->sigma.systematic[p][q]);
+        r->ratio = 100 * y, r->ratioSigma = 100 * std::sqrt(std::max(0.0, var)) / part;
+        if (r->use == TotalRow::Ratio) r->why = "± mostly from " + join(loose) + " in the sum. The ratio of " + join(names) + " can be reported.";
+    }
+    for (const TotalRow *r : rows) if (some && std::isfinite(r->ratio)) ratios << el0(r->line) + " " + plusMinus(r->ratio, r->ratioSigma);
+    ratios.sort();
+    // the headline
+    QStringList yes, ranges, limits, nots, checks;
+    for (const TotalRow *r : rows) switch (r->use) {
+        case TotalRow::Report: if (ratios.isEmpty()) yes << el0(r->line); break;
+        case TotalRow::Range: ranges << el0(r->line) + " " + atText(*r); break;
+        case TotalRow::Limit: limits << el0(r->line) + " below " + least(r->limit); break;
+        case TotalRow::Not: nots << el0(r->line); break;
+        case TotalRow::CheckFirst: checks << el0(r->line); break;
+        default: break;
+    }
+    for (QStringList *l : {&yes, &ranges, &limits, &nots, &checks}) l->sort();
+    QStringList absent;
+    for (const TotalRow *r : rows) if ((r->use == TotalRow::Range || r->use == TotalRow::Limit) && (std::isfinite(r->lo) ? !(r->lo > 0) : r->own > Much && !(r->from > 0))) absent << el0(r->line);
+    absent.sort();
+    if (!absent.isEmpty()) {
+        const S t = join(absent) + " not proven: name no species of " + (absent.size() > 1 ? "them." : "it.");
+        a->species.text = a->species.level == Level::Ok ? t : a->species.text + " " + t;
+        if (a->species.level == Level::Ok) a->species.level = Level::Check;
+    }
+    const bool usable = !yes.isEmpty() || !ratios.isEmpty() || !ranges.isEmpty() || !limits.isEmpty();
+    if (!usable || (ranges.isEmpty() && limits.isEmpty() && ratios.isEmpty() && nots.isEmpty() && checks.isEmpty() && a->amounts.level == Level::Ok)) return;
+    QStringList t;
+    if (!yes.isEmpty()) t << join(yes) + ": can be reported.";
+    if (!ratios.isEmpty()) t << "Without " + join(loose) + ", can be reported: " + ratios.join(", ") + " at.%.";
+    if (!ranges.isEmpty()) t << "Only a range: " + ranges.join(", ") + " at.%.";
+    if (!limits.isEmpty()) t << "Only a limit: " + limits.join(", ") + " at.%.";
+    if (!nots.isEmpty()) t << "Not " + join(nots) + ".";
+    if (!checks.isEmpty()) t << "Check first: " + join(checks) + ".";
+    if (a->amounts.level != Level::Ok || a->amounts.text.contains("No survey")) t << S(a->amounts.text).remove("No problem found. ");
+    a->amounts.word = !yes.isEmpty() || !ratios.isEmpty() ? S("Report in part") : checks.isEmpty() && nots.isEmpty() && limits.isEmpty() ? S("Report as ranges") : ranges.isEmpty() && limits.isEmpty() ? S() : S("Only in part");
+    a->amounts.level = Level::Check, a->amounts.text = t.join(' ');
+    if (a->amounts.todo.isEmpty()) {
+        QStringList count, fit;
+        for (const TotalRow *r : rows) if (r->use == TotalRow::Range || r->use == TotalRow::Limit) (r->sigmaStat > r->sigmaSys ? count : fit) << r->line;
+        count.sort(), fit.sort();
+        a->amounts.todo = count.isEmpty() && fit.isEmpty() ? S("See the notes in the table.") : !count.isEmpty() ? "Count longer on " + join(count) + "." : "Check the background and the model of " + join(fit) + ".";
+    }
+}
+
+QString answerWords(const Answer &a) { return a.word.isEmpty() ? answerWords(a.level) : a.word; }
 QString answerWords(Level l) { return l == Level::No ? S("Do not report") : l == Level::Check ? S("Check first") : S("Can be reported"); }
 
 namespace {
@@ -1046,20 +1459,38 @@ S loud(const S &t) {   // 'Do not use: ...' -> 'DO NOT USE: ...', so that the ma
 }
 S num(double v) { return std::isnan(v) ? S("–") : f1(v); }
 }  // namespace
-QString atText(const TotalRow &r) { return std::isnan(r.alone) ? num(r.at) : "(" + f1(r.alone) + ")"; }
+QString noteText(const TotalRow &r) {   // with a corrected range the row can be used
+    if ((r.use == TotalRow::Range || r.use == TotalRow::Limit || r.use == TotalRow::Ratio) && r.level <= Level::Change) return r.why;
+    if ((r.use == TotalRow::CheckFirst || r.use == TotalRow::Not) && r.level == Level::Ok && !r.why.isEmpty()) return r.why;   // the Fit page found what the checks did not
+    if (std::isfinite(r.lo) && r.text.startsWith("Check: ") && r.use == TotalRow::Range) return "Corrected range: " + r.text.mid(7);
+    return std::isfinite(r.lo) && r.text.startsWith("Do not use: ") ? "Corrected range: " + r.text.mid(12) : r.text;
+}
+QString atText(const TotalRow &r) {
+    if (!r.range.isEmpty()) return r.range;
+    if (std::isfinite(r.lo) && std::isnan(r.alone)) return span(r.lo, r.hi);
+    if (std::isfinite(r.limit)) return "< " + least(r.limit);
+    if (std::isnan(r.alone) && std::isfinite(r.from) && (r.use == TotalRow::Range || r.sigma > 0.5 * r.at)) return span(r.from, r.to);
+    return std::isnan(r.alone) ? plusMinus(r.at, r.sigma) : "(" + f1(r.alone) + ")";
+}
 namespace {
 S rowsText(const Assessment &a) {
     const bool tab = std::any_of(a.totals.cbegin(), a.totals.cend(), [](const TotalRow &r) { return !std::isnan(r.table); });
     S o = S("Line\tat.%\t") + (tab ? "at.% in your table\t" : "") + "Note\n";
-    for (const TotalRow &r : a.totals) o += r.line + "\t" + atText(r) + "\t" + (tab ? num(r.table) + "\t" : S()) + loud(r.text) + "\n";
-    return o;
+    for (const TotalRow &r : a.totals) o += r.line + "\t" + atText(r) + "\t" + (tab ? num(r.table) + "\t" : S()) + loud(noteText(r)) + "\n";
+    return a.sigmaText.isEmpty() ? o : o + a.sigmaText + "\n";
 }
 }  // namespace
 
-QString amountsTable(const Assessment &a) { return a.sample + ": " + answerWords(a.amounts.level) + ". " + withTodo(a.amounts) + "\n" + rowsText(a); }
+QString amountsTable(const Assessment &a) { return a.sample + ": " + answerWords(a.amounts) + ". " + withTodo(a.amounts) + "\n" + rowsText(a); }
+
+QString limitsText(const Assessment &a) {
+    QStringList l;
+    for (const auto &q : a.limits) l << el0(q.line) + " " + least(q.at);
+    return l.isEmpty() ? S() : "At most, in at.%: " + l.join(", ") + ".";
+}
 
 QString answersText(const Assessment &a) {
-    S o = a.sample + "\nAMOUNTS: " + answerWords(a.amounts.level) + ". " + withTodo(a.amounts) + "\nSPECIES: " + answerWords(a.species.level) + ". " + withTodo(a.species) + "\n"
+    S o = a.sample + "\nAMOUNTS: " + answerWords(a.amounts) + ". " + withTodo(a.amounts) + "\nSPECIES: " + answerWords(a.species) + ". " + withTodo(a.species) + "\n"
         + a.checked + "\n\n" + rowsText(a);
     static const QVector<QPair<S, S>> parts{{"sample", "Sample"}, {"line", "Lines"}, {"component", "Peaks"}, {"band", "Overlaps"}, {"survey", "Survey"}};
     for (const auto &p : parts) {
@@ -1069,10 +1500,14 @@ QString answersText(const Assessment &a) {
             if (!head) o += "\n" + p.second + "\n", head = true;
             o += "  ";
             if (!m.line.isEmpty()) o += (p.first == "component" ? m.component : m.line) + (p.first == "band" ? " " + f0(m.from) + "–" + f0(m.to) + " eV" : S()) + ": ";
-            o += (m.level == Level::No ? "Do not use" : m.level == Level::Check ? "Check" : "Will change") + S(". ") + m.text + "\n";
+            const bool range = p.first == "band" && a.corrected.contains(m.line);   // its amount is given as a range
+            o += (range ? "Corrected" : m.level == Level::No ? "Do not use" : m.level == Level::Check ? "Check" : "Will change") + S(". ") + m.text + "\n";
         }
     }
-    if (!a.notes.isEmpty()) o += "\nAlso seen\n  " + a.notes.join("\n  ") + "\n";
+    for (const S &n : a.names) o += "\nSpecies: " + n + "\n";
+    if (!a.notes.isEmpty() || !a.remarks.isEmpty()) o += "\nAlso seen\n  " + (a.notes + a.remarks).join("\n  ") + "\n";
+    if (!a.polymers.isEmpty()) o += "\nPolymers\n", std::for_each(a.polymers.cbegin(), a.polymers.cend(), [&](const auto &q) { o += "  " + q.text + "\n"; });
+    if (!a.limits.isEmpty()) o += "\nNot seen in the survey\n  " + limitsText(a) + "\n";
     return o;
 }
 
@@ -1086,7 +1521,14 @@ QJsonObject toJson(const Assessment &a) {
                           {"other", m.other}, {"share", m.share}, {"basis", m.basis}, {"todo", m.todo}};
     for (const TotalRow &r : a.totals) {
         QJsonObject o{{"line", r.line}, {"at", n(r.at)}, {"table", n(r.table)}, {"level", lev(r.level)}, {"text", r.text}, {"details", r.details}, {"topic", r.topic}};
+        if (!std::isnan(r.sigma)) o["sigma"] = r.sigma, o["sigma_statistical"] = r.sigmaStat, o["sigma_systematic"] = r.sigmaSys;
         if (!std::isnan(r.alone)) o["at_alone"] = r.alone, o["counted_from"] = r.counted;   // a second line of an element, not in the 100 at.%
+        if (std::isfinite(r.lo)) o["range"] = QJsonArray{r.lo, r.hi};
+        if (std::isfinite(r.limit)) o["limit"] = r.limit;
+        if (std::isfinite(r.from)) o["within_2_sigma"] = QJsonArray{r.from, r.to};
+        if (std::isfinite(r.ratio)) o["at_among_certain"] = r.ratio, o["sigma_among_certain"] = r.ratioSigma;
+        static const char *const uses[] = {"none", "yes", "ratio", "range", "limit", "check", "no"};
+        o["element"] = el0(r.line), o["report"] = S(uses[r.use]), o["report_as"] = r.use == TotalRow::NoAmount && !std::isfinite(r.limit) && !std::isfinite(r.lo) ? S() : atText(r), o["report_why"] = r.why, o["note"] = noteText(r);
         ts << o;
     }
     QJsonArray over;
@@ -1095,8 +1537,22 @@ QJsonObject toJson(const Assessment &a) {
     for (auto it = a.corrected.cbegin(); it != a.corrected.cend(); ++it) ends[it.key()] = QJsonArray{it.value().first, it.value().second};
     QJsonObject expl;
     for (auto it = a.explained.cbegin(); it != a.explained.cend(); ++it) expl[it.key()] = it.value();
-    return {{"sample", a.sample}, {"explained", expl}, {"corrected_for", over}, {"corrected", ends}, {"amounts", QJsonObject{{"level", lev(a.amounts.level)}, {"text", a.amounts.text}, {"todo", a.amounts.todo}}},
-            {"species", QJsonObject{{"level", lev(a.species.level)}, {"text", a.species.text}, {"todo", a.species.todo}}}, {"checked", a.checked}, {"notes", QJsonArray::fromStringList(a.notes)}, {"marks", ms}, {"totals", ts}};
+    QJsonArray stat, sys;
+    for (const auto &r : a.sigma.statistical) { QJsonArray q; for (double v : r) q << v; stat << q; }
+    for (const auto &r : a.sigma.systematic) { QJsonArray q; for (double v : r) q << v; sys << q; }
+    const QJsonObject unc{{"lines", QJsonArray::fromStringList(a.sigma.lines)}, {"covariance_statistical", stat}, {"covariance_systematic", sys}, {"text", a.sigmaText}};
+    auto ans = [&](const Answer &w) { return QJsonObject{{"level", lev(w.level)}, {"text", w.text}, {"todo", w.todo}}; };
+    auto said = [&](const Answer &w) { QJsonObject o = ans(w); o["heading"] = answerWords(w); return o; };
+    QJsonArray poly;
+    for (const auto &q : a.polymers) {
+        QJsonObject o{{"name", q.name}, {"verdict", q.verdict}, {"why", q.why}, {"other_causes", q.other}, {"text", q.text}};
+        if (std::isfinite(q.be)) o["line"] = "C 1s", o["energy"] = q.be, o["at"] = QJsonArray{q.lo, q.hi};
+        poly << o;
+    }
+    QJsonObject lim;
+    for (const auto &l : a.limits) lim[l.line] = l.at;
+    return {{"sample", a.sample}, {"polymers", poly}, {"species_notes", QJsonArray::fromStringList(a.names)}, {"species_remarks", QJsonArray::fromStringList(a.remarks)}, {"checks", QJsonObject{{"amounts", ans(a.amountsBefore)}, {"species", ans(a.speciesBefore)}}}, {"limits", lim}, {"uncertainty", unc}, {"explained", expl}, {"corrected_for", over}, {"corrected", ends}, {"amounts", said(a.amounts)},
+            {"species", said(a.species)}, {"checked", a.checked}, {"notes", QJsonArray::fromStringList(a.notes)}, {"marks", ms}, {"totals", ts}};
 }
 
 }  // namespace xps

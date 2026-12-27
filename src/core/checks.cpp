@@ -314,6 +314,32 @@ Ladder ladderTest(const QMap<QString, QVector<Component>> &fit) {
     if (bestL < 0) return res;
     res.found = true, res.sure = bestL >= 3 && beyondCO, res.rungLines = bestL, res.mean = bestMean, res.g = bestG, res.hit = bestHit;
     for (const QString &h : bestHit) res.main[h] = main[h];
+    for (const QString &h : bestHit) {
+        const auto &cs = fit[h];
+        for (int i : main[h]) {
+            int best = -1;
+            double off = 0;
+            for (int k : main[h]) {
+                const double o = std::abs(cs[i].centre - cs[k].centre - bestG);
+                if (o <= 0.2 && (best < 0 || o < off)) best = k, off = o;
+            }
+            if (best >= 0) res.copies[h] << Ladder::Copy{i, best, cs[best].area > 0 ? cs[i].area / cs[best].area : INFINITY, false};
+        }
+    }
+    int agree = 0;
+    for (auto it = res.copies.begin(); it != res.copies.end(); ++it) {
+        bool any = false;
+        for (Ladder::Copy &c : it.value()) {
+            int n = 0;
+            for (const auto &other : std::as_const(res.copies))
+                n += std::any_of(other.cbegin(), other.cend(), [&](const Ladder::Copy &o) {
+                    return o.ratio <= 1 && o.ratio > 0 && o.ratio <= 2 * c.ratio && c.ratio <= 2 * o.ratio; });
+            c.ok = c.ratio <= 1 && n >= 3;
+            any |= c.ok;
+        }
+        agree += any;
+    }
+    res.sure &= agree >= 3;
     return res;
 }
 
@@ -333,6 +359,8 @@ void ladders(const QMap<QString, QVector<Component>> &fit, QVector<Finding> &out
         QStringList pairs;
         for (const Component &c : fit[h]) {
             if (!lines[h].contains(c.centre)) continue;
+            const auto &cp = lad.copies[h];
+            if (lad.sure && std::none_of(cp.cbegin(), cp.cend(), [&](const Ladder::Copy &q) { return q.ok && fit[h][q.peak].centre == c.centre; })) continue;
             for (const Component &from : fit[h])
                 if (lines[h].contains(from.centre) && std::abs(c.centre - from.centre - bestG) <= 0.2) {
                     auto label = [&](const Component &x) {
@@ -489,14 +517,16 @@ QVector<Finding> checkAcross(const QVector<Sample> &samples) {
                             .arg(ab, moves.join(", "), group[0], group[1], gap, rest.join(", ")),
                         QStringLiteral("Vary the neutraliser settings. Reference both samples the same way."), QStringLiteral("Do not call these shifts new species."), QStringLiteral("charging"));
             }
-            for (int i = 0; i < keys.size(); ++i)
-                for (int j = i + 1; j < keys.size(); ++j) {
-                    const double s1 = shifts[keys[i]].first, s2 = shifts[keys[j]].first;
-                    if (std::abs(s1 - s2) > 0.3 && std::min(std::abs(s1), std::abs(s2)) < 0.1)
-                        add(out, Finding::Note, keys[i] + ", " + keys[j],
-                            QStringLiteral("%1 → %2: %3 moved by %4 eV, %5 by %6 eV.").arg(a.file, b.file, keys[i], QString::asprintf("%+.1f", s1), keys[j], QString::asprintf("%+.1f", s2)),
-                            QStringLiteral("Measure with other neutraliser settings."), QStringLiteral("Chemistry or uneven charging: not decided."), QStringLiteral("charging"));
-                }
+            // the rest in one note, not one per pair of lines
+            bool differ = false;
+            for (const QString &i : keys)
+                for (const QString &j : keys) differ |= std::abs(shifts[i].first - shifts[j].first) > 0.3 && std::min(std::abs(shifts[i].first), std::abs(shifts[j].first)) < 0.1;
+            if (differ && done.isEmpty()) {
+                QStringList moves;
+                for (const QString &m : keys) moves << QStringLiteral("%1 %2").arg(m, QString::asprintf("%+.1f", shifts[m].first));
+                add(out, Finding::Note, keys.join(", "), QStringLiteral("%1 → %2: the lines moved by different amounts: %3 eV.").arg(a.file, b.file, moves.join(", ")),
+                    QStringLiteral("Measure with other neutraliser settings."), QStringLiteral("Chemistry or uneven charging: not decided."), QStringLiteral("charging"));
+            }
         }
     return out;
 }

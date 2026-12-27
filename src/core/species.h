@@ -33,11 +33,12 @@ bool loadSpeciesFile(const QString &path, QString *why);   // replaces the entri
 struct Candidate { int species, site; double dist; };
 // species whose range holds be on this orbital, nearest first; those needing an element the sample lacks go last
 QVector<Candidate> candidates(const QString &orbital, double be, const QSet<QString> &measured = {});
-QString siteName(const Candidate &c);   // "AlF₃", "PTFE (CF₂)"
+QString siteName(const Candidate &c);   // "AlF₃", "CF₂ (fluoropolymer)"
 QVector<Candidate> byShape(const QVector<Candidate> &c, bool sp2);   // a C 1s peak with the tail of graphite: only that; one known to have none: everything else
 QString likelyText(const QVector<Candidate> &c);   // "LiF or AlF₃"; "?" when nothing fits
 
 // the sample's fitted components with their likely species (second scans and doublet partners included)
+QString hiddenUnder(const Region &r);   // the 3p line of a metal that lies over the peaks of Al 2p or Li 1s: these name no compound; empty: none
 struct Assigned {
     QString region, orbital, name;
     double be = NAN, at = NAN;   // at.%: the main peak with its doublet partner, NaN without a sensitivity factor

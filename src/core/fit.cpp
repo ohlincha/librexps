@@ -959,9 +959,27 @@ void shapeSpread(const Region &r, Fit *f) {
     setTotal(f, base(r.name));
 }
 
+double Fit::backCov(const QString &a, const QString &b) const {
+    Fit own = *this;
+    setTotal(&own, a);
+    const double x = own.total;
+    setTotal(&own, b);
+    double sum = 0, weights = 1;
+    for (const Tried &t : tried) weights += t.weight, sum += t.weight * (t.total.value(a) - x) * (t.total.value(b) - own.total);
+    return sum / weights;
+}
+
 void backgroundSpread(const Region &r, Fit *f, const std::atomic_bool *stop) {
     if (!f->ok) return;
-    f->byBack.clear();
+    f->byBack.clear(), f->tried.clear();
+    // docs/uncertainty.md: every background counts by exp(-BIC/2), its noise as in the covariance of the fit
+    const auto keep = [&](const Fit &g) {
+        const double scale = std::max(1., f->chi2r) * std::max(1., f->corr);
+        const double worse = g.points == f->points ? (g.chi2 - f->chi2) / scale + (g.nfree - f->nfree) * std::log(double(f->points)) : (g.chi2r - f->chi2r) * f->points / scale;
+        Fit::Tried t{std::exp(-std::clamp(worse, -20., 200.) / 2), {}};
+        for (const Peak &k : g.model.peaks) t.total[k.line] += k.p[Area].value;
+        f->tried << t;
+    };
     f->backShift = f->low = f->high = NAN;   // stays so when no other background fits: not checked is not zero
     const auto range = [f](double total) { f->low = std::fmin(std::fmin(f->low, f->total), total), f->high = std::fmax(std::fmax(f->high, f->total), total); };
     for (Peak &k : f->model.peaks) k.backShift = NAN;
@@ -1021,7 +1039,7 @@ void backgroundSpread(const Region &r, Fit *f, const std::atomic_bool *stop) {
         const Model &m = others[i];
         const Fit g = fitRegion(r, m, stop, false);
         if (g.stopped) {
-            f->byBack.clear(), f->backShift = f->low = f->high = NAN;
+            f->byBack.clear(), f->tried.clear(), f->backShift = f->low = f->high = NAN;
             for (Peak &k : f->model.peaks) k.backShift = NAN;
             return;
         }
@@ -1031,6 +1049,7 @@ void backgroundSpread(const Region &r, Fit *f, const std::atomic_bool *stop) {
             if (g.chi2 + g.nfree * count > f->chi2 + f->nfree * count + 10) continue;
             f->backShift = std::fmax(f->backShift, std::abs(g.total - f->total)), range(g.total);
             for (int k : without[i]) f->model.peaks[k].backShift = ps[k].p[Area].value;
+            keep(g);
             continue;
         }
         if (m.back.p[Curve].fixed && m.back.p[Slope].fixed == (m.back.type != QLatin1String("linear"))) f->byBack[m.back.type] = g.total;
@@ -1039,6 +1058,7 @@ void backgroundSpread(const Region &r, Fit *f, const std::atomic_bool *stop) {
             for (int i = 0; i < g.bg.size() && same; ++i) same = std::abs(g.bg[i] - f->bg[i]) < 0.02 * f->noise[i];
             if (same) continue;
         }
+        keep(g);
         f->backShift = std::fmax(f->backShift, std::abs(g.total - f->total)), range(g.total);
         for (int k = 0; k < g.model.peaks.size(); ++k)
             f->model.peaks[k].backShift = std::fmax(f->model.peaks[k].backShift, std::abs(g.model.peaks[k].p[Area].value - f->model.peaks[k].p[Area].value));
@@ -1098,6 +1118,7 @@ Region toRegion(const Region &data, const Fit &f, bool doubt) {
     r.others.clear();
     r.alignProblem.clear();
     r.sp2.clear();
+    r.under.clear();
     if (!f.ok) return r;
     QMap<double, int> at;
     for (int i = 0; i < f.be.size(); ++i) at[f.be[i]] = i;
@@ -1105,9 +1126,29 @@ Region toRegion(const Region &data, const Fit &f, bool doubt) {
     for (int i = 0; i < n; ++i) if (std::isfinite(r.spec[i]) && at.contains(r.be[i])) idx[i] = at[r.be[i]], r.bg[i] = f.bg[idx[i]], r.env[i] = f.env[idx[i]];
     for (int k = 0; k < f.model.peaks.size(); ++k)   // peaks of other lines (Na KLL, Fe 3p under Li 1s) are background to this one
         if (f.model.peaks[k].line != base(data.name) && !rsf().contains(f.model.peaks[k].line))
-            for (int i = 0; i < n; ++i) if (idx[i] >= 0) r.bg[i] += f.curves[k][idx[i]];
+            for (int i = 0; i < n; ++i) if (idx[i] >= 0) r.bg[i] += f.curves[k][idx[i]], r.under.resize(n), r.under[i] += f.curves[k][idx[i]];
     const auto &ps = f.model.peaks;
     r.doubt = doubt;
+    r.errors = {};
+    QVector<double> totals;
+    for (const Peak &k : ps) {   // this line, and those of other elements that are counted from this scan
+        Fit g = f;
+        setTotal(&g, k.line);
+        if (r.errors.lines.contains(k.line) || (k.line != base(data.name) && !rsf().contains(k.line)) || !(g.total > 0) || !std::isfinite(g.totalErr)) continue;
+        r.errors.lines << k.line, totals << g.total;
+    }
+    for (int a = 0; a < totals.size(); ++a) {
+        QVector<double> noise, shape;
+        for (int b = 0; b < totals.size(); ++b) {
+            double all = 0, n = 0;
+            for (int i = 0; i < ps.size(); ++i) for (int j = 0; j < ps.size(); ++j) if (ps[i].line == r.errors.lines[a] && ps[j].line == r.errors.lines[b]) all += f.areaCov[i][j], n += f.noiseCov.isEmpty() ? f.areaCov[i][j] : f.noiseCov[i][j];
+            if (a == b) n = std::clamp(n, 0., all);
+            double s = all - n + f.backCov(r.errors.lines[a], r.errors.lines[b]);
+            if (a == b) s = std::max(s + (f.misses() || f.sumDoubtful() ? f.residual * f.residual : 0), 1e-4 * totals[a] * totals[a]);
+            noise << n / totals[a] / totals[b], shape << s / totals[a] / totals[b];
+        }
+        r.errors.noise << noise, r.errors.shape << shape;
+    }
     for (int k = 0; k < ps.size(); ++k) {   // the 3p and Auger lines of other elements that were fitted: the checks compare them with the 2p lines
         if (ps[k].line == base(data.name) || !(ps[k].line.endsWith(QLatin1String(" 3p")) || ps[k].line.endsWith(QLatin1String(" LMM")) || ps[k].line == QLatin1String("F KLL")) || r.other(ps[k].line)) continue;
         Region::Other o{ps[k].line, 0, NAN};

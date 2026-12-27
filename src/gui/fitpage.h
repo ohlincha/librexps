@@ -49,7 +49,7 @@ private:
     void show(int line);
     void curves(Plot *plot, Plot *resid, const xps::fit::Fit &f, int line);
     void fillTable(const xps::fit::Fit &f, int line);
-    void breakNote();
+    void fillNotes();
     void fillBoth(int line);
     void choose(bool other);                          // the user's choice between two models of the line shown
     xps::fit::SampleFit seen(int line, bool other = false) const;   // the sample with the models chosen; this line keeps its two in their order, or takes the other one
@@ -77,7 +77,7 @@ private:
     const xps::fit::Fit *shown() const;               // the fit of the line shown, the model chosen
     QWidget *left_, *right_, *view_, *second_, *modelBox_, *backBox_;
     QTabBar *tabs_;
-    QLabel *message_, *scale_, *footer_, *title_[2], *word_[3], *text_[3], *todo_[3];
+    QLabel *message_, *scale_, *notes_, *footer_, *title_[2], *word_[3], *text_[3], *todo_[3];
     QFrame *box_[3];
     Plot *plot_[2], *resid_[2];
     QTableWidget *table_;

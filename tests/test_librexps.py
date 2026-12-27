@@ -6,6 +6,7 @@ export (one region per file) and an analyst summary table. No measured data.
 import contextlib
 import io
 import json
+import re
 import math
 import os
 import random
@@ -35,9 +36,35 @@ if CLI:
     _run = x.run
     _factors = dict(x.RSF)   # as at the start: the ones the C++ engine uses
 
+    def _plain(text, found):
+        """The C++ report without the uncertainties, which only C++ calculates: at.% with one decimal again."""
+        at = iter(r["at"] for a in found for r in a["totals"] if r.get("sigma") is not None and " ± " in r["report_as"])
+        text = re.sub(r"\t[\d.]+ ± [\d.]+(?=\t)", lambda m: "\t%.1f" % next(at), text)
+        loud = lambda s: "WILL CHANGE" + s[11:] if s.startswith("Will change") else s.split(":")[0].upper() + s[len(s.split(":")[0]):] if ":" in s else s
+        for a in found:   # the answers and notes before the uncertainties
+            for name in ("amounts", "species"):
+                for w in (a[name], a["checks"][name]):
+                    w["said"] = f"{w.get('heading') or {'ok': 'Can be reported', 'check': 'Check first', 'no': 'Do not report'}[w['level']]}. {(w['text'] + ' ' + w['todo']).strip()}"
+                text = text.replace(f"{name.upper()}: {a[name]['said']}", f"{name.upper()}: {a['checks'][name]['said']}").replace(f"{a['sample']}: {a[name]['said']}", f"{a['sample']}: {a['checks'][name]['said']}")
+            for r in a["totals"]:
+                text = re.sub(r"(?m)^(%s\t.*\t)%s$" % (re.escape(r["line"]), re.escape(loud(r["note"]))), lambda m: m[1] + loud(r["text"]), text)
+            for m in a["marks"]:
+                if m["place"] == "band":
+                    text = text.replace(" eV: Corrected. " + m["text"], " eV: " + ("Do not use. " if m["level"] == "no" else "Check. ") + m["text"])
+        for a in found:   # the ranges and limits, too
+            for r in a["totals"]:
+                if r["report_as"] and " ± " not in r["report_as"] and "at_alone" not in r:
+                    text = re.sub(r"(?m)^(%s\t)[^\t]*" % re.escape(r["line"]), lambda m: m[1] + ("–" if r["at"] is None else "%.1f" % r["at"]), text)
+        return re.sub(r"(?m)^(± is 1σ:|Ranges: ).*\n", "", text)
+
     def _same(a, b, where=""):
         """two assessments, numbers within rounding"""
         if isinstance(a, dict) and isinstance(b, dict):
+            # the uncertainties are calculated in C++ only (tests/sigma_test.cpp)
+            # so are the corrected ranges, the limits and what is said about polymers (class Chemist)
+            if "checks" in b and "checks" not in a:   # the answers before the uncertainties: these are the same in both
+                b = {**b, **b["checks"]}
+            b = {k: re.sub(r"(^|\n+)(Not corrected|Calculated|Species): .*", "", v) if k == "details" else v for k, v in b.items() if k in a or k not in ("polymers", "species_notes", "species_remarks", "limits", "range", "limit", "checks", "element", "report", "report_as", "report_why", "note", "within_2_sigma", "at_among_certain", "sigma_among_certain", "uncertainty", "sigma", "sigma_statistical", "sigma_systematic")}
             if a.keys() != b.keys():
                 raise AssertionError(f"{where}: {a.keys()} {b.keys()}")
             for k in a:
@@ -66,6 +93,7 @@ if CLI:
             theirs = json.loads(subprocess.run([CLI, "--json", *paths], capture_output=True, encoding="utf-8").stdout)
             _same(mine, sorted(theirs, key=lambda a: a["sample"]))
             text = subprocess.run([CLI, *paths], capture_output=True, encoding="utf-8").stdout
+            text = _plain(text, theirs)
             for a in mine:
                 if xa.report_text(a) not in text:
                     raise AssertionError(f"reports differ:\n{xa.report_text(a)}\n---\n{text}")
@@ -245,6 +273,14 @@ class RegionChecks(Base):
         reg = {"Li 1s": spectrum(50, 62, {"Li 1s A": (55.5, 1.5, 300)}),
                "Fe 2p": spectrum(700, 735, {"Fe 2p 3/2": (711.0, 3, 900), "Fe 2p 1/2": (724.1, 3, 450)})}
         self.has(self.run_xlsx(reg)["s.xlsx"], "Fe 3p")
+
+    def test_rival_with_its_strong_line_measured(self):   # Mo 3d measured and present: Mo 3p in N 1s is still said, and measuring Mo 3d is not asked for
+        reg = {"N 1s": spectrum(388, 416, {"N 1s A": (394.6, 1.8, 600), "N 1s B": (398.4, 1.5, 500), "N 1s C": (412.2, 1.8, 300)}),
+               "Mo 3d": spectrum(222, 240, {"Mo 3d 5/2": (229.0, 1.2, 900), "Mo 3d 3/2": (232.15, 1.2, 600)})}
+        write_xlsx(self.path("s.xlsx"), reg)
+        a = [f.assessment for _, f in x.run([self.path("s.xlsx")]) if getattr(f, "assessment", None)][0]
+        self.assertEqual(sum(m["place"] == "component" and m["topic"] == "element" and "Mo 3p" in m["text"] for m in a["marks"]), 2, a["marks"])
+        self.assertNotIn("Measure Mo 3d", repr(a))
 
 
 class Charging(Base):
@@ -626,6 +662,101 @@ class ReviewFixes(Base):
         self.assertEqual(len(res), 3)   # two samples and 'Across files'
 
 
+@unittest.skipUnless(CLI, "needs LIBREXPS_CLI (the C++ engine)")
+class Chemist(Base):
+    """polymers, limits, corrected ranges, what changed; laddering that is no copy"""
+    def cli(self, regions, sv=None, name="s.xlsx", more=()):
+        p = os.path.join(self.d, name)
+        write_xlsx(p, regions)
+        if sv:
+            add_survey(p, *sv)
+        return subprocess.run([CLI, p, *more], capture_output=True, encoding="utf-8").stdout
+
+    @staticmethod
+    def line(lo, hi, **peaks):
+        return spectrum(lo, hi, {k.replace("_", " "): v for k, v in peaks.items()})
+
+    def test_fluoropolymer_on_oxide(self):
+        c = self.line(278, 298, CC=(284.8, 1.3, 3000), CH2=(286.4, 1.3, 1000), CF2=(290.9, 1.3, 1000))
+        o = self.line(524, 540, O=(530.2, 1.4, 1500))
+        self.assertIn("CF2 groups (fluoropolymer with CH2) supported", self.cli({"C 1s": c, "O 1s": o, "F 1s": self.line(678, 696, F=(687.8, 1.6, 8000))}))
+        self.assertIn("CF2 groups (fluoropolymer with CH2) excluded", self.cli({"C 1s": c, "O 1s": o, "F 1s": self.line(678, 696, F=(685.0, 1.6, 8000))}))
+        self.assertIn("cannot be decided. F 1s was not measured", self.cli({"C 1s": c, "O 1s": o}))
+
+    def test_sodium_carboxylate_and_limits(self):
+        c = self.line(278, 298, CC=(284.8, 1.3, 3000), COO=(288.4, 1.3, 1500))
+        o = self.line(524, 540, O=(531.5, 1.5, 5000))
+        t = self.cli({"C 1s": c, "O 1s": o}, survey([(284.8, 2.5, 3000), (531.5, 2.5, 5000)]))
+        self.assertRegex(t, r"sodium carboxylate excluded\. Na is below [0-9.]+ at")
+        self.assertRegex(t, "At most, in at.%:.*S [0-9.]+.*Na [0-9.]+")
+        self.assertIn("sodium carboxylate possible", self.cli({"C 1s": c, "O 1s": o, "Na 1s": self.line(1064, 1080, Na=(1071.3, 1.6, 8000))}))
+
+    def data(self, regions, sv=None):
+        a = json.loads(self.cli(regions, sv, more=["--json"]))[0]
+        return a, {r["line"]: r for r in a["totals"]}
+
+    def test_limit_of_a_scan(self):   # a line of known amount too weak to see: the limit is above it, and not far above
+        c, o = self.line(278, 294, CC=(284.8, 1.3, 3000)), self.line(524, 540, O=(531.5, 1.5, 3000))
+        for height in (0, 8, 15):
+            n = spectrum(392, 408, {"N 1s": (400.0, 1.5, height)}, fitted={}, seed=9)
+            _, t = self.data({"C 1s": c, "O 1s": o, "N 1s": n})
+            areas = {"C 1s": 1.3 * 3000 / x.RSF["C 1s"], "O 1s": 1.5 * 3000 / x.RSF["O 1s"], "N 1s": 1.5 * height / x.RSF["N 1s"]}
+            true = 100 * areas["N 1s"] / sum(areas.values())
+            self.assertEqual((t["N 1s"]["report"], t["N 1s"]["report_as"][:2]), ("limit", "< "), t["N 1s"])
+            self.assertTrue(true < t["N 1s"]["limit"] < 5, (true, t["N 1s"]["limit"]))
+
+    def test_a_found_but_weak_line_is_a_limit(self):
+        c, o = self.line(278, 294, CC=(284.8, 1.3, 3000)), self.line(524, 540, O=(531.5, 1.5, 3000))
+        a, t = self.data({"C 1s": c, "O 1s": o, "N 1s": spectrum(392, 408, {"N 1s": (400.0, 1.5, 6)}, fitted={"N 1s": (400.0, 1.5, 12)}, seed=9)})
+        n = t["N 1s"]
+        self.assertNotIn("±", n["report_as"])
+        self.assertTrue(n["report_as"].startswith("< ") and n["limit"] > n["at"] > 0, n)
+        self.assertNotEqual(a["amounts"]["heading"], "Can be reported")
+
+    def test_aluminium_from_al2s_and_cu3s(self):   # known amounts of Al and Cu; Al 2p is fitted as if all of it were Al
+        for share in (0.3, 0.5, 0.8):
+            for slope in (0, 40):   # a step in the survey under Al 2s and Cu 3s: a wrong background there
+                al, k = 3000 * share, 3000 * (1 - share)   # Al 2p, Cu 3p
+                r = {"Al 2p": spectrum(66, 88, {"Al": (74.6, 1.6, al), "Cu": (76.5, 3.5, k * 1.6 / 3.5)}, fitted={"Al 2p A": (74.6, 1.6, al), "Al 2p B": (76.5, 3.5, k * 1.6 / 3.5)}),
+                     "Cu 2p": self.line(925, 945, Cu=(932.6, 1.6, k / 0.131)), "O 1s": self.line(524, 540, O=(531.5, 1.5, 9000)), "C 1s": self.line(278, 294, CC=(284.8, 1.3, 3000))}
+                sv = survey([(74.6, 3, 2 * al), (76.5, 4, 1.5 * k), (119, 3, 2 * al * 0.753 / 0.537), (122.5, 4, 1.5 * k * 0.957 / 2.478), (531.5, 3, 9000), (284.8, 3, 3000), (932.6, 3, 2 * k / 0.131)], steps=[(120, slope)])
+                _, t = self.data(r, sv)
+                w = t["Al 2p"]
+                m = re.search(r"(\d+)–(\d+) % of the Al 2p scan is Al", w["details"])
+                self.assertTrue(m, w)
+                self.assertTrue(int(m[1]) <= 100 * share <= int(m[2]), (share, slope, m[0]))
+                n = {l: q["at"] * (share if l == "Al 2p" else 1) for l, q in t.items() if q["at"]}
+                if "disagrees" not in w["details"]:
+                    self.assertTrue(w["range"][0] - 0.5 <= 100 * n["Al 2p"] / sum(n.values()) <= w["range"][1] + 0.5, (share, slope, w["range"], n))
+
+    def test_iron_under_lithium_is_a_range(self):
+        r = {"Li 1s": self.line(48, 64, Li=(55.5, 1.5, 300)), "F 1s": self.line(678, 696, F=(685.0, 1.6, 9000)), "O 1s": self.line(524, 540, O=(530.2, 1.4, 5000)), "C 1s": self.line(278, 294, CC=(284.8, 1.3, 2000))}
+        t = self.cli(r, survey(Answers.COMMON + Answers.FE + [(55.5, 3.0, 600)], ["Fe 2p"], steps=[(709, 300)]))
+        self.assertRegex(t, r"(?m)^Li 1s\t[\d.]+–[\d.]+\t")
+        self.assertIn("Ranges: corrected for Fe 3p", t)
+
+    def test_what_changed_and_one_note_for_the_shifts(self):
+        a = {"C 1s": self.line(278, 294, CC=(284.8, 1.3, 2000)), "F 1s": self.line(678, 696, F=(685.0, 1.6, 20000)), "O 1s": self.line(524, 540, O=(530.2, 1.4, 5000))}
+        b = {"C 1s": a["C 1s"], "F 1s": self.line(678, 696, F=(686.0, 1.6, 2000)), "O 1s": self.line(524, 540, O=(531.7, 1.4, 5000))}
+        self.cli(b, name="b.xlsx")
+        t = self.cli(a, name="a.xlsx", more=[os.path.join(self.d, "b.xlsx")])
+        self.assertRegex(t, r"a.xlsx → b.xlsx: F \d+ → [\d.]+ at.%")
+        self.assertEqual(t.count("moved by"), 0 if "different amounts" not in t else 1)
+
+    def test_a_larger_peak_is_no_charged_copy(self):
+        up = lambda el, c0, h: spectrum(c0 - 6, c0 + 11, {f"{el} {k}": (c0 + 1.7 * k, 1.2, v) for k, v in enumerate(h)})
+        t = self.cli({"C 1s": up("C 1s", 284.8, (800, 1500, 3000)), "O 1s": up("O 1s", 531.0, (800, 1600, 3000)), "F 1s": up("F 1s", 685.0, (700, 1500, 3200))})
+        self.assertNotIn("May be ", t)
+        self.assertIn("lie about 1.7 eV apart", t)
+
+    def test_help_and_a_mistyped_name(self):
+        r = subprocess.run([CLI, "--help"], capture_output=True, encoding="utf-8")
+        self.assertEqual((r.returncode, r.stdout.startswith("librexps-cli")), (0, True))
+        r = subprocess.run([CLI, os.path.join(self.d, "nothing.xlsx")], capture_output=True, encoding="utf-8")
+        self.assertIn("no such file", r.stderr)
+        self.assertEqual(r.returncode, 1)
+
+
 class SecondReviewFixes(Base):
     """one test per fix from the second review"""
 
@@ -917,7 +1048,7 @@ class TwoLines(Base):
             if CLI:
                 call = lambda *q: subprocess.run([CLI, "--rsf", csv, *q, *files], capture_output=True, encoding="utf-8").stdout
                 _same([a], json.loads(call("--json")))
-                self.assertIn(xa.report_text(a), call())
+                self.assertIn(xa.report_text(a), _plain(call(), json.loads(call("--json"))))
                 buf = io.StringIO()
                 with contextlib.redirect_stdout(buf):
                     x.report("s", list(out))
@@ -1521,12 +1652,18 @@ class Answers(Base):
         self.assertEqual((x.RSF["Li 1s"], x.RSF["P 2p"], x.RSF["F 1s"]), (0.022, 0.454, 1.0))   # the same in the window and librexps-cli
 
     def test_too_many_components_named_without_a_ladder(self):
-        p = {f"C 1s {k}": (281 + d, 0.9, 900) for k, d in enumerate((0, 0.9, 2.3, 4.4, 5.8, 8.1, 9.3))}
+        p = {f"C 1s {k}": (282.4 + d, 0.9, 900) for k, d in enumerate((0, 0.9, 2.3, 4.4, 5.8, 8.1, 9.3))}   # none where Ru 3d or K 2p lies
         a = self.ask({**self.clean(), "C 1s": spectrum(276, 296, p)}, survey(self.COMMON))
         self.assertEqual(a["species"], {"level": "check", "text": "Too many components in C 1s.", "todo": "Refit C 1s."})
         self.assertEqual((a["amounts"]["level"], a["amounts"]["todo"], a["species"]["todo"]), ("ok", "", "Refit C 1s."))
         self.assertEqual(self.marks(a, "line")[0]["topic"], "components")
         self.assertEqual(self.marks(a, "total"), [])
+
+    def test_peak_that_may_be_another_element(self):
+        p = {"C 1s A": (284.8, 1.3, 2000), "C 1s B": (293.0, 1.4, 1000), "C 1s C": (295.8, 1.4, 500)}
+        a = self.ask({**self.clean(), "C 1s": spectrum(276, 300, p)}, survey(self.COMMON))
+        self.assertEqual([m["component"] for m in self.marks(a, "component") if m["topic"] == "element"], ["C 1s B", "C 1s C"])
+        self.assertIn("may be K 2p, not C", a["amounts"]["text"])
 
     def test_ladder_absorbs_components_doublets_and_residual(self):
         reg = self.laddered()

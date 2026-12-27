@@ -121,6 +121,9 @@ struct Fit {
     bool totalDoubtful() const;  // that, or the peaks themselves visibly miss the data: for the amount of this line
     bool shapeOnly = false;      // rejected as a species, yet a possible shape: counts in the uncertainty of the area
     QVector<double> noise;       // 1 sigma of each point, from the fitted curve
+    struct Tried { double weight; QMap<QString, double> total; };
+    QVector<Tried> tried;        // the other backgrounds: how likely against this one, and the total of each line
+    double backCov(const QString &a, const QString &b) const;   // covariance of two totals because of them
     double knownWeight = 1;      // weight of the known areas in the fit
 };
 // the model fitted to the region; ties to another region must have been made fixed values
@@ -252,6 +255,7 @@ struct FitAnswers {
     Notes more;                  // remarks that the answers do not contain
 };
 FitAnswers answers(const SampleFit &f, int region);
+bool covers(double top, double other, double otherFwhm);   // a peak of another line lies over this one: it says nothing about a compound
 QString decides(const SampleFit &f, int region);   // two models: what another line says that decides for the larger one; empty: nothing decides
 SampleFit otherModel(SampleFit f, int region);   // the user takes the other model of this undecided line: everything said is about it, and every at.% is calculated with it; lines whose area comes from this one are fitted again
 // what another line of the sample says about a compound; NoWord: not measured there, or too weak to be seen

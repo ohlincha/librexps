@@ -29,6 +29,15 @@ LMM_FE = 0.25
 HALVES = {"Cu": (8.66, 16.73, 947.0, 15.0), "Ni": (7.57, 14.61, 867.0, 15.0), "Co": (6.54, 12.62, 787.5, 14.0)}
 
 
+# lines of another element at the energies of this one, for the components of any fit; the same table as in src/core/assess.cpp:
+# line, other, energies of its stronger peak, its doublet (split, ratio), where one narrow component alone is suspicious, its strong line
+RIVALS = (("C 1s", "K 2p", 291.0, 294.6, 2.8, 0.5, 292.3, 294.6, "K 2s", 378), ("C 1s", "Ru 3d", 279.3, 282.3, 4.2, 0.667, 279.3, 281.0, "Ru 3p", 461),
+          ("Co 2p", "Ba 3d", 778.5, 782.0, 0, 0, 0, 0, "Ba 4d", 90), ("O 1s", "Sb 3d", 527.5, 532.0, 9.3, 0.667, 0, 0, "Sb 3p", 766),
+          ("Ti 2p", "Ru 3p", 460.6, 463.9, 22.1, 0.5, 0, 0, "Ru 3d", 280), ("Al 2p", "Cu 3p", 74.0, 77.8, 2.2, 0.5, 75.9, 78.5, "Cu 2p", 933),
+          ("S 2p", "Se 3p", 160.0, 163.5, 5.8, 0.5, 0, 0, "Se 3d", 55), ("S 2p", "Bi 4f", 156.5, 160.5, 5.3, 0.75, 156.5, 159.8, "Bi 4d", 440),
+          ("N 1s", "Mo 3p", 393.5, 399.5, 17.6, 0.5, 0, 0, "Mo 3d", 229))
+
+
 def ni3p(cut, above):
     """the part of Ni 3p on one side of an energy: without and with its satellites. Peak 67.6 eV, 3.0 eV wide, 62 % of the
     area; satellites 70.4 eV, 5.3 eV wide (mixed oxide: R. T. Haasch, Surf. Sci. Spectra 26 (2019), docs/rsf.md)"""
@@ -685,6 +694,41 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
         if not lines[line]:
             del lines[line]
 
+    # components that may be a line of another element, whoever made the fit
+    for line, other, lo, hi, split, ratio, lo1, hi1, strong, strong_be in RIVALS:
+        had = strong in areas   # its strong line was measured: it decides when it finds nothing, or when the overlap is corrected from it
+        if sure or line not in regs or had and (other.split()[0] in none or any(v[0] == other and k[1] == line for k, v in BANDS.items())):
+            continue
+        comps, el = fit.get(line, []), line.split()[0]
+        if other in regs[line].others or any(x.orbital(c["name"], line) == other for c in comps):
+            continue
+        whole = sum(c["area"] for c in comps)
+        who, held = [], 0.0
+        for a in comps:
+            if split > 0 and not who and a["area"] > 0.02 * whole and lo < a["centre"] < hi:
+                for b in comps:
+                    if not who and abs(b["centre"] - a["centre"] - split) < 0.35 and 0.6 * ratio * a["area"] < b["area"] < 1.5 * ratio * a["area"]:
+                        who, held, be = [a["name"], b["name"]], a["area"] + b["area"], a["centre"]
+        pair, there = bool(who), other.split()[0] in present and other.split()[0] not in none
+        if not pair and (there or hi1 > 0 and not areas.get("F 1s", 0) > 0):   # CF2, CF3 and AlF3 have these energies
+            for a in comps:
+                partner = line == "Ti 2p" and any(5.2 < a["centre"] - b["centre"] < 6.3 and b["area"] > a["area"] for b in comps)
+                if a["area"] > 0.02 * whole and (lo if there else lo1) < a["centre"] < (hi if there else hi1) and not partner and (there or a["fwhm"] < 2.6):
+                    who.append(a["name"])
+                    held, be = held + a["area"], a["centre"]
+        if not who:
+            continue
+        sh = f"{100 * held / whole:.0f} %"
+        why = f" Distance and ratio of the two peaks fit {other}, too." if pair else f" {other.split()[0]} is in the sample." if there else ""
+        d = (f"{join(who)}: {other} has a peak at {f1(be)} eV.{why} It is counted as {el} here: {sh} of the area."
+             + (f"\nWhat to do: {strong} ({strong_be} eV) is measured: fit this peak as {other} and leave it out of {el}." if had else
+                f"\nWhat to do: Measure {strong} ({strong_be} eV). If it is {other}, fit it as {other} and leave it out of {el}."))
+        for w in who:
+            mark("component", "check", line, f"May be {other}, not {el}.", d, "element", component=w)
+        row(line, "check", f"Check: {sh} of it may be {other}, not {el}.", d, "element", max(at.get(line) or 0, 0) * held / whole,
+            f"{sh} of {line} may be {other}, not {el}.", f"fit it as {other}" if had else f"measure {strong} too")
+        lines.setdefault(line, []).append((1, "check", f"Some of it may be {other}, not {el}.", d, "element", f"a peak may be {other}, not {el}, in {{}}"))
+
     # charging: which peaks may be copies of which. Only when laddering is detected: equal distances alone are common
     # chemistry, so a merely possible ladder marks nothing and is one sentence in the details.
     notes = []
@@ -693,14 +737,10 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
     notes += [f[2] for f, t in found if t == "auger"]
     if sure:
         for line in lad["hit"]:
-            cs = [c for c in fit[line] if id(c) in lad["ids"]]
-            for c in cs:
-                near = [(abs(c["centre"] - q["centre"] - lad["g"]), k) for k, q in enumerate(cs) if abs(c["centre"] - q["centre"] - lad["g"]) <= 0.2]
-                if not near:
-                    continue
-                q = cs[min(near)[1]]
-                d = c["centre"] - q["centre"]
-                mark("component", "no", line, f"May be {short(q['name'], line, q['centre'])}, shifted {f1(d)} eV by charging.",
+            for c, q, ratio, ok in lad["copies"].get(line, []):
+                d, name = c["centre"] - q["centre"], short(q["name"], line, q["centre"])
+                why = "larger than " if ratio > 1 else "share not repeated in the other lines. No simple copy of "
+                mark("component", "no" if ok else "check", line, f"May be {name}, shifted {f1(d)} eV by charging." if ok else f"Probably a species: {why}{name}. Position may be shifted by charging.",
                      full(lad_f) if lad_f else "", "charging", component=c["name"], partner=q["name"], distance=float(f1(d)))
     for line in sorted(set(lines) | hit):
         v = sorted(lines.get(line, []), key=lambda q: q[0])
