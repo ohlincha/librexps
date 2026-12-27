@@ -338,7 +338,7 @@ class Charging(Base):
         self.has(f, "Rigid shift", "610.5")
 
 
-class ReviewFixes(Base):
+class ReviewFixes030(Base):
     def test_empty_component_is_flagged_not_an_edge_peak(self):
         p = {"C 1s A": (284.8, 1.2, 3000), "C 1s none": (286.0, 1.2, 0)}
         f = self.run_xlsx({"C 1s": spectrum(280, 292, p)})["s.xlsx"]
