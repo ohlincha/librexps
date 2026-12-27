@@ -2,9 +2,10 @@
 
 ## 0.3.1
 Faults of 0.3.0 found by a review; look again at the results concerned.
-- Corrected ranges with two overlaps at once (for example Fe 3p under Li 1s and Cu 3p under Al 2p): only the two extreme combinations were tried, so the true at.% could lie outside the range (Li 41 at.% against 31–35 in a calculated case). Now every combination counts; the ranges get wider.
+- Corrected ranges with two overlaps at once (for example Fe 3p under Li 1s and Cu 3p under Al 2p): only the two extreme combinations were tried, so the true at.% could lie outside the range (Li 41 at.% against 31–35 in a calculated case). Now every combination counts, and also the points where the shares of two overlaps on one line add to the whole line; the ranges get wider.
+- The share of each overlap shown beside the corrected composition: with two overlaps on one line it could be too narrow or turned round (40–25 %). Now each is given with the other at its opposite end.
 - A survey that ends inside an element's window no longer gives an upper limit for it (a 0.2 at.% limit for Na was possible with Na 1s outside the survey).
-- Upper limits from the survey now include the noise of the background ends; before, "3 sigma" was about 2.1 sigma, so limits were about 30 % too low.
+- Upper limits from the survey now include the noise of the background ends; before, "3 sigma" was about 2.1 sigma, so limits were about 30 % too low. The share of Al taken from Al 2s in the survey, and in the Python engine whether an element shows in the survey, now use the same standard deviation.
 - A line with a scan of its own takes its noise from that scan only; a second fit of the same line in another scan made the uncertainty about half as large as it is.
 - Charging in other lines no longer switches off the check for a line of another element (K 2p in C 1s could be counted as carbon).
 - The Python engine no longer approves amounts; it says "Not decided here" and leaves the verdict to the program.

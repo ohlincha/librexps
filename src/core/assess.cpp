@@ -1172,7 +1172,7 @@ void addLimits(Assessment *a, const Sample &s, const Survey *sv) {
         const S l = k.line;
         if (known.contains(el0(l)) || !(f.value(l) > 0)) continue;
         const auto v = sv->area(k.lo - 4, k.hi + k.wide);
-        const double sd = sv->areaSigma(k.lo - 4, k.hi + k.wide);   // 0 when the survey does not cover the window: no limit
+        const double sd = v.second;   // with the noise of the background's ends; 0 when the survey does not cover the window: no limit
         const double most = (std::max(0.0, v.first) + 3 * sd) / f[l] / total * share;   // all that lies there, with 3 sigma
         if (sd > 0 && most < 5) a->limits << Assessment::Limit{l, most};
     }
