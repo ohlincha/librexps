@@ -100,6 +100,7 @@ if(Python3_FOUND AND NOT NO_OPENPYXL)
     set_tests_properties(window-remote PROPERTIES FIXTURES_REQUIRED fitdemo ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     set_tests_properties(window-fit-files PROPERTIES FIXTURES_SETUP fitdemo)
     set_tests_properties(window-fit fitting-names PROPERTIES FIXTURES_REQUIRED fitdemo ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    set_tests_properties(window-fit window-remote fitting-names PROPERTIES RESOURCE_LOCK fitdemo)   # they share the demo folder: one at a time when ctest runs in parallel
   endif()
   set_tests_properties(parity PROPERTIES ENVIRONMENT "${TEST_ENV}")
 else()   # never silently: a test that fails and says why

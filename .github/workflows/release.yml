@@ -35,7 +35,7 @@ jobs:
           v=$(packaging/version.sh) && echo "LX_VERSION=$v" >> "$GITHUB_ENV"
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
       - run: cmake --build build
-      - run: ctest --test-dir build --output-on-failure --no-tests=error
+      - run: ctest --test-dir build --output-on-failure --no-tests=error --parallel 4 --timeout 2700
       - name: Package
         run: |
           (cd build && cpack)
@@ -74,7 +74,7 @@ jobs:
         run: v=$(packaging/version.sh) && echo "LX_VERSION=$v" >> "$GITHUB_ENV"
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build
-      - run: ctest --test-dir build --output-on-failure --no-tests=error
+      - run: ctest --test-dir build --output-on-failure --no-tests=error --parallel 4 --timeout 2700
       - run: cmake --install build --prefix dist/LibreXPS
       - name: Deploy Qt
         run: |
@@ -132,7 +132,7 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
           -DCMAKE_OSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET
       - run: cmake --build build
-      - run: ctest --test-dir build --output-on-failure --no-tests=error
+      - run: ctest --test-dir build --output-on-failure --no-tests=error --parallel 4 --timeout 2700
       - run: cmake --install build --prefix dist-mac
       - name: Deploy Qt, sign ad hoc, test
         run: |
