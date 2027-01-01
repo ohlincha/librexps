@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.2 (1 January 2027)
 - Driven from outside as LibreMaterials: the socket lies in a private folder of the user, only the first window listens, at most 8
   connections and 10 s for a command, files are never written through links or over files that appeared meanwhile, `quit` asks while
   a fit runs (`quit --anyway`); new command `close` (dialogs, help and details windows).
