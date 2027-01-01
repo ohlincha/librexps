@@ -863,8 +863,26 @@ static int driven(const QString &dir, const QString &cli) {
         const QJsonObject q = end(start({"quit"}));
         must(!q["ok"].toBool() && q["choices"].toArray().contains(QJsonValue("quit --anyway")) && q["choices"].toArray().contains(QJsonValue("fit wait")), "quit while a fit runs asks first");
     }
+    {   // one wait per connection (any case): a second one on the same connection is refused at once; the first goes with the connection
+        QLocalSocket two;
+        two.connectToServer(Remote::socketName());
+        two.write("{\"cmd\":\"fit\",\"args\":[\"wait\",\"90\"]}\n{\"cmd\":\"FIT\",\"args\":[\"WAIT\",\"90\"]}\n"), two.flush();
+        for (int i = 0; i < 200 && !two.canReadLine(); ++i) QApplication::processEvents(QEventLoop::AllEvents, 20), two.waitForReadyRead(5);
+        const QByteArray got = two.readLine();
+        must(got.contains("\"ok\":false") && got.contains("open already"), "a second wait of one connection is refused: " + QString::fromUtf8(got));
+        two.abort();
+        QApplication::processEvents();
+    }
     FitPage::hold = false;
     must(!end(a)["busy"].toBool(), "waited to the end");
+    {   // FIT WAIT when no fit runs: answered as fit wait
+        QLocalSocket idle;
+        idle.connectToServer(Remote::socketName());
+        idle.write("{\"cmd\":\"FIT\",\"args\":[\"WAIT\"]}\n"), idle.flush();
+        for (int i = 0; i < 200 && !idle.canReadLine(); ++i) QApplication::processEvents(QEventLoop::AllEvents, 20), idle.waitForReadyRead(5);
+        const QByteArray got = idle.readLine();
+        must(got.contains("\"ok\":true") && got.contains("\"busy\":false"), "FIT WAIT while no fit runs: " + QString::fromUtf8(got.left(200)));
+    }
     const auto combos = w.remote()->uncovered();   // now with the boxes of the peak table
     must(combos.isEmpty(), "every control has a command: " + combos.join(", "));
     fitted({"model", "proposed"});   // the file opens with the fit saved in it
@@ -907,10 +925,16 @@ static int driven(const QString &dir, const QString &cli) {
         ::chmod(QFile::encodeName(tmp.filePath("f.json")).constData(), 0600);
         say({"save", "f.json", "--replace"});
         must(::stat(QFile::encodeName(tmp.filePath("f.json")).constData(), &st) == 0 && (st.st_mode & 07777) == 0600, "a private file replaced stays private");
-        must(QFile::link(tmp.filePath("t.txt"), tmp.filePath("link.txt")) && QFileInfo(tmp.filePath("link.txt")).isSymLink() &&
-             QFileInfo(tmp.filePath("link.txt")).canonicalFilePath() == QFileInfo(tmp.filePath("t.txt")).canonicalFilePath(), "the link link.txt leads to t.txt");
-        const qint64 size = QFileInfo(tmp.filePath("t.txt")).size();
-        must(say({"export", "link.txt", "--replace"}, false)["error"].toString().contains("link") && QFileInfo(tmp.filePath("t.txt")).size() == size, "a link is not written through");
+        const QByteArray sentinel("sentinel bytes: never written through a link\n");   // unlike any table, so a write through the link shows
+        QFile target(tmp.filePath("target.txt"));
+        must(target.open(QIODevice::WriteOnly) && target.write(sentinel) == sentinel.size(), "the link's target"), target.close();
+        must(QFile::link(tmp.filePath("target.txt"), tmp.filePath("link.txt")) && QFileInfo(tmp.filePath("link.txt")).isSymLink() &&
+             QFileInfo(tmp.filePath("link.txt")).canonicalFilePath() == QFileInfo(tmp.filePath("target.txt")).canonicalFilePath(), "the link link.txt leads to target.txt");
+        const QString why = say({"export", "link.txt", "--replace"}, false)["error"].toString();
+        must(why.startsWith("This is a link to another file"), "a link is refused as a link: " + why);
+        must(target.open(QIODevice::ReadOnly) && target.readAll() == sentinel, "the target of the link is untouched"), target.close();
+        must(QFileInfo(tmp.filePath("link.txt")).isSymLink() && QFileInfo(tmp.filePath("link.txt")).canonicalFilePath() == QFileInfo(tmp.filePath("target.txt")).canonicalFilePath(),
+             "the link is still the link to target.txt");
     }
     for (const char *p : {"Species", "Compare samples", "Quantify", "Estimate sensitivity factors", "Check fits"}) say({"page", p}), say({"answers"});
     must(say({"species-file", QStringLiteral(SPECIES_TEST)})["species_file"].toString().endsWith("species_test.json"), "own species from a file");
@@ -948,6 +972,20 @@ static int driven(const QString &dir, const QString &cli) {
             if (t.elapsed() >= 9700 && t.elapsed() < 9950) at9 = at9 || slow.state() == QLocalSocket::ConnectedState;
         }
         must(at9 && slow.state() != QLocalSocket::ConnectedState && t.elapsed() < 12000, QString("a command in parts is dropped after 10 s (%1 ms)").arg(t.elapsed()));
+    }
+    {   // the window held up past a connection's 10 s: a command that arrives then is dropped, not carried out, whichever of
+        // its readyRead and the overdue timer the event loop handles first
+        QLocalSocket held;
+        held.connectToServer(Remote::socketName());
+        held.write("{\"cmd\":\"state\"}\n"), held.flush();
+        for (int i = 0; i < 200 && !held.canReadLine(); ++i) QApplication::processEvents(QEventLoop::AllEvents, 20), held.waitForReadyRead(5);
+        must(held.readLine().contains("\"ok\":true"), "a first command in time");   // answered: the connection's 10 s start again
+        QThread::msleep(10200);   // the window does nothing meanwhile
+        held.write("{\"cmd\":\"state\"}\n"), held.flush();
+        QElapsedTimer ht;
+        ht.start();
+        while (held.state() == QLocalSocket::ConnectedState && ht.elapsed() < 3000) QApplication::processEvents(QEventLoop::AllEvents, 20), held.waitForReadyRead(5);
+        must(!held.canReadLine() && held.state() != QLocalSocket::ConnectedState, "a command after the 10 s is dropped, not answered");
     }
     must(say({"clear"})["files"].toArray().isEmpty(), "cleared");
     const auto run = [&](const QString &cmd, const QStringList &a = {}) { used << cmd; return w.remote()->handle({{"cmd", cmd}, {"args", QJsonArray::fromStringList(a)}, {"cwd", tmp.path()}}); };
