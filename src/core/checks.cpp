@@ -7,9 +7,10 @@
 namespace xps {
 
 // spin-orbit splitting (eV) and area ratio; checked against the Thermo Fisher XPS reference pages
+// (thermofisher.com ... learning-center/periodic-table/<group>/<element>.html: P 2p 0.87, Si 2p 0.63, S 2p 1.16)
 const QMap<QString, Doublet> &doubletTable() {
     static const QMap<QString, Doublet> t{
-        {"P 2p", {0.84, 0.5}}, {"Al 2p", {0.44, 0.5}}, {"Si 2p", {0.61, 0.5}}, {"S 2p", {1.18, 0.5}},
+        {"P 2p", {0.87, 0.5}}, {"Al 2p", {0.44, 0.5}}, {"Si 2p", {0.63, 0.5}}, {"S 2p", {1.16, 0.5}},
         {"Cu 2p", {19.8, 0.5}}, {"Fe 2p", {13.1, 0.5}}, {"Ni 2p", {17.3, 0.5}}, {"Co 2p", {15.0, 0.5}},
         {"Mn 2p", {11.6, 0.5}}, {"V 2p", {7.4, 0.5}}, {"Ti 2p", {5.7, 0.5}}, {"Nb 3d", {2.78, 0.667}},
         {"W 4f", {2.17, 0.75}}, {"Bi 4f", {5.3, 0.75}}, {"Cd 3d", {6.8, 0.667}}, {"K 2p", {2.8, 0.5}},

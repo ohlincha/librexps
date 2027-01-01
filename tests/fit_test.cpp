@@ -3,6 +3,7 @@
 // librexps-fittest rules      one small spectrum per rule of the proposed model (ctest)
 // librexps-fittest excluded [N]   a compound that another line excludes, and one that is there (ctest)
 // librexps-fittest stop       a calculation that is stopped (ctest)
+// librexps-fittest tables     splittings and factors in use; a fit saved with an older splitting keeps it (ctest)
 // librexps-fittest uncertainty [N] [0-5]   how often the true area lies within ±: 0 ordinary spectra, 1-5 those where ± could be too small
 // librexps-fittest            statistics on many spectra, many minutes (ctest only with LIBREXPS_FIT_STUDY=1, as "study")
 // librexps-fittest N [seed]   the study: N spectra per case, coverage and false components printed
@@ -24,6 +25,7 @@
 #include <sys/resource.h>
 #endif
 #include <QElapsedTimer>
+#include <QFile>
 #include <QRegularExpression>
 #include <QCoreApplication>
 #include <QTemporaryDir>
@@ -129,8 +131,8 @@ std::vector<Case> cases() {
         {"2 apart, 1.4 eV", "C 1s", 280, 294, {{284.8, 1.2, 12000}, {286.2, 1.2, 4000}}, 1500, 0.02, 1.3, true},
         {"2 overlapping, 0.8 eV, widths free", "O 1s", 526, 540, {{531.2, 1.4, 15000}, {532.0, 1.4, 9000}}, 3000, 0.02, 1.3, false},
         {"3, one weak", "C 1s", 280, 294, {{284.8, 1.2, 12000}, {286.4, 1.2, 4000}, {289.0, 1.2, 900}}, 1500, 0.02, 1.3, true},
-        {"P 2p doublet", "P 2p", 128, 142, {{133.4, 1.3, 1500, 0.84, 0.5}}, 400, 0.02, 1.3, false},
-        {"2 P 2p doublets, 1.3 eV", "P 2p", 128, 142, {{133.4, 1.3, 3000, 0.84, 0.5}, {134.7, 1.3, 1500, 0.84, 0.5}}, 400, 0.02, 1.3, true},
+        {"P 2p doublet", "P 2p", 128, 142, {{133.4, 1.3, 1500, 0.87, 0.5}}, 400, 0.02, 1.3, false},
+        {"2 P 2p doublets, 1.3 eV", "P 2p", 128, 142, {{133.4, 1.3, 3000, 0.87, 0.5}, {134.7, 1.3, 1500, 0.87, 0.5}}, 400, 0.02, 1.3, true},
         {"Voigt", "F 1s", 680, 694, {{685.1, 1.5, 30000, 0, 0, Shape::Voigt, 0.4}}, 3000, 0.02, 1.3, false},
         {"tail", "C 1s", 280, 296, {{284.4, 0.8, 30000, 0, 0, Shape::Tail, 0.3, 0.1}}, 1500, 0.01, 1.3, false},
         {"few counts (background 20, peak 40)", "B 1s", 186, 200, {{192.5, 1.6, 65}}, 15, 0.02, 1.3, false},
@@ -1665,6 +1667,47 @@ void sameVerdict() {
     }
 }
 
+static void tables() {   // splittings and factors in use; a fit saved with an older splitting keeps it when opened
+    const auto &d = doubletTable();
+    check(d["P 2p"].split == 0.87 && d["Si 2p"].split == 0.63 && d["S 2p"].split == 1.16 && d["Mn 2p"].split == 11.6, "splittings of the Thermo pages", d["P 2p"].split);
+    const auto &r = publishedRsf();
+    check(r.value("Zn 2p") == 5.589 && r.value("Zr 3d") == 2.576 && r.value("Mo 3d") == 3.321, "Kratos Table 1: Zn 2p, Zr 3d, Mo 3d (whole doublets)", r.value("Zn 2p"));
+    check(instrumentRsf().value("Zn 2p") == 5.589 && instrumentRsf().value("Zr 3d") == 2.576 && instrumentRsf().value("Mo 3d") == 3.321, "the instrument's table has them, too");
+    std::mt19937 g(7);
+    Sample s;
+    s.name = "old";
+    s.regions << make("P 2p", 128, 142, {{133.4, 1.3, 3000, 0.84, 0.5}}, 400, 0.02, 1.3, g);
+    SampleFit f = fitSample(s);
+    if (!check(f.fits.size() == 1 && f.fits[0].fit.ok && !f.fits[0].fit.model.peaks.isEmpty(), "P 2p fitted")) return;
+    check(std::abs(f.fits[0].fit.model.peaks[0].split - 0.87) < 1e-9, "a new fit takes the splitting of the table", f.fits[0].fit.model.peaks[0].split);
+    // the file as an older version wrote it: 0.84 eV
+    QJsonObject o = QJsonDocument::fromJson(saveBytes({f})).object();
+    QJsonArray samples = o["samples"].toArray();
+    QJsonObject sm = samples[0].toObject();
+    QJsonArray regions = sm["regions"].toArray();
+    QJsonObject reg = regions[0].toObject();
+    QJsonArray comps = reg["components"].toArray();
+    QJsonObject c = comps[0].toObject();
+    c["doublet"] = QJsonObject{{"distance", 0.84}, {"area_ratio", 0.5}};
+    comps[0] = c, reg["components"] = comps, regions[0] = reg, sm["regions"] = regions, samples[0] = sm, o["samples"] = samples;
+    QTemporaryDir dir;
+    QFile out(dir.path() + "/old.json");
+    if (!check(out.open(QIODevice::WriteOnly), "old fit written")) return;
+    out.write(QJsonDocument(o).toJson()), out.close();
+    QMap<QString, Model> models;
+    QString e;
+    check(loadModels(out.fileName(), &models, &e) && models.contains("P 2p") && !models["P 2p"].peaks.isEmpty() && models["P 2p"].peaks[0].split == 0.84, "opened: the model keeps 0.84 eV", models.value("P 2p").peaks.value(0).split);
+    const SampleFit again = fitSample(s, models);   // fitted again with the saved model: its distance stays
+    check(again.fits.size() == 1 && !again.fits[0].fit.model.peaks.isEmpty() && again.fits[0].fit.model.peaks[0].split == 0.84, "the saved model fitted again keeps 0.84 eV");
+    QVector<Sample> opened;
+    check(loadFits(out.fileName(), &opened, &e) && opened.size() == 1 && opened[0].regions.size() == 1, "opened for the checks", 0);
+    Model held = modelFromJson(reg, &e);   // the curves of the opened fit, as loadFits makes them: every value held
+    for (Peak &k : held.peaks) for (Param &q : k.p) q.fixed = true, q.tie.clear(), q.known = NAN;
+    for (Param &q : held.back.p) q.fixed = true;
+    const Fit shown = fitRegion(s.regions[0], held);
+    check(shown.ok && !shown.model.peaks.isEmpty() && shown.model.peaks[0].split == 0.84, "the curves of the opened fit: 0.84 eV apart");
+}
+
 static void foreignRows(bool two) {   // the lines of other elements in the table: the at.% of their element, counted once
     QTemporaryDir dir;
     demo(dir.path().toUtf8().constData());
@@ -2788,7 +2831,7 @@ void otherElements(const char *only, int seed) {
         {"K strong CO3", "C 1s", 280, 299, {{284.8, 1.3, 5000}, {289.3, 1.4, 12000}, {292.8, 1.4, 3000, 2.8, 0.5}}},
         {"K1 beside a rise", "C 1s", 278, 299, {{285, 1.5, 13500}, {292.9, 1.25, 13400, 2.8, 0.5}, {304, 3, 60000}}},
         {"CF3", "C 1s", 280, 299, {{284.8, 1.3, 9000}, {292.9, 1.4, 5000}}},
-        {"weak", "S 2p", 155, 176, {{168.5, 1.6, 260, 1.18, 0.5}}},
+        {"weak", "S 2p", 155, 176, {{168.5, 1.6, 260, 1.16, 0.5}}},
         {"weak2", "Al 2p", 66, 86, {{74.5, 1.6, 330, 0.44, 0.5}}},
         {"end 0.3", "C 1s", 280, 285.1, {{284.8, 1.3, 16000}}},
         {"end 1", "C 1s", 280, 285.8, {{284.8, 1.3, 16000}}},
@@ -2808,7 +2851,7 @@ void otherElements(const char *only, int seed) {
         {"Sb 3d cut", "O 1s", 524, 537, {{531.6, 1.6, 8000}, {530.5, 1.4, 12000, 9.34, 0.667}}},
         {"Ru 3p", "Ti 2p", 450, 475, {{462.5, 3.6, 12000}}},
         {"Ru 3p + Ti", "Ti 2p", 450, 475, {{458.7, 1.2, 12000, 5.7, 0.5}, {462.5, 3.6, 9000}}},
-        {"Br 3p", "Si 2p", 95, 112, {{99.3, 0.8, 4000, 0.61, 0.5}, {103.4, 1.5, 9000, 0.61, 0.5}}},
+        {"Br 3p", "Si 2p", 95, 112, {{99.3, 0.8, 4000, 0.63, 0.5}, {103.4, 1.5, 9000, 0.63, 0.5}}},
         {"Al plasmon", "Si 2p", 95, 112, {{102.7, 2.4, 6000}}},
         {"Mg KLL", "C 1s", 278, 312, {{284.8, 1.3, 9000}, {301.5, 3, 15000}, {306, 3, 9000}}}};
     if (!*only || !std::strcmp(only, "faint")) {   // a weak line, sloping background: an area, or a limit near its size; never "no model"
@@ -2817,7 +2860,7 @@ void otherElements(const char *only, int seed) {
             std::mt19937 g(500 + i);
             const double area = 120 + 15 * i;
             Sample s;
-            s.regions << make("S 2p", 155, 176, {{168.5, 1.6, area, 1.18, 0.5}}, 1500, 0.02, 1.3, g, false, i % 3 * 8);
+            s.regions << make("S 2p", 155, 176, {{168.5, 1.6, area, 1.16, 0.5}}, 1500, 0.02, 1.3, g, false, i % 3 * 8);
             const Proposal p = propose(s.regions[0]);
             seen += p.fit.ok, limits += !p.fit.ok && std::isfinite(p.limit);
             if (!p.fit.ok && !p.fit.problem.contains("at the end of the scan")) check(p.limit > area * 0.8 && p.limit < area + 500 && !p.fit.problem.contains("No model"), qPrintable("weak line: a limit of its size: " + p.fit.problem), p.limit);
@@ -3033,6 +3076,7 @@ int main(int argc, char **argv) {
         if (std::string(argv[1]) == "noamount") { noAmount(); std::printf(failures ? "%d FAILED\n" : "all passed\n", failures); return failures ? 1 : 0; }
         if (std::string(argv[1]) == "excluded") { excluded(argc > 2 ? std::atoi(argv[2]) : 2); std::printf(failures ? "%d FAILED\n" : "all passed\n", failures); return failures ? 1 : 0; }
         if (std::string(argv[1]) == "foreign") { foreignRows(false); std::printf(failures ? "%d FAILED\n" : "all passed\n", failures); return failures ? 1 : 0; }
+        if (std::string(argv[1]) == "tables") { tables(); std::printf(failures ? "%d FAILED\n" : "all passed\n", failures); return failures ? 1 : 0; }
         if (std::string(argv[1]) == "reopened") { foreignRows(true); std::printf(failures ? "%d FAILED\n" : "all passed\n", failures); return failures ? 1 : 0; }
         if (std::string(argv[1]) == "unnamed") { unnamed(); std::printf(failures ? "%d FAILED\n" : "all passed\n", failures); return failures ? 1 : 0; }
         if (std::string(argv[1]) == "same") { sameVerdict(); std::printf(failures ? "%d FAILED\n" : "all passed\n", failures); return failures ? 1 : 0; }

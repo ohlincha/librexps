@@ -43,7 +43,7 @@ E is binding energy; E_low the low-BE end of the range. b₀ is the level there.
   takes part in the fit as one more measurement with that uncertainty, so the uncertainty reaches Li 1s; `0 ± u` serves for an upper limit.
   A free parameter can have an expected value too: `"position": {"value": 35.7, "min": 34.5, "max": 36.9, "expected": 35.7, "expected_uncertainty": 0.5}`.
 - A doublet is one component: fixed area ratio and distance (`doubletTable()`), same width unless `widthRatio` says otherwise. Area = both lines.
-  Distances from the Thermo Fisher XPS reference pages (Cl 2p 1.6, Ca 2p 3.5 (carbonate), Zn 2p 23 (metal), Br 3d 1.04, I 3d 11.5, Zr 3d 2.4 (metal), Mo 3d 3.15 eV); area ratios 1:2 (p), 2:3 (d), 3:4 (f).
+  Distances from the Thermo Fisher XPS reference pages (P 2p 0.87, Si 2p 0.63, S 2p 1.16, Cl 2p 1.6, Ca 2p 3.5 (carbonate), Zn 2p 23 (metal), Br 3d 1.04, I 3d 11.5, Zr 3d 2.4 (metal), Mo 3d 3.15 eV); area ratios 1:2 (p), 2:3 (d), 3:4 (f).
   Cr 2p is not in the table: its distance changes with the compound (metal 9.3 eV). When the scan ends before the second line and the distance is above 1.5 eV, the program says that only one peak of the doublet was measured.
 - Uncertainties (1σ) from the covariance matrix, multiplied by √χ²ᵣ when the reduced χ² is above 1, and by √(1 + 2Σρ) when neighbouring residuals are
   correlated (ρ over one to three points; at most √3): smoothed or resampled spectra share noise between neighbouring points. They contain the shape (next section), not the choice of

@@ -1070,7 +1070,7 @@ int main(int argc, char **argv) {
     CHECK(!marks::detailsHtml(ok, fine).contains("copies made by charging"));
     const xps::Sample many = load("many.xlsx");
     const QString doublets = marks::detailsHtml(xps::assess(many), many);
-    CHECK(doublets.contains("Doublets that are off") && doublets.contains("1.50") && doublets.contains("0.84"));
+    CHECK(doublets.contains("Doublets that are off") && doublets.contains("1.50") && doublets.contains("0.87"));
     CHECK(doublets.contains("&lt;A&gt;") && !doublets.contains("<A>"));   // names from files are text
     const QString text = marks::detailsText(a, bent);
     CHECK(text.contains("\nLine\tPeak (eV)\tNamed\t") && !text.contains("<td"));

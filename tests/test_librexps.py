@@ -271,7 +271,12 @@ class RegionChecks(Base):
         good = {"P 2p 3/2": (133.4, 1.1, 2000), "P 2p 1/2": (134.24, 1.1, 1000)}
         bad = {"P 2p 3/2": (133.4, 1.1, 2000), "P 2p 1/2": (134.8, 1.1, 2000)}
         self.lacks(self.run_xlsx({"P 2p": spectrum(128, 140, good)})["s.xlsx"], "doublet")
-        self.has(self.run_xlsx({"P 2p": spectrum(128, 140, bad)}, "b.xlsx")["b.xlsx"], "splitting", "expected 0.84")
+        self.has(self.run_xlsx({"P 2p": spectrum(128, 140, bad)}, "b.xlsx")["b.xlsx"], "splitting", "expected 0.87")
+
+    def test_tables_splittings_and_factors(self):   # the Thermo pages; Kratos Table 1, whole doublets
+        self.assertEqual((x.DOUBLETS["P 2p"][0], x.DOUBLETS["Si 2p"][0], x.DOUBLETS["S 2p"][0], x.DOUBLETS["Mn 2p"][0]), (0.87, 0.63, 1.16, 11.6))
+        for line, f in (("Zn 2p", 5.589), ("Zr 3d", 2.576), ("Mo 3d", 3.321)):
+            self.assertEqual((x.PUBLISHED_RSF[line], x.RSF[line]), (f, f))
 
     def test_d_doublet_pairs_5_2_with_3_2(self):
         p = {"Nb 3d 5/2 1": (207.5, 1.0, 3000), "Nb 3d 3/2 1": (210.28, 1.0, 2000),

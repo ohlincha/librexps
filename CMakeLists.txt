@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(LibreXPS VERSION 0.3.2 LANGUAGES CXX)
+project(LibreXPS VERSION 0.3.3 LANGUAGES CXX)
 # LibreXPS: checks XPS peak fits (analysis only).  src/core: files + checks (Qt Core)
 #   src/cli: librexps-cli    src/gui + src/app: the window (Qt Widgets)
 set(CMAKE_CXX_STANDARD 17)
@@ -63,6 +63,7 @@ add_test(NAME fitting-readers COMMAND librexps-fittest readers)   # names, limit
 add_test(NAME fitting-noamount COMMAND librexps-fittest noamount)   # when there is no result, and what to do
 add_test(NAME fitting-foreign COMMAND librexps-fittest foreign)   # lines of other elements in the table
 add_test(NAME fitting-reopened COMMAND librexps-fittest reopened)   # a saved fit with two models says the same
+add_test(NAME fitting-tables COMMAND librexps-fittest tables)   # splittings and factors; an older saved splitting stays
 add_test(NAME fitting-stop COMMAND librexps-fittest stop)
 add_test(NAME fitting-answers COMMAND librexps-fittest answers)   # the texts of three samples
 add_test(NAME fitting-bent COMMAND librexps-fittest bent)   # bent backgrounds: ± and other backgrounds reach the true area

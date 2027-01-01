@@ -18,8 +18,9 @@ from itertools import combinations
 import openpyxl
 
 # spin-orbit splitting (eV) and area ratio of doublets in regions fitted as pairs; checked against the Thermo
-# Fisher XPS reference pages (W 2.17, Bi 5.3, Cd >=6.8, K 2.8 (chloride), V 7.4 (V2O5; 7.6 metal), Nb 2.78)
-DOUBLETS = {"P 2p": (0.84, 0.5), "Al 2p": (0.44, 0.5), "Si 2p": (0.61, 0.5), "S 2p": (1.18, 0.5),
+# Fisher XPS reference pages (W 2.17, Bi 5.3, Cd >=6.8, K 2.8 (chloride), V 7.4 (V2O5; 7.6 metal), Nb 2.78, P 0.87, Si 0.63,
+# S 1.16)
+DOUBLETS = {"P 2p": (0.87, 0.5), "Al 2p": (0.44, 0.5), "Si 2p": (0.63, 0.5), "S 2p": (1.16, 0.5),
             "Cu 2p": (19.8, 0.5), "Fe 2p": (13.1, 0.5), "Ni 2p": (17.3, 0.5), "Co 2p": (15.0, 0.5),
             "Mn 2p": (11.6, 0.5), "V 2p": (7.4, 0.5), "Ti 2p": (5.7, 0.5), "Nb 3d": (2.78, 0.667),
             "W 4f": (2.17, 0.75), "Bi 4f": (5.3, 0.75), "Cd 3d": (6.8, 0.667), "K 2p": (2.8, 0.5),
@@ -986,14 +987,14 @@ def species_checks(sample, s, regions, out, counted={}):
 # C 1s, N 1s, O 1s, F 1s, B 1s, S 2p, P 2p, Cl 2p: "Kratos Library" row of Table 2 in Phys. Chem. Chem. Phys. 2014, 16,
 #   15278 (https://pubs.rsc.org/en/content/articlelanding/2014/cp/c4cp01901f); C 1s 0.278 also in the University of
 #   Maryland SAC CasaXPS workflow (https://sac.umd.edu/workflow-for-xps-analysis/).
-# K, Ca, Ti, V, Mn, Fe, Co, Ni, Cu 2p, Nb 3d, Cd 3d, W 4f, Bi 4f: Table 1 of "Relative Sensitivity Factors" for
+# K, Ca, Ti, V, Mn, Fe, Co, Ni, Cu, Zn 2p, Zr, Nb, Mo, Cd 3d, W, Bi 4f: Table 1 of "Relative Sensitivity Factors" for
 #   CasaXPS / Kratos Supra, Ultra, Nova, XPS Reference Pages (http://www.xpsfitting.com/2009/04/relative-sensitivity-factors-rsf.html).
 # Not confirmed from a citable source (no published value used): Li 1s, Na 1s, Al 2p, Si 2p. Estimate them from
 #   your own data with --rsf-from, or give a table with --rsf.
 PUBLISHED_RSF = {"C 1s": 0.278, "N 1s": 0.477, "O 1s": 0.780, "F 1s": 1.000, "B 1s": 0.159, "S 2p": 0.668,
                  "P 2p": 0.486, "Cl 2p": 0.891, "K 2p": 1.466, "Ca 2p": 1.833, "Ti 2p": 2.001, "V 2p": 2.116,
-                 "Mn 2p": 2.659, "Fe 2p": 2.957, "Co 2p": 3.590, "Ni 2p": 4.044, "Cu 2p": 5.321, "Nb 3d": 2.921,
-                 "Cd 3d": 6.623, "W 4f": 3.523, "Bi 4f": 9.140}
+                 "Mn 2p": 2.659, "Fe 2p": 2.957, "Co 2p": 3.590, "Ni 2p": 4.044, "Cu 2p": 5.321, "Zn 2p": 5.589,
+                 "Zr 3d": 2.576, "Nb 3d": 2.921, "Mo 3d": 3.321, "Cd 3d": 6.623, "W 4f": 3.523, "Bi 4f": 9.140}
 # the instrument's own factors where they differ from, or are missing in, the published table (docs/rsf.md)
 FACILITY = {"Li 1s": 0.022, "Na 1s": 1.685, "Al 2p": 0.171, "Si 2p": 0.328, "P 2p": 0.454}
 RSF = {**PUBLISHED_RSF, **FACILITY}   # the table in use, as in the window; --rsf FILE replaces entries

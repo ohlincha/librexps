@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.3 (1 January 2027)
+- Spin-orbit splittings as on the Thermo Fisher XPS reference pages: P 2p 0.87 eV (was 0.84), Si 2p 0.63 eV (was 0.61), S 2p
+  1.16 eV (was 1.18). New fits use them; a saved fit keeps the distance it was saved with, also when it is fitted again.
+- Sensitivity factors for Zn 2p 5.589, Zr 3d 2.576 and Mo 3d 3.321 (whole doublets), from the same Kratos table as the others:
+  these lines now get an at.%.
+- Text exports in UTF-16 with a byte-order mark, or with lines ending in CR only, are read.
+
 ## 0.3.2 (1 January 2027)
 - Driven from outside as LibreMaterials: the socket lies in a private folder of the user, only the first window listens, at most 8
   connections and 10 s for a command, files are never written through links or over files that appeared meanwhile, `quit` asks while

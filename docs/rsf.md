@@ -9,7 +9,7 @@ LibreXPS quantifies fitted areas as at.% ∝ (area ÷ transmission) ÷ RSF, on t
 |---|---|---|
 | C 1s, N 1s, O 1s, F 1s, B 1s, S 2p, P 2p, Cl 2p | 0.278, 0.477, 0.780, 1.000, 0.159, 0.668, 0.486, 0.891 | "Kratos Library" row of Table 2, Phys. Chem. Chem. Phys. 2014, 16, 15278 ([link](https://pubs.rsc.org/en/content/articlelanding/2014/cp/c4cp01901f)); C 1s 0.278 also in the [UMD SAC CasaXPS workflow](https://sac.umd.edu/workflow-for-xps-analysis/) |
 | K 2p, Ca 2p, Ti 2p, V 2p, Mn 2p, Fe 2p, Co 2p, Ni 2p, Cu 2p | 1.466, 1.833, 2.001, 2.116, 2.659, 2.957, 3.590, 4.044, 5.321 | Table 1, [XPS Reference Pages: Relative Sensitivity Factors](http://www.xpsfitting.com/2009/04/relative-sensitivity-factors-rsf.html) (CasaXPS / Kratos Supra, Ultra, Nova) |
-| Nb 3d, Cd 3d, W 4f, Bi 4f | 2.921, 6.623, 3.523, 9.140 | same Table 1 |
+| Zn 2p, Zr 3d, Nb 3d, Mo 3d, Cd 3d, W 4f, Bi 4f | 5.589, 2.576, 2.921, 3.321, 6.623, 3.523, 9.140 | same Table 1 (whole doublets; the table gives 2p3/2 or 3d5/2 alone on separate rows) |
 | Li 1s, Na 1s, Al 2p, Si 2p | — | no citable published value found; estimate them (below) or give them with `--rsf` |
 
 Transmission: the instrument's text exports give the spectrum in cps *not* corrected for the analyser

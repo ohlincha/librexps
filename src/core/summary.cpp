@@ -398,13 +398,14 @@ void speciesChecks(const QString &name, const TableEntry &t, const Sample &s, QV
 }
 
 // Kratos AXIS library scale, F 1s = 1.000, whole doublets for 2p/3d/4f. Sources: C, N, O, F, B, S, P, Cl 2p: Phys. Chem.
-// Chem. Phys. 2014, 16, 15278, Table 2 ("Kratos Library"); K, Ca, Ti, V, Mn, Fe, Co, Ni, Cu 2p, Nb 3d, Cd 3d, W 4f, Bi 4f:
+// Chem. Phys. 2014, 16, 15278, Table 2 ("Kratos Library"); K, Ca, Ti, V, Mn, Fe, Co, Ni, Cu, Zn 2p, Zr, Nb, Mo, Cd 3d, W, Bi 4f:
 // xpsfitting.com/2009/04/relative-sensitivity-factors-rsf.html, Table 1. Li 1s, Na 1s, Al 2p, Si 2p: no confirmed source.
 const QMap<QString, double> &publishedRsf() {
     static const QMap<QString, double> t{
         {"C 1s", 0.278}, {"N 1s", 0.477}, {"O 1s", 0.780}, {"F 1s", 1.000}, {"B 1s", 0.159}, {"S 2p", 0.668}, {"P 2p", 0.486},
         {"Cl 2p", 0.891}, {"K 2p", 1.466}, {"Ca 2p", 1.833}, {"Ti 2p", 2.001}, {"V 2p", 2.116}, {"Mn 2p", 2.659}, {"Fe 2p", 2.957},
-        {"Co 2p", 3.590}, {"Ni 2p", 4.044}, {"Cu 2p", 5.321}, {"Nb 3d", 2.921}, {"Cd 3d", 6.623}, {"W 4f", 3.523}, {"Bi 4f", 9.140}};
+        {"Co 2p", 3.590}, {"Ni 2p", 4.044}, {"Cu 2p", 5.321}, {"Zn 2p", 5.589}, {"Zr 3d", 2.576}, {"Nb 3d", 2.921}, {"Mo 3d", 3.321},
+        {"Cd 3d", 6.623}, {"W 4f", 3.523}, {"Bi 4f", 9.140}};
     return t;
 }
 
