@@ -255,13 +255,16 @@ bool isFitFile(const QString &path) {
     return QJsonDocument::fromJson(f.readAll()).object().contains("librexps_fit");
 }
 
-bool save(const QString &path, const QVector<SampleFit> &fits, QString *error) {
+QByteArray saveBytes(const QVector<SampleFit> &fits) {
     QJsonObject o{{"librexps_fit", 1}, {"program", QStringLiteral("LibreXPS " LIBREXPS_VERSION)}};
     QJsonArray s;
     for (const SampleFit &f : fits) s << toJson(f);
     o["samples"] = s;
+    return QJsonDocument(o).toJson();
+}
+bool save(const QString &path, const QVector<SampleFit> &fits, QString *error) {
     QSaveFile f(path);
-    if (f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(o).toJson()) > 0 && f.commit()) return true;
+    if (f.open(QIODevice::WriteOnly) && f.write(saveBytes(fits)) > 0 && f.commit()) return true;
     if (error) *error = texts::notWritten(f.errorString());
     return false;
 }

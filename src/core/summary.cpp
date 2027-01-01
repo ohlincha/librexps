@@ -624,14 +624,18 @@ QVector<RsfEstimate> estimateRsf(const QVector<QPair<Sample, TableEntry>> &data,
     return rows;
 }
 
+QString rsfCsv(const QVector<RsfEstimate> &rows) {
+    QString t = QStringLiteral("line,rsf,sd,n,published\n");
+    for (const auto &r : rows)
+        t += r.line + QLatin1Char(',') + QString::number(r.mean, 'g', 4) + QLatin1Char(',') + QString::number(r.sd, 'g', 3) + QLatin1Char(',') + QString::number(r.n) + QLatin1Char(',') +
+             (std::isfinite(r.published) ? QString::number(r.published) : QString()) + QLatin1Char('\n');
+    return t;
+}
 bool saveRsf(const QString &path, const QVector<RsfEstimate> &rows) {
     QSaveFile f(path);   // an existing file is replaced only when the new one is complete
     if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) return false;
     QTextStream o(&f);
-    o << "line,rsf,sd,n,published\n";
-    for (const auto &r : rows)
-        o << r.line << ',' << QString::number(r.mean, 'g', 4) << ',' << QString::number(r.sd, 'g', 3) << ',' << r.n << ','
-          << (std::isfinite(r.published) ? QString::number(r.published) : QString()) << '\n';
+    o << rsfCsv(rows);
     o.flush();
     return o.status() == QTextStream::Ok && f.commit();
 }

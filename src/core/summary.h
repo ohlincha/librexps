@@ -58,6 +58,7 @@ QMap<QString, double> lineAreas(const Sample &s, bool transmission = true);
 struct RsfEstimate { QString line; double mean, sd; int n; double published; };
 QVector<RsfEstimate> estimateRsf(const QVector<QPair<Sample, TableEntry>> &data, const QString &ref = QStringLiteral("F 1s"));
 bool saveRsf(const QString &path, const QVector<RsfEstimate> &rows);
+QString rsfCsv(const QVector<RsfEstimate> &rows);   // what saveRsf writes
 
 // tables among the paths, matched to the samples (same folder tree first, the longest name); with the sample
 // checks already run, adds the table checks (or, with no table, stoichiometry from the fit areas) and re-sorts

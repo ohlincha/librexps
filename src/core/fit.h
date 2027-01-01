@@ -225,6 +225,7 @@ Model modelFromJson(const QJsonObject &o, QString *error);
 QJsonObject toJson(const SampleFit &f);
 bool isFitFile(const QString &path);
 bool save(const QString &path, const QVector<SampleFit> &f, QString *error);
+QByteArray saveBytes(const QVector<SampleFit> &f);   // what save writes
 bool loadModels(const QString &path, QMap<QString, Model> *models, QString *error, QMap<QString, Model> *others = nullptr);   // others: the second model of an undecided line
 bool loadFits(const QString &path, QVector<Sample> *samples, QString *error);   // data + curves, for the checks
 QString table(const SampleFit &f);   // tab-separated, for copying

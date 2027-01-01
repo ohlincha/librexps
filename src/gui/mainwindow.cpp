@@ -732,6 +732,7 @@ void MainWindow::showDetails(const QString &anchor) {
         detailsText_ = new QTextBrowser(details_);
         detailsText_->setOpenLinks(false);
         detailsText_->setFrameShape(QFrame::NoFrame);
+        detailsText_->setProperty("commands", QStringLiteral("details|close"));   // librexps-cli --remote
         connect(detailsText_, &QTextBrowser::anchorClicked, this, [this](const QUrl &u) { showHelp(u.path()); });
         l->addWidget(detailsText_);
     }
@@ -1032,6 +1033,7 @@ void MainWindow::showHelp(const QString &topic) {
         help_->resize(720, 640);
         auto *l = new QVBoxLayout(help_);
         helpText_ = new QTextBrowser(help_);
+        helpText_->setProperty("commands", QStringLiteral("help|close"));
         QFile h(QStringLiteral(":/help/problems.html"));
         helpText_->setHtml(h.open(QIODevice::ReadOnly) ? QString::fromUtf8(h.readAll()) : QString());
         l->addWidget(helpText_);
@@ -1048,6 +1050,17 @@ void MainWindow::saveReport() {
     QString why;
     if (!f.isEmpty() && !saveReportTo(f, &why)) status_->setText(QStringLiteral("Not saved: ") + why);
 }
+QString MainWindow::reportText() const {
+    QString t = QStringLiteral("LibreXPS %1 · sensitivity factors: %2\n").arg(QStringLiteral(LIBREXPS_VERSION), rsfLabel()) + QStringLiteral("\n");
+    for (int k = 0; k < samples_.size(); ++k)
+        t += xps::answersText(assessed_[k]) + QStringLiteral("\nDETAILS\n") + marks::detailsText(assessed_[k], samples_[k]) + QStringLiteral("\n") + xps::speciesText(samples_[k], species_.value(k)) + QStringLiteral("\n");
+    if (!across_.isEmpty()) {
+        QTextDocument d;
+        d.setHtml(findingsHtml(across_).remove(QRegularExpression(QStringLiteral(" <a href='help:[^>]*>More</a>"))));
+        t += QStringLiteral("ACROSS THE SAMPLES\n") + d.toPlainText() + QStringLiteral("\n");
+    }
+    return t;
+}
 bool MainWindow::saveReportTo(const QString &f, QString *why) {
     QSaveFile out(f);   // the old file stays until the new one is complete
     if (!out.open(QIODevice::WriteOnly | QIODevice::Text)) {
@@ -1055,16 +1068,7 @@ bool MainWindow::saveReportTo(const QString &f, QString *why) {
         return false;
     }
     QTextStream ts(&out);
-    ts << QStringLiteral("LibreXPS %1 · sensitivity factors: %2\n").arg(QStringLiteral(LIBREXPS_VERSION), rsfLabel())
-       << QStringLiteral("\n");
-    for (int k = 0; k < samples_.size(); ++k) {
-        ts << xps::answersText(assessed_[k]) << QStringLiteral("\nDETAILS\n") << marks::detailsText(assessed_[k], samples_[k]) << QStringLiteral("\n") << xps::speciesText(samples_[k], species_.value(k)) << QStringLiteral("\n");
-    }
-    if (!across_.isEmpty()) {
-        QTextDocument d;
-        d.setHtml(findingsHtml(across_).remove(QRegularExpression(QStringLiteral(" <a href='help:[^>]*>More</a>"))));
-        ts << QStringLiteral("ACROSS THE SAMPLES\n") << d.toPlainText() << QStringLiteral("\n");
-    }
+    ts << reportText();
     ts.flush();
     if (ts.status() != QTextStream::Ok || !out.commit()) { *why = out.errorString(); return false; }
     status_->setText(QStringLiteral("Report saved: ") + f);

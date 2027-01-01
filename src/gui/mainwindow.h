@@ -54,6 +54,7 @@ private:
     void setRsfSource(int k); // 0 the instrument's, 1 from file, 2 estimated from these files
     void saveReport();
     bool saveReportTo(const QString &path, QString *why);
+    QString reportText() const;   // what Save report writes
     bool useRsf(int k, const QString &file, QString *why);   // as setRsfSource, without a question
     Remote *remote_ = nullptr;
     QStringList paths_;

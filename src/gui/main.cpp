@@ -28,7 +28,8 @@ int main(int argc, char **argv) {
     const QStringList size = qEnvironmentVariable("LIBREXPS_SIZE", "1536x864").split(QLatin1Char('x'));
     w.resize(size.value(0).toInt(), size.value(1).toInt());
     w.show();
-    if (QString why; !w.remote()->listen(&why)) w.statusBar()->addPermanentWidget(new QLabel(why, &w));   // librexps-cli --remote
+    // librexps-cli --remote: the window listens from the start (not for a screenshot run); when it cannot, the status line says why
+    if (QString why; qEnvironmentVariable("LIBREXPS_SHOT").isEmpty() && !w.remote()->listen(&why)) w.statusBar()->addPermanentWidget(new QLabel(why, &w));
     if (app.arguments().size() > 1) w.openFiles(app.arguments().mid(1));
     if (qEnvironmentVariableIsSet("LIBREXPS_MODE"))
         if (auto *m = w.findChild<QListWidget *>()) m->setCurrentRow(qEnvironmentVariableIntValue("LIBREXPS_MODE"));

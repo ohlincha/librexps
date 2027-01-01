@@ -17,6 +17,8 @@
 #include "gui/remote.h"
 #ifdef __linux__
 #include <sys/resource.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 #include <QtWidgets>
 #include <QJsonArray>
@@ -805,6 +807,25 @@ static int driven(const QString &dir, const QString &cli) {
     const auto must = [&](bool good, const QString &what) { if (!good) ++bad, std::printf("FAILED %s\n", qPrintable(what)); };
     must(w.remote()->listen(&why), "listens: " + why);
     must(!second.remote()->listen(&why) && why.contains("opened first"), "the second window says that the first has the commands");
+    {   // the socket's folder: a folder (not a link), this user's, nobody else may do anything in it
+        const QString folder = QFileInfo(Remote::socketName()).absolutePath();
+        struct stat st;
+        must(folder.endsWith("librexps-" + QString::number(::getuid())) && ::lstat(QFile::encodeName(folder).constData(), &st) == 0 && S_ISDIR(st.st_mode) &&
+             st.st_uid == ::getuid() && (st.st_mode & 077) == 0, "the socket is in a private folder of the user: " + Remote::socketName());
+        const QByteArray name = qgetenv("LIBREXPS_REMOTE");
+        QDir(tmp.path()).mkpath("open/sub"), QDir(tmp.path()).mkpath("private");
+        QFile::setPermissions(tmp.filePath("open"), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner | QFileDevice::ReadGroup | QFileDevice::ExeGroup | QFileDevice::ReadOther | QFileDevice::ExeOther);
+        QFile::setPermissions(tmp.filePath("private"), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        must(QFile::link(tmp.filePath("open/sub"), tmp.filePath("private/link")) && QFileInfo(tmp.filePath("private/link")).isSymLink() &&
+             QFileInfo(tmp.filePath("private/link")).canonicalFilePath() == QFileInfo(tmp.filePath("open/sub")).canonicalFilePath(), "the link private/link leads to open/sub");
+        qputenv("LIBREXPS_REMOTE", QFile::encodeName(tmp.filePath("open/sock")));
+        must(Remote::socketName().isEmpty(), "an existing folder others may read is refused");
+        qputenv("LIBREXPS_REMOTE", QFile::encodeName(tmp.filePath("private/link/../sock")));   // checked as private/, it would be open/
+        must(Remote::socketName().isEmpty(), "a link and .. out of the private folder are refused: " + Remote::socketName());
+        qputenv("LIBREXPS_REMOTE", QFile::encodeName(tmp.filePath("private/sock")));
+        must(Remote::socketName() == QFileInfo(tmp.filePath("private")).canonicalFilePath() + "/sock", "a private folder: the socket in it " + Remote::socketName());
+        qputenv("LIBREXPS_REMOTE", name);
+    }
     QSet<QString> used;
     const auto start = [&](const QStringList &a) { auto *p = new QProcess(&w); p->setWorkingDirectory(tmp.path()), p->start(cli, QStringList{"--remote"} + a); used << a[0]; return p; };
     const auto end = [&](QProcess *p) {
@@ -838,6 +859,10 @@ static int driven(const QString &dir, const QString &cli) {
         must(!o["ok"].toBool() && !o["error"].toString().isEmpty() && !o["choices"].toArray().isEmpty(), c.join(' ') + ": refused while a fit runs, with choices");
     }
     must(end(start({"state"}))["busy"].toBool(), "the fit still ran");
+    {
+        const QJsonObject q = end(start({"quit"}));
+        must(!q["ok"].toBool() && q["choices"].toArray().contains(QJsonValue("quit --anyway")) && q["choices"].toArray().contains(QJsonValue("fit wait")), "quit while a fit runs asks first");
+    }
     FitPage::hold = false;
     must(!end(a)["busy"].toBool(), "waited to the end");
     const auto combos = w.remote()->uncovered();   // now with the boxes of the peak table
@@ -873,11 +898,29 @@ static int driven(const QString &dir, const QString &cli) {
     say({"fit", "start"}), say({"fit", "cancel"});
     say({"save", "f.json"}), must(say({"save", "f.json"}, false)["choices"].toArray().size() == 1, "an existing file is a question"), say({"save", "f.json", "--replace"}), say({"export", "t.txt"}), say({"copy", "table"}), say({"picture", "w.png"});
     must(!QImage(tmp.filePath("w.png")).isNull() && QFileInfo(tmp.filePath("t.txt")).size() > 50, "files written where the client stands");
+    say({"export", "t.txt"}, false), say({"export", "t.txt", "--replace"});
+    {   // a file replaced keeps its mode (a private one stays private); a new one gets the usual mode (0666 less the umask); never through a link
+        struct stat st;
+        const mode_t mask = ::umask(0);
+        ::umask(mask);
+        must(::stat(QFile::encodeName(tmp.filePath("f.json")).constData(), &st) == 0 && (st.st_mode & 07777) == (0666 & ~mask), "a new file: the usual mode");
+        ::chmod(QFile::encodeName(tmp.filePath("f.json")).constData(), 0600);
+        say({"save", "f.json", "--replace"});
+        must(::stat(QFile::encodeName(tmp.filePath("f.json")).constData(), &st) == 0 && (st.st_mode & 07777) == 0600, "a private file replaced stays private");
+        must(QFile::link(tmp.filePath("t.txt"), tmp.filePath("link.txt")) && QFileInfo(tmp.filePath("link.txt")).isSymLink() &&
+             QFileInfo(tmp.filePath("link.txt")).canonicalFilePath() == QFileInfo(tmp.filePath("t.txt")).canonicalFilePath(), "the link link.txt leads to t.txt");
+        const qint64 size = QFileInfo(tmp.filePath("t.txt")).size();
+        must(say({"export", "link.txt", "--replace"}, false)["error"].toString().contains("link") && QFileInfo(tmp.filePath("t.txt")).size() == size, "a link is not written through");
+    }
     for (const char *p : {"Species", "Compare samples", "Quantify", "Estimate sensitivity factors", "Check fits"}) say({"page", p}), say({"answers"});
     must(say({"species-file", QStringLiteral(SPECIES_TEST)})["species_file"].toString().endsWith("species_test.json"), "own species from a file");
     say({"species-file", "missing.json"}, false);
     must(say({"species-file"})["species_file"].toString().endsWith("species_test.json"), "a file that cannot be read changes nothing");
     must(say({"species-file", "none"})["species_file"].toString().startsWith("none"), "built-in species only");
+    say({"details"}), say({"help", "page"});   // the windows of details and help: their controls have commands too; close closes them
+    must(say({"state"})["windows"].toArray().size() == 2, "two windows open");
+    must(w.remote()->uncovered().isEmpty(), "with details and help open: " + w.remote()->uncovered().join(", "));
+    say({"close"}), must(!say({"state"}).contains("windows"), "closed"), say({"close"}, false);
     say({"check"}), say({"save", "r.txt"}), say({"copy", "report"}), say({"factors"}), say({"factors", "instrument"}), say({"details"}), say({"help", "species"}), say({"theme", "light"}), say({"theme", "dark"}), say({"points", "on"}), say({"points", "off"}), say({"sample", say({"state"})["sample"].toString()});
     QLocalSocket raw;   // what is no command does not disturb the window
     raw.connectToServer(Remote::socketName()), raw.write("no json\n"), raw.flush();
@@ -893,8 +936,37 @@ static int driven(const QString &dir, const QString &cli) {
     flood.write(QByteArray((1 << 20) + 5000, 'x')), flood.flush();
     for (int i = 0; i < 200 && !flood.canReadLine(); ++i) QApplication::processEvents(QEventLoop::AllEvents, 20), flood.waitForBytesWritten(1), flood.waitForReadyRead(5);
     must(flood.readAll().contains("too long"), "a command without an end is refused");
+    {   // the 10 s for a whole command run on over parts of it: a sender of a byte now and then is dropped all the same
+        QLocalSocket slow;
+        slow.connectToServer(Remote::socketName());
+        QElapsedTimer t;
+        t.start();
+        bool at9 = false;
+        for (qint64 next = 0; slow.state() == QLocalSocket::ConnectedState && t.elapsed() < 15000;) {
+            if (t.elapsed() >= next) slow.write(next ? " " : "{\"cmd\":"), slow.flush(), next += 2000;
+            QApplication::processEvents(QEventLoop::AllEvents, 20);
+            if (t.elapsed() >= 9700 && t.elapsed() < 9950) at9 = at9 || slow.state() == QLocalSocket::ConnectedState;
+        }
+        must(at9 && slow.state() != QLocalSocket::ConnectedState && t.elapsed() < 12000, QString("a command in parts is dropped after 10 s (%1 ms)").arg(t.elapsed()));
+    }
     must(say({"clear"})["files"].toArray().isEmpty(), "cleared");
-    say({"quit"});
+    const auto run = [&](const QString &cmd, const QStringList &a = {}) { used << cmd; return w.remote()->handle({{"cmd", cmd}, {"args", QJsonArray::fromStringList(a)}, {"cwd", tmp.path()}}); };
+    must(run("quit")["closing"].toBool(), "quit closes");
+    must(run("page", {"Fit"})["error"].toString() == "closing" && run("state")["closing"].toBool() && run("help", {"quit"})["ok"].toBool(), "closing: only state and help");
+    {
+        QElapsedTimer t;
+        t.start();
+        while (w.isVisible() && t.elapsed() < 3000) QApplication::processEvents(QEventLoop::AllEvents, 20);
+        must(!w.isVisible(), "quit closes the window");
+    }
+    {
+        const QByteArray name = qgetenv("LIBREXPS_REMOTE");
+        qputenv("LIBREXPS_REMOTE", "librexps-test-nobody");
+        QProcess p;
+        p.start(cli, {"--remote", "state"}), p.waitForFinished(10000);
+        must(p.exitCode() == 2, "no window: exit code 2");
+        qputenv("LIBREXPS_REMOTE", name);
+    }
     for (const auto &c : all) must(used.contains(c.toObject()["command"].toString()), "tested: " + c.toObject()["command"].toString());
     std::printf("remote: %d commands, %d failed\n", int(all.size()), bad);
     return bad ? 1 : 0;

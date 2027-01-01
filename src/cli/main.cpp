@@ -12,6 +12,7 @@
 #include "core/load.h"
 #include "core/species.h"
 #include "core/summary.h"
+#include "gui/remoteclient.h"
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -86,24 +87,7 @@ int fitFiles(const QStringList &paths, const QString &region, const QString &mod
     return all && !fits.isEmpty() ? 0 : 1;
 }
 
-// --remote COMMAND [arguments]: to the window that is open; its answer as JSON. 0 done, 1 refused, 2 no window
-static int remote(const QStringList &args) {
-    const QString user = qEnvironmentVariable("USER", qEnvironmentVariable("USERNAME", "user"));
-    QLocalSocket s;
-    s.connectToServer(qEnvironmentVariable("LIBREXPS_REMOTE", QStringLiteral("librexps-") + user));
-    if (!s.waitForConnected(3000)) { std::fprintf(stderr, "No LibreXPS window is open.\n"); return 2; }
-    const QJsonObject q{{"cmd", args.value(0, QStringLiteral("help"))}, {"args", QJsonArray::fromStringList(args.mid(1))}, {"cwd", QDir::currentPath()}};
-    s.write(QJsonDocument(q).toJson(QJsonDocument::Compact) + '\n');
-    QElapsedTimer t;
-    t.start();
-    const bool wait = args.value(0) == QLatin1String("fit") && args.value(1) == QLatin1String("wait");
-    const qint64 most = wait ? qint64(1000 * (args.size() > 2 ? args[2].toDouble() : 600)) + 30000 : 300000;
-    while (!s.canReadLine() && t.elapsed() < most && s.state() == QLocalSocket::ConnectedState) s.waitForReadyRead(1000);
-    const QJsonObject a = QJsonDocument::fromJson(s.readLine()).object();
-    if (a.isEmpty()) { std::fprintf(stderr, "The window gave no answer.\n"); return 2; }
-    std::fputs(QJsonDocument(a).toJson().constData(), stdout);
-    return a["ok"].toBool() ? 0 : 1;
-}
+// --remote COMMAND [arguments]: to the window that is open; its answer as JSON. 0 done, 1 refused, 2 no window (gui/remoteclient.h)
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
@@ -113,7 +97,7 @@ int main(int argc, char **argv) {
         if (a == QLatin1String("--help") || a == QLatin1String("-h")) { std::fputs(usage, stdout); return 0; }
         if (a == QLatin1String("--version")) { std::printf("LibreXPS %s\n", LIBREXPS_VERSION); return 0; }
     }
-    if (app.arguments().value(1) == QLatin1String("--remote")) return remote(app.arguments().mid(2));
+    if (app.arguments().value(1) == QLatin1String("--remote")) return xpsRemote(app.arguments().mid(2));
     QStringList args = app.arguments().mid(1), paths, from;
     QString ref = QStringLiteral("F 1s"), save;
     bool species = false, findings = false, table = false, json = false, fit = false, fromFit = false;
