@@ -32,6 +32,9 @@ enable_testing()
 add_executable(librexps-fittest tests/fit_test.cpp)   # peak fitting on synthetic spectra
 target_compile_definitions(librexps-fittest PRIVATE SPECIES_TEST="${CMAKE_CURRENT_SOURCE_DIR}/tests/species_test.json")
 target_link_libraries(librexps-fittest PRIVATE xps_core)
+add_executable(librexps-filestest tests/files_test.cpp)   # reading the measurement files: encodings, line ends, missing points
+target_link_libraries(librexps-filestest PRIVATE xps_core)
+add_test(NAME files-encoding COMMAND librexps-filestest encoding)
 add_executable(librexps-sigmatest tests/sigma_test.cpp)   # the uncertainty of the at.%
 target_link_libraries(librexps-sigmatest PRIVATE xps_core)
 add_test(NAME uncertainty COMMAND librexps-sigmatest)

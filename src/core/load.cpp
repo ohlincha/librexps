@@ -9,6 +9,7 @@
 #include <QFileInfo>
 #include <QMap>
 #include <QRegularExpression>
+#include <QStringDecoder>
 #include <algorithm>
 #include <climits>
 
@@ -144,6 +145,16 @@ void refineSample(QVector<Region> &rs) {
     }
 }
 
+// the lines of a text file: UTF-8, or UTF-16/32 with a byte-order mark (Windows "Unicode"); lines end in \n, \r\n or \r
+QStringList textLines(const QByteArray &b) {
+    QString t;
+    if (const auto enc = QStringConverter::encodingForData(b); enc && *enc != QStringConverter::Utf8) t = QStringDecoder(*enc).decode(b);
+    else t = QString::fromUtf8(b);
+    if (t.startsWith(QChar(0xFEFF))) t.remove(0, 1);
+    static const QRegularExpression eol(QStringLiteral("\r\n|\r|\n"));
+    return t.split(eol);
+}
+
 QString strip(QString c) { return c.remove(QStringLiteral("(cps)")).remove(QStringLiteral("(eV)")).trimmed(); }
 }  // namespace
 
@@ -211,7 +222,7 @@ bool loadText(const QString &path, Region *r, QString *error, int hint) {
         if (error) *error = f.errorString();
         return false;
     }
-    const QStringList lines = QString::fromUtf8(f.readAll()).split(QLatin1Char('\n'));
+    const QStringList lines = textLines(f.readAll());
     auto fail = [&](const QString &e) { if (error) *error = e; return false; };
     if (lines.isEmpty() || !lines[0].startsWith(QLatin1String("Dataset"))) return fail(QStringLiteral("not a region text export"));
     r->name = lines[0].section(QLatin1Char(':'), 0, 0).remove(QStringLiteral("Dataset")).trimmed();
@@ -326,14 +337,14 @@ bool isSummaryTable(const QString &path) {
 bool isTextExport(const QString &path) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return false;
-    const QString head = QString::fromUtf8(f.readLine(512));
+    const QString head = textLines(f.read(1024)).value(0);
     return head.startsWith(QLatin1String("Dataset"));
 }
 
 bool isTextSurvey(const QString &path) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return false;
-    const QString head = QString::fromUtf8(f.readLine(512));
+    const QString head = textLines(f.read(1024)).value(0);
     return head.startsWith(QLatin1String("Dataset"))
         && (head.startsWith(QLatin1String("Dataset wide")) || QFileInfo(path).fileName().contains(QLatin1String("survey"), Qt::CaseInsensitive));
 }
@@ -345,8 +356,8 @@ bool loadTextSurvey(const QString &path, QVector<QPair<double, double>> *survey,
         return false;
     }
     int b = -1, y = -1, t = -1;
-    while (!f.atEnd()) {
-        const QStringList c = QString::fromUtf8(f.readLine()).split(QLatin1Char('\t'));
+    for (const QString &line : textLines(f.readAll())) {
+        const QStringList c = line.split(QLatin1Char('\t'));
         if (b < 0) {
             if (!c[0].startsWith(QLatin1String("Kinetic Energy"))) continue;
             QStringList cols;
