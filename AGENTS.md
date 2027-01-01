@@ -5,10 +5,12 @@
 
 ## Driving the window
 
-The window listens on a local socket (same user, same computer only). Every button, menu entry, box and table has its command, and what a
-command does is seen in the window as if done by hand. Answers are JSON: `"ok":true` with the result, or `"ok":false` with `error` and,
-where the program has a question, `choices`. Exit code: 0 done, 1 refused, 2 no window. The window opened first has the socket; a second one says so.
-`LIBREXPS_REMOTE` sets another socket name for both.
+The window listens from the start on a local socket of this user (same computer only): in a private folder of the user on Linux and
+macOS (`$XDG_RUNTIME_DIR/librexps-UID/remote`, or under the temporary folder), a pipe for this user only on Windows. Every button, menu
+entry, box and table has its command, and what a command does is seen in the window as if done by hand. Answers are JSON: `"ok":true` with
+the result, or `"ok":false` with `error` and, where the program has a question, `choices`. Exit code: 0 done, 1 refused, 2 no window. Only
+the window opened first listens (one per user); a second one says so in its status line. `LIBREXPS_REMOTE` sets another socket name for
+both. At most 8 connections at once; a command must arrive whole within 10 s.
 
     librexps-cli --remote help                      # all commands, arguments, examples
     librexps-cli --remote open sample.xlsx          # paths are relative to where you stand
@@ -22,6 +24,12 @@ where the program has a question, `choices`. Exit code: 0 done, 1 refused, 2 no 
     librexps-cli --remote fit wait
     librexps-cli --remote save fit.json             # an existing file is a question: add --replace
     librexps-cli --remote picture window.png
+    librexps-cli --remote close                     # closes the dialog, help or details window that is open
+    librexps-cli --remote quit                      # while a fit runs a question: fit wait, or quit --anyway
+
+- A file is never written through a link; an existing one is a question (`--replace`), and a new one is never put over a file that
+  appeared meanwhile. While `quit` closes the window every command but `state` and `help` answers `closing`; `state` says `quit` when
+  the window did not close (a dialog was open). One command at a time: a command is not taken while another is being carried out.
 
 - Changes of peaks, background, range and model return at once with `"busy":true`: then `fit wait`. One change at a time; `undo` takes back the last.
 - Report what `answers` says together with a number: an amount marked "do not report" is no result.

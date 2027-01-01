@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+- Driven from outside as LibreMaterials: the socket lies in a private folder of the user, only the first window listens, at most 8
+  connections and 10 s for a command, files are never written through links or over files that appeared meanwhile, `quit` asks while
+  a fit runs (`quit --anyway`); new command `close` (dialogs, help and details windows).
+
 ## 0.3.1
 Faults of 0.3.0 found by a review; look again at the results concerned.
 - Corrected ranges with two overlaps at once (for example Fe 3p under Li 1s and Cu 3p under Al 2p): only the two extreme combinations were tried, so the true at.% could lie outside the range (Li 41 at.% against 31–35 in a calculated case). Now every combination counts, and also the points where the shares of two overlaps on one line add to the whole line; the ranges get wider.

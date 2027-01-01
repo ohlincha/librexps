@@ -59,6 +59,7 @@ On the command line:
 
 The open window can be driven from the command line, by scripts and by AI agents: `librexps-cli --remote open sample.xlsx`, then
 `--remote page Fit`, `--remote fit wait`, `--remote answers`. `--remote help` lists all commands ([AGENTS.md](AGENTS.md)).
+The window listens from the start, only for the same user on the same computer; the window opened first takes the commands.
 
 `--fit` proposes the peaks of each line, fits them together with the background, and gives areas, positions and widths with ±. The ± contains the counting noise and the
 uncertainty of the peak shape, not the sensitivity factors; how far another background moves the area is given beside it. It says so when the data do not decide
