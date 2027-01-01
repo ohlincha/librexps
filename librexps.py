@@ -22,7 +22,7 @@ import openpyxl
 # S 1.16)
 DOUBLETS = {"P 2p": (0.87, 0.5), "Al 2p": (0.44, 0.5), "Si 2p": (0.63, 0.5), "S 2p": (1.16, 0.5),
             "Cu 2p": (19.8, 0.5), "Fe 2p": (13.1, 0.5), "Ni 2p": (17.3, 0.5), "Co 2p": (15.0, 0.5),
-            "Mn 2p": (11.6, 0.5), "V 2p": (7.4, 0.5), "Ti 2p": (5.7, 0.5), "Nb 3d": (2.78, 0.667),
+            "Mn 2p": (11.8, 0.5), "V 2p": (7.4, 0.5), "Ti 2p": (5.7, 0.5), "Nb 3d": (2.78, 0.667),
             "W 4f": (2.17, 0.75), "Bi 4f": (5.3, 0.75), "Cd 3d": (6.8, 0.667), "K 2p": (2.8, 0.5),
             "Cl 2p": (1.6, 0.5), "Ca 2p": (3.5, 0.5), "Zn 2p": (23.0, 0.5), "Br 3d": (1.04, 0.667), "I 3d": (11.5, 0.667),
             "Zr 3d": (2.4, 0.667), "Mo 3d": (3.15, 0.667)}
@@ -425,6 +425,12 @@ def orbital(comp, region):
     return m.group(1) if m and m.group(1).split()[0] in ELEMENTS else re.sub(r"^([A-Z][a-z]? [0-9][spdf]) [0-9]/2$", r"\1", base(region))
 
 
+def doublet_at(orb, be):
+    """as DOUBLETS, but Mn 2p 11.2 eV for the metal (2p3/2 below 639.8 eV) against 11.8 eV for its oxides (as the C++ core)"""
+    d = DOUBLETS[orb]
+    return (11.2, d[1]) if orb == "Mn 2p" and be is not None and be < 639.8 else d
+
+
 def doublets(comps, region):
     """{orbital: (pairs [(main, partner)], mains without a partner)}; each partner used once. Named components
     (3/2 with 1/2, 5/2 with 3/2, 7/2 with 5/2) pair by name; unnamed ones when a larger one sits one splitting below"""
@@ -442,8 +448,9 @@ def doublets(comps, region):
         parts = [c for c in cs if j2 in tail(c) and c not in mains]
         free = [c for c in cs if c not in mains and c not in parts]
         pairs, used = [], set()
-        cand = sorted(((abs(b["centre"] - a["centre"] - split), id(a), id(b), a, b) for a in mains for b in parts
-                       if abs(b["centre"] - a["centre"] - split) <= max(1.5, 0.25 * split)), key=lambda x: x[:3])
+        sp = lambda a: doublet_at(orb, a["centre"])[0]
+        cand = sorted(((abs(b["centre"] - a["centre"] - sp(a)), id(a), id(b), a, b) for a in mains for b in parts
+                       if abs(b["centre"] - a["centre"] - sp(a)) <= max(1.5, 0.25 * split)), key=lambda x: x[:3])
         for _, ia, ib, a, b in cand:
             if ia not in used and ib not in used:
                 pairs.append((a, b))
@@ -453,7 +460,7 @@ def doublets(comps, region):
         j = 0
         while j + 1 < len(free):
             a, b = free[j], free[j + 1]
-            if abs(b["centre"] - a["centre"] - split) <= max(1.5, 0.25 * split) and b["centre"] > a["centre"]:
+            if abs(b["centre"] - a["centre"] - sp(a)) <= max(1.5, 0.25 * split) and b["centre"] > a["centre"]:
                 pairs.append((a, b))
                 used |= {id(a), id(b)}
                 j += 2
@@ -536,14 +543,15 @@ def check_region(r, out, measured=()):
     why, many = [], len(comps) > 6
     orbs, alone = set(), False   # the lines whose doublets are wrong (K 2p in a C 1s window)
     for orb, (pairs, lone) in doublets(comps, base(r.name)).items():
-        d = DOUBLETS[orb]
         for a, b in pairs:
+            d = doublet_at(orb, a["centre"])
             gap, ratio = b["centre"] - a["centre"], b["area"] / a["area"] if a["area"] else 0
             loose = orb in LOOSE_RATIO
             if abs(gap - d[0]) > max(0.15, 0.05 * d[0]) or (abs(ratio - d[1]) > 0.15 and not (loose and 0.35 < ratio < 0.8)):
                 orbs.add(orb)
                 why.append(f"{a['name']}/{b['name']} splitting {gap:.2f} eV (expected {d[0]:.2f}), area ratio {ratio:.2f} (second to first, expected {d[1]:.2f})")
         for a in lone:
+            d = doublet_at(orb, a["centre"])
             if lo + r.step <= a["centre"] + d[0] <= hi - r.step:
                 orbs.add(orb)
                 alone = True

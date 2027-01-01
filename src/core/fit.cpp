@@ -1088,7 +1088,7 @@ Model modelFrom(const Region &r) {
         k.p[Area].value = cs[i].area;
         if (mate.contains(i)) {
             const Component &c = cs[mate[i]];
-            const Doublet t = doubletTable()[k.line];
+            const Doublet t = doubletAt(k.line, cs[i].centre);
             k.split = std::abs(c.centre - cs[i].centre - t.split) < 0.1 + 0.1 * t.split ? c.centre - cs[i].centre : t.split;
             k.ratio = t.ratio;
             const double q = cs[i].fwhm > 0 ? c.fwhm / cs[i].fwhm : 1;

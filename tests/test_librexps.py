@@ -274,7 +274,12 @@ class RegionChecks(Base):
         self.has(self.run_xlsx({"P 2p": spectrum(128, 140, bad)}, "b.xlsx")["b.xlsx"], "splitting", "expected 0.87")
 
     def test_tables_splittings_and_factors(self):   # the Thermo pages; Kratos Table 1, whole doublets
-        self.assertEqual((x.DOUBLETS["P 2p"][0], x.DOUBLETS["Si 2p"][0], x.DOUBLETS["S 2p"][0], x.DOUBLETS["Mn 2p"][0]), (0.87, 0.63, 1.16, 11.6))
+        self.assertEqual((x.DOUBLETS["P 2p"][0], x.DOUBLETS["Si 2p"][0], x.DOUBLETS["S 2p"][0], x.DOUBLETS["Mn 2p"][0]), (0.87, 0.63, 1.16, 11.8))
+        self.assertEqual((x.doublet_at("Mn 2p", 638.8)[0], x.doublet_at("Mn 2p", 641.5)[0]), (11.2, 11.8))   # metal, oxide
+        two = [{"name": "Mn 2p3/2 A", "centre": 638.8, "area": 2}, {"name": "Mn 2p1/2 A", "centre": 650.0, "area": 1},
+               {"name": "Mn 2p3/2 B", "centre": 639.4, "area": 2}, {"name": "Mn 2p1/2 B", "centre": 650.6, "area": 1}]
+        pairs, lone = x.doublets(two, "Mn 2p")["Mn 2p"]   # two metal doublets, each 11.2 eV: paired as fitted, not across
+        self.assertEqual(sorted((a["name"], b["name"]) for a, b in pairs), [("Mn 2p3/2 A", "Mn 2p1/2 A"), ("Mn 2p3/2 B", "Mn 2p1/2 B")])
         for line, f in (("Zn 2p", 5.589), ("Zr 3d", 2.576), ("Mo 3d", 3.321)):
             self.assertEqual((x.PUBLISHED_RSF[line], x.RSF[line]), (f, f))
 

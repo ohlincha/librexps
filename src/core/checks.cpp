@@ -7,16 +7,23 @@
 namespace xps {
 
 // spin-orbit splitting (eV) and area ratio; checked against the Thermo Fisher XPS reference pages
-// (thermofisher.com ... learning-center/periodic-table/<group>/<element>.html: P 2p 0.87, Si 2p 0.63, S 2p 1.16)
+// (thermofisher.com ... learning-center/periodic-table/<group>/<element>.html: P 2p 0.87, Si 2p 0.63, S 2p 1.16, Mn 2p metal 11.2).
+// Mn 2p of the oxides 11.8: NIST XPS Database (SRD 20), MnO2, doublet separation 11.80 eV, from Oku, Hirokawa & Ikeda,
+// J. Electron Spectrosc. Relat. Phenom. 7 (1975) 465, doi:10.1016/0368-2048(75)85010-9
 const QMap<QString, Doublet> &doubletTable() {
     static const QMap<QString, Doublet> t{
         {"P 2p", {0.87, 0.5}}, {"Al 2p", {0.44, 0.5}}, {"Si 2p", {0.63, 0.5}}, {"S 2p", {1.16, 0.5}},
         {"Cu 2p", {19.8, 0.5}}, {"Fe 2p", {13.1, 0.5}}, {"Ni 2p", {17.3, 0.5}}, {"Co 2p", {15.0, 0.5}},
-        {"Mn 2p", {11.6, 0.5}}, {"V 2p", {7.4, 0.5}}, {"Ti 2p", {5.7, 0.5}}, {"Nb 3d", {2.78, 0.667}},
+        {"Mn 2p", {11.8, 0.5}}, {"V 2p", {7.4, 0.5}}, {"Ti 2p", {5.7, 0.5}}, {"Nb 3d", {2.78, 0.667}},
         {"W 4f", {2.17, 0.75}}, {"Bi 4f", {5.3, 0.75}}, {"Cd 3d", {6.8, 0.667}}, {"K 2p", {2.8, 0.5}},
         {"Cl 2p", {1.6, 0.5}}, {"Ca 2p", {3.5, 0.5}}, {"Zn 2p", {23.0, 0.5}}, {"Br 3d", {1.04, 0.667}}, {"I 3d", {11.5, 0.667}},
         {"Zr 3d", {2.4, 0.667}}, {"Mo 3d", {3.15, 0.667}}};
     return t;
+}
+
+Doublet doubletAt(const QString &orb, double be) {
+    const Doublet d = doubletTable().value(orb, Doublet{0, 0});
+    return orb == QLatin1String("Mn 2p") && std::isfinite(be) && be < 639.8 ? Doublet{11.2, d.ratio} : d;
 }
 
 const QSet<QString> &elements() {
@@ -88,7 +95,7 @@ QMap<QString, DoubletPairs> doubletPairs(const QVector<Component> &cs, const QSt
         QVector<C> cand;
         for (int a : mains)
             for (int b : parts)
-                if (std::abs(cs[b].centre - cs[a].centre - split) <= win) cand << C{std::abs(cs[b].centre - cs[a].centre - split), a, b};
+                if (const double s = doubletAt(orb, cs[a].centre).split; std::abs(cs[b].centre - cs[a].centre - s) <= win) cand << C{std::abs(cs[b].centre - cs[a].centre - s), a, b};
         std::sort(cand.begin(), cand.end(), [](const C &x, const C &y) { return x.d < y.d; });
         DoubletPairs p;
         QSet<int> used;
@@ -99,7 +106,7 @@ QMap<QString, DoubletPairs> doubletPairs(const QVector<Component> &cs, const QSt
         std::sort(freeIdx.begin(), freeIdx.end(), [&](int x, int y) { return cs[x].centre < cs[y].centre; });
         for (int j = 0; j + 1 < freeIdx.size();) {
             const int a = freeIdx[j], b = freeIdx[j + 1];
-            if (cs[b].centre > cs[a].centre && std::abs(cs[b].centre - cs[a].centre - split) <= win) p.pairs << qMakePair(a, b), j += 2;
+            if (cs[b].centre > cs[a].centre && std::abs(cs[b].centre - cs[a].centre - doubletAt(orb, cs[a].centre).split) <= win) p.pairs << qMakePair(a, b), j += 2;
             else ++j;
         }
         out[orb] = p;
@@ -217,9 +224,9 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
     QStringList orbs;   // the lines whose doublets are wrong (K 2p in a C 1s window)
     const auto ds = doubletPairs(comps, base(r.name));
     for (auto it = ds.cbegin(); it != ds.cend(); ++it) {
-        const Doublet d = doubletTable()[it.key()];
         for (const auto &pr : it.value().pairs) {
             const Component &a = comps[pr.first], &b = comps[pr.second];
+            const Doublet d = doubletAt(it.key(), a.centre);
             const double gap = b.centre - a.centre, ratio = a.area ? b.area / a.area : 0;
             const bool loose = it.key() == QLatin1String("V 2p");   // 2p1/2 broadened (Coster-Kronig)
             if (std::abs(gap - d.split) > std::max(0.15, 0.05 * d.split) || (std::abs(ratio - d.ratio) > 0.15 && !(loose && ratio > 0.35 && ratio < 0.8)))
@@ -227,7 +234,7 @@ void checkRegion(const Region &r, const QVector<Component> &comps, QVector<Findi
                            .arg(a.name, b.name).arg(fixed(gap, 2)).arg(fixed(d.split, 2)).arg(fixed(ratio, 2)).arg(fixed(d.ratio, 2));
         }
         for (int a : it.value().lone)
-            if (lo + r.step <= comps[a].centre + d.split && comps[a].centre + d.split <= hi - r.step)
+            if (const Doublet d = doubletAt(it.key(), comps[a].centre); lo + r.step <= comps[a].centre + d.split && comps[a].centre + d.split <= hi - r.step)
                 lone = true, orbs << it.key(), why << QStringLiteral("%1 without spin-orbit partner at %2 eV").arg(comps[a].name, f1(comps[a].centre + d.split));
     }
     if (many || !why.isEmpty()) {

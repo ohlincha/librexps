@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.4 (2 January 2027)
+- Mn 2p spin-orbit splitting 11.2 eV for the metal (2p3/2 below 639.8 eV; Thermo Fisher XPS reference pages) and 11.8 eV for
+  its oxides (NIST XPS Database, MnO2, from Oku, Hirokawa & Ikeda 1975); was 11.6 eV for both. New fits, proposed fits and the
+  doublet checks use them; a saved fit keeps its distance.
+
 ## 0.3.3 (1 January 2027)
 - Spin-orbit splittings as on the Thermo Fisher XPS reference pages: P 2p 0.87 eV (was 0.84), Si 2p 0.63 eV (was 0.61), S 2p
   1.16 eV (was 1.18). New fits use them; a saved fit keeps the distance it was saved with, also when it is fitted again.

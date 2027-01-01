@@ -720,7 +720,7 @@ Proposal proposeIn(const Region &r, bool sodium, const QVector<Peak> &extra, con
         p.name = line + QStringLiteral(" new");
         p.p[Centre] = Param::free(centre, std::max(start.lo, from), std::min(start.hi, sodium && line == QLatin1String("O 1s") ? 539.0 : to + (info.metal ? 6 : 0)));
         p.p[Fwhm] = Param::free(w, std::max(0.4, 2 * step), info.wmax);
-        if (dbl.split > 0) p.split = dbl.split, p.ratio = dbl.ratio;
+        if (dbl.split > 0) { const Doublet d = doubletAt(line, centre); p.split = d.split, p.ratio = d.ratio; }   // (Mn 2p: metal or oxide)
         if (info.metal && partnerIn) p.p[WidthRatio] = Param::free(1.2, 1, 2.5);
         return p;
     };
