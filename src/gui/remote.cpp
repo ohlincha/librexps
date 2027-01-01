@@ -169,7 +169,7 @@ bool Remote::place(const QString &f, bool replace, const QByteArray &data, QStri
     }
     if (done) {
         const bool ours = same(to, mine);
-        if (ours && !replace) ::unlink(at.constData());   // the second name of the file written (renamed: gone already)
+        if (!replace && same(at, mine)) ::unlink(at.constData());   // the second name, only while it is still the file written (renamed: gone already)
         ::close(fd);
         return ours || changed();   // another file at f: it is left as it is, and so is the temporary name
     }
@@ -616,7 +616,7 @@ QJsonObject Remote::refused(const QString &n, const QStringList &a) {
     const bool info = n == "state" || (n == "help" && !QStringList{"page", "marks", "species"}.contains(a.value(0).toLower()));
     if (quitting_ && !info) return no(u("closing"));
     if (f_->running() && QStringList{"open", "clear", "sample", "check"}.contains(n)) return no(u("A fit is running."), {"fit wait", "fit cancel"});
-    const bool dialogToo = QStringList{"state", "help", "picture", "close"}.contains(n) || (n == "fit" && a.value(0).toLower() == "wait");
+    const bool dialogToo = info || n == "picture" || n == "close" || (n == "fit" && a.value(0).toLower() == "wait");   // help that opens a window: not over a dialog
     if (QApplication::activeModalWidget() && !dialogToo) return no(u("A dialog is open. Close it first."), {"close"});
     // a dialog closed, but the window action that showed it has not returned yet
     if (!dialogToo && busy()) return no(u("busy"), {"state"});
