@@ -1669,7 +1669,8 @@ void sameVerdict() {
 
 static void tables() {   // splittings and factors in use; a fit saved with an older splitting keeps it when opened
     const auto &d = doubletTable();
-    check(d["P 2p"].split == 0.87 && d["Si 2p"].split == 0.63 && d["S 2p"].split == 1.16 && d["Mn 2p"].split == 11.6, "splittings of the Thermo pages", d["P 2p"].split);
+    check(d["P 2p"].split == 0.87 && d["Si 2p"].split == 0.63 && d["S 2p"].split == 1.16 && d["Mn 2p"].split == 11.8, "splittings of the Thermo pages", d["P 2p"].split);
+    check(doubletAt("Mn 2p", 638.8).split == 11.2 && doubletAt("Mn 2p", 641.5).split == 11.8, "Mn 2p: metal 11.2, oxide 11.8", doubletAt("Mn 2p", 638.8).split);
     const auto &r = publishedRsf();
     check(r.value("Zn 2p") == 5.589 && r.value("Zr 3d") == 2.576 && r.value("Mo 3d") == 3.321, "Kratos Table 1: Zn 2p, Zr 3d, Mo 3d (whole doublets)", r.value("Zn 2p"));
     check(instrumentRsf().value("Zn 2p") == 5.589 && instrumentRsf().value("Zr 3d") == 2.576 && instrumentRsf().value("Mo 3d") == 3.321, "the instrument's table has them, too");
