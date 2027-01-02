@@ -431,9 +431,11 @@ def orbital(comp, region):
 def region_line(region):
     """the line of a region: a scan named as one line or both ('Mn 2p 3/2', 'Mn 2p3/2', 'Cu 2p 3/2 + 1/2') is the line's; other
     names as they are, without ' (2)' (as regionLine in C++)"""
+    import re
     b = base(region)
     line, part = line_part(b)
-    return line if part in (FIRST, SECOND, BOTH) else b
+    half = part == WHOLE and re.match(r"[A-Z][a-z]? ?[0-9]s ?1 ?/ ?2$", " ".join(b.split()))   # 'C 1s 1/2', 'C 1s1/2': C 1s (as 0.3.5)
+    return line if half or part in (FIRST, SECOND, BOTH) else b
 
 
 def doublet_at(orb, be):
@@ -717,6 +719,10 @@ def rigid(files, out):
 # --- the analyst's summary table: blocks of BE, FWHM, at.% per sample, a label after each block -------------
 ELEMENTS = set("H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Rb Sr Y "
                "Zr Nb Mo Ru Rh Pd Ag Cd In Sn Sb Te I Cs Ba La Ce Hf Ta W Re Ir Pt Au Hg Pb Bi".split())
+# every element, Z = 1 to 103 (as periodicTable in C++): which names are lines (line_part)
+PERIODIC = set("H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc "
+               "Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po "
+               "At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr".split())
 
 
 def first(v):
@@ -1054,7 +1060,7 @@ def line_part(name):
     import re
     n = re.sub(r"([0-9]) ?/ ?([0-9])", r"\1/\2", " ".join(name.split()))   # 'Cu 2p 3 / 2' -> 'Cu 2p 3/2'
     m = re.match(r"([A-Z][a-z]?) ?([0-9][spdf])(.*)$", n, re.S)
-    if not m or m.group(1) not in ELEMENTS:
+    if not m or m.group(1) not in PERIODIC:
         return None, None
     rest = m.group(3)
     if rest and not rest[0].isspace() and not rest[0] in "0123456789":   # 'Cu 2pA': not a line

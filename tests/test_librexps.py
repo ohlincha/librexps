@@ -1511,6 +1511,55 @@ class SingleLine(Base):
         self.assertEqual(self.rsf_file("M 2p,1.0\n"), {})
         self.assertNotIn("A 2p", x.sample_factors([], {}, {"A 2p": 1.0, "C 1s": 0.278}))
 
+    # fourth review (codex 6 + agy 2); codex 3, 4 and agy 2 are of the Fit page (C++ only: librexps-fittest single r4-N)
+    def test_r4_codex1_s_region(self):   # a scan named 'C 1s1/2' or 'C 1s 1/2' is C 1s (as 0.3.5): components 'A', C 0.278, O 0.780: 50 at.% each
+        for n in ("C 1s1/2", "C 1s 1/2"):
+            self.assertEqual((x.region_line(n), x.orbital("A", n)), ("C 1s", "C 1s"), n)
+            r = {n: self.one("C 1s", "A", 284.8, 278.8, 290.8, 50 * 0.278), "O 1s": self.one("O 1s", "A", 531.0, 525, 537, 50 * 0.780, 2)}
+            files, old = [], dict(x.RSF)
+            for k, (name, (be, spec, bg, comps)) in enumerate(r.items()):   # text exports: a sheet name cannot hold a slash
+                files.append(self.path(f"s{len(n)}_{k}.txt"))
+                write_text(files[-1], name, be, spec, bg, comps)
+            try:
+                x.RSF.update({"C 1s": 0.278, "O 1s": 0.780})
+                out = next(o for _, o in x.run(files) if getattr(o, "assessment", None))
+            finally:
+                x.RSF.clear()
+                x.RSF.update(old)
+            rows = {t["line"]: t["at"] for t in out.assessment["totals"]}
+            self.assertAlmostEqual(rows.get("C 1s"), 50, delta=0.5, msg=n)
+            self.assertAlmostEqual(rows.get("O 1s"), 50, delta=0.5, msg=n)
+
+    def test_r4_codex2_all_elements(self):   # whole-line factors of every element are kept (Nd 3d, U 4f, Xe 3d5/2), Z = 1 to 103
+        self.assertEqual(self.rsf_file("Nd 3d,5\nU 4f,6\nC 1s,0.278\nXe 3d5/2,4\n"), {"Nd 3d": 5.0, "U 4f": 6.0, "C 1s": 0.278, "Xe 3d5/2": 4.0})
+        f = x.sample_factors([], {}, {"Nd 3d": 5.0, "U 4f": 6.0, "C 1s": 0.278})
+        self.assertTrue("Nd 3d" in f and "U 4f" in f)
+        self.assertEqual(len(x.PERIODIC), 103)
+        self.assertTrue({"H", "Xe", "U", "Lr"} <= x.PERIODIC)
+
+    def test_r4_codex5_scan_order(self):   # fitted Ni 2p 1/2 (871-880 eV), Ni 2p 3/2 (849-861 eV), F 1s, Al X-rays: F KLL (830-870 eV) found in either order
+        half, first = ("Ni 2p 1/2", self.one("Ni 2p", "Ni 2p1/2 A", 875.0, 871, 880, 13.48, 1)), ("Ni 2p 3/2", self.one("Ni 2p", "Ni 2p3/2 A", 855.0, 849, 861, 26.96, 2))
+        got = []
+        for k, scans in enumerate(((half, first), (first, half))):
+            r = {"C 1s": self.carbon(40), **dict(scans), "F 1s": self.one("F 1s", "F 1s A", 685.0, 679, 691, 10.0, 3)}
+            files = []
+            for n, (be, spec, bg, comps) in r.items():   # text exports: the region's name may hold a slash
+                files.append(self.path(f"o{k}_{len(files)}.txt"))
+                write_text(files[-1], n, be, spec, bg, comps)
+            out = next(o for _, o in x.run(files) if getattr(o, "assessment", None))
+            if CLI:
+                _same([out.assessment], json.loads(subprocess.run([CLI, "--json", *files], capture_output=True, encoding="utf-8").stdout))
+            got.append(sorted(f"{m['place']}:{m['line']}:{m['share']}" for m in out.assessment["marks"] if m["other"] == "F KLL"))
+        self.assertTrue(got[0], "F KLL in Ni 2p found with the 1/2 scan first")
+        self.assertEqual(got[0], got[1])
+
+    def test_r4_codex6_ascii_digits(self):   # full-width digits are no fraction: 'K 2p３/２' in a C 1s scan is counted as C 1s, as in C++
+        n = "K 2p\uff13/\uff12"
+        self.assertEqual((x.line_part(n), x.orbital(n, "C 1s")), ((None, None), "C 1s"))
+        r = {"C 1s": spectrum(278.8, 295, {"C 1s A": (284.8, 1.5, 50 * 0.278 * self.H), n: (293.0, 1.5, 50 * 0.977 * self.H)}, seed=0, scale=4)}
+        a = self.ask(r, self.FACTORS)
+        self.assertNotIn("K 2p", a["rows"])
+
 
 class Answers(Base):
     """the two answers, what to do, and the marks at their place (librexps_assess.py, src/core/assess.cpp)"""
