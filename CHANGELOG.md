@@ -8,6 +8,8 @@
   Files without empty cells read exactly as before.
 - A saved fit keeps the energy step of the file it came from, so the smoothing of the residual does not change when the fit
   is opened again. Fits saved before keep the step from their energies, as before.
+- Remote control: `peak set` and `peak select` while both models are shown read the fit shown after unticking both,
+  not the one before (it could be gone, and the window then stopped).
 
 ## 0.3.4 (2 January 2027)
 - Mn 2p spin-orbit splitting 11.2 eV for the metal (2p3/2 below 639.8 eV; Thermo Fisher XPS reference pages) and 11.8 eV for

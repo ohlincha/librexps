@@ -405,6 +405,8 @@ QJsonObject Remote::selectPeak(const QString &n) {
     const int k = n.toInt();
     if (k < 1 || k > f->model.peaks.size()) { QStringList c; for (int i = 1; i <= f->model.peaks.size(); ++i) c << QString::number(i); return no(u("Which peak? The number in the table."), c); }
     f_->both_->setChecked(false);   // peaks are changed in one plot
+    f = f_->shown();                // unticking can put another fit on show: the one read before may be gone
+    if (!f || k > f->model.peaks.size()) return no(u("Which peak? The number in the table."), {});
     for (int i = 0; i < f->model.peaks.size(); ++i) if (xps::fit::numberOf(*f, i) == k) { f_->select(f->model.peaks[i].name); break; }
     return {};
 }
