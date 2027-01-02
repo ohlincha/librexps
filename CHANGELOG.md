@@ -6,14 +6,17 @@
   at.% was about a third too low before; it is now right, and the same on Quantify, on the Fit page, in the species shares,
   the table comparison, the two-line check, the limits and the factor estimates. The note beside the at.% and the Details
   table name the factor used. The line keeps its name (Cu 2p).
-- This holds when every peak of the line is named as the first line (Cu 2p 3/2, Cu2p3/2; extra spaces change nothing; a name
-  with both lines, Cu 2p 3/2 + 1/2, is the whole doublet) and the scan ends before the second line. An unnamed single peak, a
-  second line measured alone (Ni 2p1/2) and every doublet measured whole keep the whole doublet's factor and the completion of
-  0.3.5: their numbers do not change. On the Fit page a doublet model, whose area holds both lines (the second one extrapolated
-  beyond the scan), takes the whole factor; a single peak of the first line takes its own.
+- This holds when every peak of the line is named as the first line (Cu 2p 3/2, Cu2p3/2, Cu 2p 3/2 Cu2+; extra spaces change
+  nothing, also in 3 / 2; a name with both lines, Cu 2p 3/2 + 1/2, is the whole doublet) and the scan ends before the second
+  line. An unnamed single peak, a second line measured alone (Ni 2p1/2) and every doublet measured whole keep the whole
+  doublet's factor and the completion of 0.3.5: their numbers do not change. On the Fit page the first line's factor is taken
+  on the first line's area (of a doublet model, whose area holds both lines, its first line), so Fit and Quantify agree also
+  with a factor of your own for the first line.
 - Factor files: "Cu 2p3/2,X" is the first line's own factor, used only for that line measured alone; it no longer replaces
   the Cu 2p factor; with no whole entry at all ("I 3d5/2,X" alone) the line measured alone is counted with it. A file with only
-  "Cu 2p,X" also scales the first line's factor (X x 3.547/5.321). Quoted rows ("Cu 2p3/2",4.0) are read in both programs.
+  "Cu 2p,X" also scales the first line's factor (X x 3.547/5.321); a row with both lines (Cu 2p 3/2 + 1/2) is the whole line.
+  First-line factors of lines without a known splitting (Au 4f7/2) are kept and used for a line named so and measured alone.
+  Both programs read the file by the same CSV rules (quoted rows, quoted fields over several lines).
   Factor estimates from a table list a line measured alone as "Cu 2p3/2", and the heading names the reference factor taken.
 - Overlap estimates (Cu 3p, Ni LMM, ...) and the Cu 3p the fit expects under Al 2p complete a first line measured alone to the
   whole doublet by the same rule and the factors; the survey keeps the whole doublet's factors.
