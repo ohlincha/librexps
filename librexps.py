@@ -1274,6 +1274,8 @@ def load_fits(path):
             r = Region(q["region"], d["binding_energy"], d["cps"], c["background"] if c else none, {k["name"]: k["cps"] for k in c["components"]} if c else {}, c["envelope"] if c else none)
             r.trans, r.exposure, r.correction, r.path = d["transmission"] or None, d["counts_per_cps"], d["charge_correction"], path
             r.photon = d.get("photon_energy")
+            if (d.get("energy_step") or 0) > 0:   # saved since 0.3.5: the step of the file it came from
+                r.step = d["energy_step"]
             r.others = {k["line"]: (k["area_by_transmission"] or 0.0, k["uncertainty"]) for k in q.get("other_lines_fitted", [])}
             r.doubt = bool(q.get("others_describe_signal_alone")) and bool(r.others)
             regions.append(r)

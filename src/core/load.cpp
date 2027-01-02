@@ -17,13 +17,23 @@ namespace xps {
 namespace {
 // binding energies with a blank cell between two known ones filled in by the row order (a scan is a regular grid);
 // blanks at either end stay NaN
+// blanks at either end, or a gap whose two sides do not fit the step next to it (a number below the table), stay NaN
 void fillEnergyGaps(QVector<double> *be) {
     QVector<double> &b = *be;
+    const QVector<double> known = b;
+    auto localStep = [&](int a, int z) {   // the step of two adjacent known energies before a, else after z
+        if (a >= 1 && std::isfinite(known[a - 1])) return known[a] - known[a - 1];
+        if (z + 1 < known.size() && std::isfinite(known[z + 1])) return known[z + 1] - known[z];
+        return double(NAN);
+    };
     int last = -1;
     for (int i = 0; i < b.size(); ++i) {
-        if (!std::isfinite(b[i])) continue;
-        if (last >= 0 && i - last > 1)
-            for (int j = last + 1; j < i; ++j) b[j] = b[last] + (b[i] - b[last]) * (j - last) / (i - last);
+        if (!std::isfinite(known[i])) continue;
+        if (last >= 0 && i - last > 1) {
+            const double st = (known[i] - known[last]) / (i - last), ls = localStep(last, i);
+            if (std::isfinite(ls) && ls != 0 && std::abs(st - ls) <= 0.1 * std::abs(ls))
+                for (int j = last + 1; j < i; ++j) b[j] = known[last] + (known[i] - known[last]) * (j - last) / (i - last);
+        }
         last = i;
     }
 }
@@ -111,10 +121,17 @@ void refine(Region &r) {
     const int k = int(std::floor(-r.correction / step + 0.5));
     const int from = std::max(0, 1 - k), to = std::min(n, n - 1 - k);   // the same points for every offset tried
     if (to - from < 5) return;
+    QVector<int> use;   // points whose fit is defined for every offset tried (an empty envelope cell leaves a few out)
+    for (int i = from; i < to; ++i) {
+        bool ok = true;
+        for (int j = i + k - 2; j <= i + k + 2 && ok; ++j) ok = j < 0 || j >= n || std::isfinite(r.rawEnv[j]);
+        if (ok) use << i;
+    }
+    if (use.size() < 5) return;
     QVector<double> cost(201, 0.0);
     int m = 0;
     for (int q = 0; q < 201; ++q) {
-        for (int i = from; i < to; ++i) {
+        for (int i : use) {
             const double d = (r.spec[i] - r.bg[i] - between(r.rawEnv, i + k + (q - 100) / 100.0)) / r.sigma(i);
             cost[q] += d * d;
         }
@@ -125,7 +142,7 @@ void refine(Region &r) {
     if (!(bend > 0)) return;
     const double top = m - 100 + 0.5 * (cost[m - 1] - cost[m + 1]) / bend;
     r.fine = -(k + top / 100) * step;
-    r.fineErr = std::max(0.005, std::sqrt(2 * cost[m] / (to - from) / bend) / 100 * std::abs(step));
+    r.fineErr = std::max(0.005, std::sqrt(2 * cost[m] / use.size() / bend) / 100 * std::abs(step));
 }
 
 // one sample has one charge correction: the weighted mean of its regions' exact ones. A region that clearly has another (over
@@ -133,7 +150,7 @@ void refine(Region &r) {
 void refineSample(QVector<Region> &rs) {
     QVector<QPair<double, double>> f;
     for (Region &r : rs)
-        if (std::isfinite(r.correction) && even(r.rawBe)) {
+        if (std::isfinite(r.correction) && (!r.gaps && even(r.rawBe))) {
             refine(r);
             if (std::isfinite(r.fine)) f << qMakePair(r.fineErr, r.fine);
         }
@@ -151,7 +168,7 @@ void refineSample(QVector<Region> &rs) {
         if (std::isfinite(r.fine) && std::abs(r.fine - mid) <= 0.05) a += r.fine / (r.fineErr * r.fineErr), w += 1 / (r.fineErr * r.fineErr);
     const double common = a / w;
     for (Region &r : rs) {
-        if (!std::isfinite(r.correction) || !even(r.rawBe)) continue;
+        if (!std::isfinite(r.correction) || !(!r.gaps && even(r.rawBe))) continue;
         const bool fine = std::isfinite(r.fine);
         if (std::abs(r.correction - common) > 0.1 + 1e-6 && !fine) continue;
         r.ownShift = fine && std::abs(r.fine - common) > std::max(0.05, 3 * r.fineErr);
@@ -291,7 +308,8 @@ bool loadText(const QString &path, Region *r, QString *error, int hint) {
         std::sort(hv.begin(), hv.end());
         QVector<double> be;
         for (auto &row : data) {
-            if (!std::isfinite(row[ibe]) && !hv.isEmpty() && std::isfinite(row[ike0])) row[ibe] = hv[hv.size() / 2] - row[ike0];
+            const double mid = hv.isEmpty() ? NAN : hv.size() % 2 ? hv[hv.size() / 2] : (hv[hv.size() / 2 - 1] + hv[hv.size() / 2]) / 2;
+            if (!std::isfinite(row[ibe]) && std::isfinite(mid) && std::isfinite(row[ike0])) row[ibe] = mid - row[ike0];
             be << row[ibe];
         }
         fillEnergyGaps(&be);
@@ -347,7 +365,13 @@ bool loadText(const QString &path, Region *r, QString *error, int hint) {
     const double corr = -k * step;
     for (double &b : r->be) b += corr;
     r->step = std::abs(step);
+    if (const int ike = cols.indexOf(QLatin1String("Kinetic Energy")); ike >= 0) {   // from every row, before any is left out
+        QVector<double> e;
+        for (const auto &row : data) if (std::isfinite(row[ike])) e << row[ike] + row[ibe];
+        if (!e.isEmpty()) r->photon = e[e.size() / 2];
+    }
     if (keep.contains(false)) {   // the rows without a measurement left out, now that the fit is in its place
+        r->gaps = true;
         auto counted = [&](QVector<double> &v) {
             QVector<double> o;
             for (int i = 0; i < n; ++i) if (keep[i]) o << v[i];
@@ -363,11 +387,6 @@ bool loadText(const QString &path, Region *r, QString *error, int hint) {
     r->correction = any && r->alignProblem.isEmpty() ? corr : NAN;
     r->path = path;
     r->fromText = true;
-    if (const int ike = cols.indexOf(QLatin1String("Kinetic Energy")); ike >= 0) {
-        QVector<double> e;
-        for (const auto &row : data) if (std::isfinite(row[ike])) e << row[ike] + row[ibe];
-        if (!e.isEmpty()) r->photon = e[e.size() / 2];
-    }
     if (cols.contains(QLatin1String("Transmission Value"))) {
         r->trans = col(cols.indexOf(QLatin1String("Transmission Value")));   // a point without one is left uncorrected
         r->transMissing = int(std::count_if(r->trans.cbegin(), r->trans.cend(), [](double v) { return !(v > 0); }));
@@ -550,10 +569,10 @@ QVector<Sample> loadSamples(const QStringList &paths, QStringList *errors) {
             std::sort(exact.begin(), exact.end());
             mid = exact.size() % 2 ? exact[exact.size() / 2] : (exact[exact.size() / 2 - 1] + exact[exact.size() / 2]) / 2;
             for (Region &r : rs)
-                if (r.alignProblem.startsWith(QLatin1String("offset taken")) && even(r.rawBe) && std::abs(mid - r.guess) > 0.005) place(r, mid);
+                if (r.alignProblem.startsWith(QLatin1String("offset taken")) && (!r.gaps && even(r.rawBe)) && std::abs(mid - r.guess) > 0.005) place(r, mid);
             for (auto &q : s.survey) q.first += mid;   // measured scale as well
             for (Region &r : rs)
-                if (!r.hasFit() && r.fromText)
+                if (!r.hasFit() && r.fromText && !std::isfinite(r.correction))   // a region aligned on its own is not moved again
                     for (double &b : r.be) b += mid;
         }
         s.regions = rs;

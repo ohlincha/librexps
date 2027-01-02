@@ -29,6 +29,7 @@ struct Region {
     QVector<QVector<double>> rawComps;
     double fine = NAN, fineErr = NAN;   // correction with the part below one step, and its uncertainty (eV)
     bool between = false;      // the fit was moved by a part of a step
+    bool gaps = false;         // text export with rows left out (an empty intensity or background): the fit is not moved again
     double guess = NAN;        // the correction taken from the other regions
     bool ownShift = false;     // its correction clearly differs from the sample's
     QString alignProblem;

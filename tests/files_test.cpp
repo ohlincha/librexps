@@ -213,6 +213,50 @@ static void step() {
               QStringLiteral("text export, empty envelope cell: the envelope at the 4th point %1 (104), correction %2").arg(g.env.value(3)).arg(g.correction));
         check(gaps >= 1 && at != 3, QStringLiteral("text export, empty envelope cell: the gap moved with the fit (at %1)").arg(at));
     }
+    // codex 01-02 cases, read as a sample (charge correction of the sample, refinement)
+    auto opened = [&](const QString &p) {
+        QStringList errs;
+        const QVector<Sample> s = loadSamples({p}, &errs);
+        return s.size() == 1 && s[0].regions.size() == 1 ? s[0].regions[0] : Region{};
+    };
+    {   // 1: every other intensity empty: aligned by a whole row (-1 eV), not refined on the thinned grid
+        QVector<QVector<double>> rows;
+        for (int i = 0; i < 17; ++i)
+            rows << QVector<double>{1486.6 - (290.0 - i), 290.0 - i, i % 2 ? NAN : 101.0 + i, 100, i % 2 ? double(i) : i + 0.6};
+        const Region g = opened(text("P1", rows));
+        check(g.gaps && std::abs(g.correction + 1) < 1e-9, QStringLiteral("every other intensity empty: correction %1 eV (-1)").arg(g.correction));
+    }
+    {   // 2: the fit moved out of the scan: the region's own correction is not added twice
+        const double in[5] = {102, 102, 102, 100, 100}, fit[5] = {10, NAN, 0, 0, 0};
+        QVector<QVector<double>> rows;
+        for (int i = 0; i < 5; ++i) rows << QVector<double>{1486.6 - (290.0 - i), 290.0 - i, in[i], 100, fit[i]};
+        const Region g = opened(text("P2", rows));
+        check(!g.be.isEmpty() && std::abs(g.be[0] - (290.0 + g.correction)) < 1e-9,
+              QStringLiteral("fit moved out: first energy %1 with correction %2").arg(g.be.value(0)).arg(g.correction));
+    }
+    {   // 4: an empty envelope cell does not stop the refinement below one step (-0.25 eV)
+        QVector<QVector<double>> rows;
+        for (int i = 0; i < 15; ++i) rows << QVector<double>{1486.6 - (290.0 - i), 290.0 - i, 100.25 + i, 100, i == 7 ? NAN : double(i)};
+        const Region g = opened(text("P4", rows));
+        check(std::abs(g.correction + 0.25) < 0.01, QStringLiteral("empty envelope cell, refinement: correction %1 eV (-0.25)").arg(g.correction));
+    }
+    {   // 5: the photon energy as the median of an even number of KE + BE: a blank second energy from it (289.9)
+        QVector<QVector<double>> rows{{1196.5, 290.0, 101, 100, 0}, {1196.7, NAN, 102, 100, 0}, {1196.7, 289.8, 103, 100, 0},
+                                      {1197.0, 289.7, 104, 100, 0}, {1197.1, 289.6, 105, 100, 0}, {NAN, 289.5, 106, 100, 0}};
+        Region g;
+        check(loadText(text("P5", rows), &g, &e) && g.be.size() == 6 && std::abs(g.be[1] - 289.9) < 1e-9,
+              QStringLiteral("blank energy from the median photon energy: %1 (289.9) %2").arg(g.be.value(1)).arg(e));
+    }
+    {   // 3: numbers below the table of an .xlsx sheet: no measurement made up
+        QVector<QVector<double>> u;
+        for (int i = 0; i < 5; ++i) u << QVector<double>{290.0 - i, 110, 100, 110};
+        u << QVector<double>{NAN, 999, 100, NAN} << QVector<double>{1, NAN, NAN, NAN};
+        const QString p = dir.path() + "/F3.xlsx";
+        write(p, xlsx(QStringLiteral("C 1s"), {"Binding energy (eV)", "Spectrum", "Background", "C 1s"}, u));
+        QVector<Region> got;
+        QStringList l, sk;
+        check(loadXlsxFit(p, &got, &l, &e, &sk) && got.size() == 1 && got[0].be.size() == 5, QStringLiteral(".xlsx, numbers below the table: %1 points (5)").arg(got.value(0).be.size()));
+    }
 }
 
 // the same 0.1 eV scan from an .xlsx and from our own fit file: the same step to the last digit. Region::lumps() rounds
