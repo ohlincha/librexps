@@ -23,7 +23,11 @@
   whole doublet by the same rule and the factors; the survey keeps the whole doublet's factors. A scan named "Mn 2p 3/2" is
   Mn 2p for these estimates, as one named "Mn 2p".
 - Names are read the same way everywhere: a component "K 2p3 / 2 A" or one with a tab in it belongs to potassium, also in a
-  C 1s scan.
+  C 1s scan. A scan named "C 1s1/2" or "C 1s 1/2" is C 1s, as in 0.3.5. Every element (hydrogen to lawrencium) can name a
+  line, so factors of your own for Nd 3d, U 4f or Xe 3d are kept. Only the digits 0-9 make a fraction.
+- Overlaps (F KLL under Ni 2p, ...) are looked for in every scan of the line, whatever their order in the file.
+- The range of a first line measured alone over the backgrounds, and its background uncertainty on Quantify, also count the
+  simpler models that leave a peak out, each on the peaks it keeps.
 
 ## 0.3.5 (2 January 2027)
 - Scans with an empty cell: every line of a text export keeps its place on the energy axis, so the energy step and the
