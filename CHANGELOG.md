@@ -1,5 +1,19 @@
 # Changelog
 
+## Not released
+- A doublet of which only the first line was measured (for example Cu 2p3/2 alone, the scan ending before Cu 2p1/2) is now
+  counted with that line's own sensitivity factor (Kratos Table 1: Cu 2p3/2 3.547 against 5.321 for the whole doublet). Its
+  at.% was about a third too low before; it is now right, and the same on Quantify, on the Fit page, in the species shares,
+  the table comparison, the two-line check, the limits and the factor estimates. The note beside the at.% and the Details
+  table name the factor used. The line keeps its name (Cu 2p).
+- This holds when every peak of the line is named as the first line (Cu 2p 3/2, Cu2p3/2) and the scan ends before the second
+  line. An unnamed single peak, and every doublet measured whole, keep the whole doublet's factor: their numbers do not change.
+- Factor files: "Cu 2p3/2,X" is the first line's own factor, used only for that line measured alone; it no longer replaces
+  the Cu 2p factor. A file with only "Cu 2p,X" also scales the first line's factor (X x 3.547/5.321). Factor estimates from a
+  table list a line measured alone as "Cu 2p3/2".
+- Overlap estimates (Cu 3p, Ni LMM, ...) complete a first line measured alone to the whole doublet by the same rule and the
+  factors; the survey keeps the whole doublet's factors.
+
 ## 0.3.5 (2 January 2027)
 - Scans with an empty cell: every line of a text export keeps its place on the energy axis, so the energy step and the
   charge correction stay right when an intensity, a background or a binding energy is missing. A missing binding energy is
