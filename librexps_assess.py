@@ -26,9 +26,6 @@ LMM = (0.24, 0.56)
 # the Auger lines under Fe 2p have no ratio to report; they are at most about this part of the element's 2p (docs/rsf.md), and
 # are not mentioned when even that is under 5 % of Fe 2p
 LMM_FE = 0.25
-# 2p1/2 and 2p3/2 cross-sections (Scofield), an energy between the two peaks, and the distance below which only one was fitted:
-# the two are 20, 17 and 15 eV apart, a satellite at most 13 eV from its peak
-HALVES = {"Cu": (8.66, 16.73, 947.0, 15.0), "Ni": (7.57, 14.61, 867.0, 15.0), "Co": (6.54, 12.62, 787.5, 14.0)}
 
 
 # lines of another element at the energies of this one, for the components of any fit; the same table as in src/core/assess.cpp:
@@ -325,7 +322,7 @@ def overlap_shares(terms):
 
 
 def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
-    marks, rows, rsf = [], {}, {**x.FACILITY, **x.RSF}
+    marks, rows, whole_f = [], {}, {**x.FACILITY, **x.RSF}   # whole_f: where the signal is the whole doublet (survey, a completed area)
     order = {"Stop": 0, "Warning": 1, "Note": 2}
     found = sorted(((f, topic(f[2])) for f in out), key=lambda q: (order[q[0][0]], q[0][1], q[1], q[0][2]))
     full = lambda f: f"{f[2]}\nWhat to do: {f[3]}"
@@ -338,6 +335,8 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
     measured = {o.split()[0] for r in regions for c in fit.get(r.name, []) for o in [x.orbital(c["name"], r.name)] if o[-1] in "spdf"} | {n.split()[0] for n in names}
     first = [r for r in regions if r.name == x.base(r.name)]
     areas = x.line_areas(first, fit)
+    alone_set = x.alone_lines(first, fit)   # measured as their first line alone: that line's own factor
+    rsf = x.sample_factors(first, fit, whole_f)
     amounts_of = {l: a / rsf[l] for l, a in areas.items() if l in rsf and a > 0}
     tot = sum(v for l, v in amounts_of.items() if x.is_counted(counted, l))
     at = {l: v for l, v in x.quantify(areas, rsf, counted).items() if x.is_counted(counted, l)}
@@ -348,6 +347,8 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
         if areas.get(l, 0) > 0 or l in have:
             rows[l] = {"line": l, "at": at.get(l), "table": have.get(l), "level": "ok", "text": "No problem found.", "details": "", "topic": "",
                        "effect": 0.0, "answer": "", "todo": ""}
+            if note := x.factor_note(l, rsf, alone_set):
+                rows[l]["factor"] = note
             if l in alone:
                 rows[l].update(at_alone=alone[l], counted_from=counted[l.split()[0]])
 
@@ -379,7 +380,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
                 labelled.setdefault(el, l.strip())
     # the rough amounts always from the same factors, so that the window and the report give the same value whatever the
     # factors in use (P 2p differs between the published and the instrument's table: 1.50 became "1" in one, "2" in the other)
-    rough = {**rsf, **x.PUBLISHED_RSF, **x.FACILITY}
+    rough = {**whole_f, **x.PUBLISHED_RSF, **x.FACILITY}
     total, share, crowded = 0.0, 0.0, set()
     if sv:
         for l, lo, hi, wide, _ in SURVEY:
@@ -464,13 +465,9 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
             continue   # the Auger line lies elsewhere
         known = el in SIGMA and not (lmm and line != "Mn 2p")   # its share can be calculated from 2p
         whole_main, half, times = areas.get(main, 0), False, 1.0
-        if el in HALVES and whole_main > 0:   # a scan or fit of one peak of the doublet only: the other from the cross-sections
-            side = [c["centre"] for q in first for c in fit.get(q.name, []) if x.orbital(c["name"], q.name) == main and c["area"] > 0]
-            low, high, middle, apart = HALVES[el]
-            half = max(side) - min(side) < apart
-            if half:
-                times = (low + high) / (high if min(side) < middle else low)
-                whole_main *= times
+        if whole_main > 0 and main in alone_set and main in rsf:   # only its first line measured (the rule of the factors): completed to both by the factors
+            half, times = True, whole_f[main] / rsf[main]
+            whole_main *= times
         if record and r.doubt and line not in doubted and areas.get(line, 0) > 0:   # said once for all of them
             doubted.add(line)
             who = [o for (_, l), (o, *_) in BANDS.items() if l == line and o in r.others]   # those that lie under this line, in one order
@@ -545,7 +542,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
         if share:
             rng = percent_range(*share)
             if not soft and (not far or whole_main > 0):   # with F KLL in Ni 2p the amount of Ni is open too; the tail of Ni 3p alone says little about it
-                taken.append((el, other, main, [q / 100 if q >= 10 else 0.0 for q in tens(*share)], [r * rsf[main] / rsf[line] * v for r, v in zip((r0, r1), fraction)], share[1] > 0.05, line, gap["whole"], times if el == "Ni" else 1.0))
+                taken.append((el, other, main, [q / 100 if q >= 10 else 0.0 for q in tens(*share)], [r * whole_f[main] / rsf[line] * v for r, v in zip((r0, r1), fraction)], share[1] > 0.05, line, gap["whole"], 1.0))   # times 1: a 2p3/2 measured alone is in the at.% whole already (its own factor)
             details = (f"{other} lies at {b0:.0f}–{b1:.0f} eV. {rng[0].upper() + rng[1:]} of the {line} signal may be {el}, estimated from {how} ({other} is {100 * r0:.0f}–{100 * r1:.0f} % as strong as {main}). "
                        + (f"Lines of {join(v)} lie under {main} in the survey: highest value too high." if (v := (seen.get(el) or ("", "", []))[2])
                           else "Ni 2p may contain F KLL: share possibly lower." if soft
@@ -994,7 +991,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
     final = checks["amounts"] if amounts[0] != "ok" else {"level": "check", "text": UNDECIDED, "todo": ""}
     return {"sample": sample, "checks": checks, "amounts": final, "species": checks["species"],
             "explained": explained, "checked": checked, "notes": notes, "marks": marks, "corrected_for": [{"line": q[1], "shares": list(sh), "times": q[4], "whole": q[7]} for q, sh in zip(counts, overlap_shares(terms))] if ends else [],
-            "corrected": ends, "totals": [{k: r[k] for k in ("line", "at", "table", "level", "text", "details", "topic", "at_alone", "counted_from") if k in r} for r in total_rows]}
+            "corrected": ends, "totals": [{k: r[k] for k in ("line", "at", "table", "level", "text", "details", "topic", "at_alone", "counted_from", "factor") if k in r} for r in total_rows]}
 
 
 def scans(lines):

@@ -1010,6 +1010,7 @@ class CountedOnce(Base):
                 x.RSF.clear()
                 x.RSF.update(old)
             area = {os.path.basename(p)[:-5]: x.line_areas(r, fit) for p, r, fit, _ in keep}
+            fac = {os.path.basename(p)[:-5]: x.sample_factors(r, fit, rsf) for p, r, fit, _ in keep}   # a Cu 2p3/2 alone in its narrow scan: its own factor
             self.assertEqual(set(found), set(truth))
             for name, (sign, listed) in truth.items():
                 rows = {r["line"]: r for r in found[name]["totals"] if r["at"] is not None}
@@ -1018,9 +1019,9 @@ class CountedOnce(Base):
                 self.assertLessEqual(set(rows), want, name)
                 if rows:
                     self.assertAlmostEqual(sum(r["at"] for r in rows.values()), 100, delta=1e-9)
-                total = sum(area[name][l] / rsf[l] for l in rows)
+                total = sum(area[name][l] / fac[name][l] for l in rows)
                 for l, r in rows.items():
-                    self.assertAlmostEqual(r["at"], 100 * area[name][l] / rsf[l] / total, delta=1e-9, msg=name)
+                    self.assertAlmostEqual(r["at"], 100 * area[name][l] / fac[name][l] / total, delta=1e-9, msg=name)
                     mine = {q for q in want if q.split()[0] == l.split()[0]}
                     many += len(mine) > 1
                     if name in blocks and mine & set(listed):   # the line in the user's table counts
@@ -1588,8 +1589,12 @@ class Answers(Base):
         half = self.ask(reg, survey(self.PLAIN), name="h.xlsx")
         self.assertEqual(self.marks(whole, "band")[0]["share"], self.marks(half, "band")[0]["share"])
         self.assertIn("one peak of the doublet", self.marks(half, "band")[0]["basis"])
-        for k in (0, 1):   # the completed Ni counts in the corrected composition
-            self.assertAlmostEqual(*(corner(q, "Mn 2p", k)["Mn 2p"] / corner(q, "Mn 2p", k)["Ni 2p"] for q in (whole, half)), delta=0.01)
+        # the completed Ni counts in the corrected composition. 2p3/2 alone takes its own factor (whole/1.5, Kratos); the synthetic
+        # doublet is 1.521 times its 2p3/2 (wider satellite of 2p1/2): Ni from 2p3/2 alone is that much lower against the whole doublet
+        area = lambda keep: sum(h * w for k, (_, w, h) in self.NI.items() if keep(k))
+        ratio = area(lambda k: True) / area(lambda k: "3/2" in k) / 1.5
+        for k in (0, 1):
+            self.assertAlmostEqual(corner(whole, "Mn 2p", k)["Mn 2p"] / corner(whole, "Mn 2p", k)["Ni 2p"] * ratio, corner(half, "Mn 2p", k)["Mn 2p"] / corner(half, "Mn 2p", k)["Ni 2p"], delta=0.01)
 
     def test_ni_only_in_the_survey(self):
         peaks = self.PLAIN + [(642.2, 4, 2000), (653.9, 4, 1000), (642.0, 10, 1500), (854.9, 4, 3000), (861.2, 5, 1200), (872.5, 4, 1500)]

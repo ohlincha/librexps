@@ -1008,14 +1008,83 @@ FACILITY = {"Li 1s": 0.022, "Na 1s": 1.685, "Al 2p": 0.171, "Si 2p": 0.328, "P 2
 RSF = {**PUBLISHED_RSF, **FACILITY}   # the table in use, as in the window; --rsf FILE replaces entries
 
 
+# Kratos Table 1 (the same source as the whole lines): the doublet's first line alone (2p3/2, 3d5/2, 4f7/2), keyed by the whole line
+PUBLISHED_FIRST = {"S 2p": 0.445, "K 2p": 0.977, "Ca 2p": 1.222, "Ti 2p": 1.334, "V 2p": 1.411, "Mn 2p": 1.773, "Fe 2p": 1.971,
+                   "Co 2p": 2.393, "Ni 2p": 2.696, "Cu 2p": 3.547, "Zn 2p": 3.726, "Zr 3d": 1.546, "Nb 3d": 1.753, "Mo 3d": 1.993,
+                   "Cd 3d": 3.974, "W 4f": 2.013, "Bi 4f": 5.223}
+
+
+def first_line(line):
+    """'Cu 2p' -> 'Cu 2p3/2'; '' for a line without a doublet"""
+    return line + {"p": "3/2", "d": "5/2", "f": "7/2"}[line[-1]] if line in DOUBLETS else ""
+
+
+def named_first(comp, line):
+    """the component is named as the first line of this line's doublet ('Cu 2p 3/2 A', 'Cu2p3/2 A'; not 'Cu 2p 3/20')"""
+    f = first_line(line)
+    if not f:
+        return False
+    n, want = spaced(comp), f"{line} {f[len(line):]}"
+    return n.startswith(want) and (len(n) == len(want) or n[len(want)].isspace())
+
+
+def alone_lines(regions, fit):
+    """the lines of which only the first line was measured: every component of the line named as that line, and the scan ends
+    before the second line would be. They keep the line's key and take the first line's own factor (sample_factors); an unnamed
+    single peak keeps the whole factor. The same rule completes one peak of a doublet for the overlap estimates"""
+    ok, own = {}, own_scans(regions, fit)
+    for r in regions:
+        if r.name != base(r.name) or not r.be:
+            continue
+        top = max(r.be)
+        for c in fit.get(r.name, []):
+            line = orbital(c["name"], r.name)
+            if elsewhere(own, r.name, c) or line not in DOUBLETS:
+                continue
+            ok[line] = ok.get(line, True) and named_first(c["name"], line) and top < c["centre"] + doublet_at(line, c["centre"])[0]
+    return {l for l, v in ok.items() if v}
+
+
+def first_factor(line, table):
+    """the first line's own factor: the table's 'Cu 2p3/2' (a user's file), else the whole line's factor times first/whole of
+    Kratos Table 1 (the doublet's area share for lines the table lacks); None without a factor"""
+    f = first_line(line)
+    if f and f in table:
+        return table[f]
+    if not f or line not in table:
+        return None
+    return table[line] * (PUBLISHED_FIRST[line] / PUBLISHED_RSF[line] if line in PUBLISHED_FIRST else 1 / (1 + DOUBLETS[line][1]))
+
+
+def sample_factors(regions, fit, table=None):
+    """the factors of one sample: whole lines only; a line measured as its first line alone takes that line's factor"""
+    table = RSF if table is None else table
+    out = {l: v for l, v in table.items() if len(l.split()) == 2 and "/" not in l}
+    for l in alone_lines(regions, fit):
+        if l in out:
+            out[l] = first_factor(l, table)
+    return out
+
+
+def factor_note(line, factors, alone):
+    """the note beside the at.% of a first line measured alone"""
+    return f"Only {first_line(line)} measured, counted with its own factor {factors[line]:.3f}." if line in alone and line in factors else ""
+
+
 def load_rsf(path):
-    """CSV 'line,rsf[,...]' (as written by --save-rsf) -> {line: rsf}"""
+    """CSV 'line,rsf[,...]' (as written by --save-rsf) -> {line: rsf}. 'Cu 2p3/2' is the first line's own factor, for it measured
+    alone; the whole line's stays. A second line alone (2p1/2) is no line's factor"""
     import csv
     out = {}
     with open(path, newline="") as f:
         for row in csv.reader(f):
             if len(row) >= 2 and finite(row[1]) and float(row[1]) > 0 and is_line(spaced(row[0])):
-                out[" ".join(spaced(row[0]).split()[:2])] = float(row[1])
+                w = spaced(row[0]).split()
+                line = f"{w[0]} {w[1]}"
+                if len(w) < 3 or "/" not in w[2]:
+                    out[line] = float(row[1])
+                elif first_line(line) and w[2] == first_line(line)[len(line):]:
+                    out[first_line(line)] = float(row[1])
     return out
 
 
@@ -1117,7 +1186,9 @@ def compare_quant(sample, s, regions, fit, out, tol=0.25, counted={}):
     """the table's at.% against the fit areas divided by the sensitivity factors in use"""
     have = table_atpct(s)
     areas = {l: a for l, a in line_areas(regions, fit).items() if l in have}
-    calc = quantify(areas, RSF, counted)
+    alone = alone_lines(regions, fit)
+    factors = sample_factors(regions, fit)
+    calc = quantify(areas, factors, counted)
     common = sorted(l for l in calc if have.get(l))
     if len(common) < 2:
         return
@@ -1133,7 +1204,7 @@ def compare_quant(sample, s, regions, fit, out, tol=0.25, counted={}):
         ref = [v for o, v in k.items() if o.endswith("s")] or list(k.values())
         rel = have[l] / calc[l] / statistics.median(ref) if ref and calc[l] > 0 else 0
         main = 2 / 3 if l.endswith("p") else 3 / 5 if l.endswith("d") else 4 / 7 if l.endswith("f") else 1
-        near = main < 1 and abs(rel * main - 1) < 0.08
+        near = main < 1 and abs(rel * main - 1) < 0.08 and l not in alone   # a first line measured alone is counted with its own factor here
         if near and not any(doublets(fit.get(r.name, []), base(r.name)).get(l, ((), ()))[0] for r in regions):
             continue   # only the main peak was fitted, and the table used its factor: right
         if near and abs(a - b) > 0.5:
@@ -1147,7 +1218,7 @@ f"{l}: table has {rel:.2f}× the amount from the fit areas (table {a:.1f} %, are
             bad.append(f"{l} table {own} %{'' if own == f'{a:.1f}' else f' ({a:.1f} % scaled to 100)'}, areas/RSF {b:.1f} %")
     if bad:
         total = sum(v for l, v in have.items() if v and (counted.get(l.split()[0], l) == l or counted[l.split()[0]] not in have))   # an element with two lines once
-        missing = sorted(set(areas) - set(RSF))
+        missing = sorted(set(areas) - set(factors))
         out.append(("Warning", f"{sample} quantification", "At.% differs from fit areas / sensitivity factors "
                     f"by more than {100 * tol:.0f} %: " + "; ".join(bad) + "."
                     + (f" No factor for {', '.join(missing)}: left out." if missing else "")
@@ -1165,10 +1236,12 @@ def estimate_rsf(samples, ref="F 1s", use_t=True):
         areas = line_areas(regions, fit, use_t)
         raw = {l: areas[l] / have[l] for l in have if areas.get(l, 0) > 0 and have[l] > 0}
         r0 = ref if ref in raw else "C 1s" if "C 1s" in raw else None
-        if r0 is None or r0 not in PUBLISHED_RSF:   # the published scale, whatever factors are in use
+        # the published scale, whatever factors are in use; a line measured as its first line alone on that line's own factor
+        alone, published = alone_lines(regions, fit), sample_factors(regions, fit, PUBLISHED_RSF)
+        if r0 is None or r0 not in published:
             continue
         for l, v in raw.items():
-            est.setdefault(l, []).append((title, v / raw[r0] * PUBLISHED_RSF[r0]))
+            est.setdefault(first_line(l) if l in alone else l, []).append((title, v / raw[r0] * published[r0]))   # 'Cu 2p3/2': its own factor
     return est
 
 
@@ -1179,7 +1252,7 @@ def rsf_table(est):
         v = [x for _, x in est[l]]
         m = sum(v) / len(v)
         sd = (sum((x - m) ** 2 for x in v) / (len(v) - 1)) ** 0.5 if len(v) > 1 else 0.0
-        rows.append((l, m, sd, len(v), PUBLISHED_RSF.get(l)))
+        rows.append((l, m, sd, len(v), PUBLISHED_FIRST.get(l[:l.index("/") - 1]) if "/" in l else PUBLISHED_RSF.get(l)))
     return rows
 
 
@@ -1396,7 +1469,7 @@ def run(paths, keep=None):
             species_checks(match[1], summaries[match], regions, out, counted)
             compare_quant(match[1], summaries[match], regions, fit, out, counted=counted)
         else:   # no table: stoichiometry from the fit areas and the sensitivity factors
-            at = quantify(line_areas(regions, fit), RSF, counted)
+            at = quantify(line_areas(regions, fit), sample_factors(regions, fit), counted)
             fake = {"lines": {}, "absent": set(), "traces": set(), "shift": None}
             areas, own = line_areas(regions, fit), own_scans(regions, fit)   # a line may span regions: share it by the sample's total
             for r in regions:

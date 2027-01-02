@@ -484,7 +484,7 @@ QMap<QString, double> sampleFactors(const Sample &s, const QMap<QString, double>
 
 QString factorNote(const QString &line, const QMap<QString, double> &factors, const QSet<QString> &alone) {
     if (!alone.contains(line) || !factors.contains(line)) return QString();
-    return QStringLiteral("Only %1 measured: its own factor, %2.").arg(firstLine(line), fixed(factors[line], 3));
+    return QStringLiteral("Only %1 measured, counted with its own factor %2.").arg(firstLine(line), fixed(factors[line], 3));
 }
 
 bool readRsf(const QString &path, QMap<QString, double> *out, QString *error) {
