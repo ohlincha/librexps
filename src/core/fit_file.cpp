@@ -198,7 +198,7 @@ QJsonObject toJson(const SampleFit &asked) {
         const Region seen = toRegion(d, p.fit, p.doubt);   // as the checks see it
         QJsonObject r = toJson(p.fit.model);
         r["region"] = d.name;
-        r["data"] = QJsonObject{{"binding_energy", list(d.be)}, {"cps", list(d.spec)}, {"transmission", list(d.trans)}, {"seconds_per_point", num(d.exposure)}, {"charge_correction", num(d.correction)}, {"counts_per_cps", num(seen.exposure)}};
+        r["data"] = QJsonObject{{"binding_energy", list(d.be)}, {"cps", list(d.spec)}, {"transmission", list(d.trans)}, {"seconds_per_point", num(d.exposure)}, {"charge_correction", num(d.correction)}, {"counts_per_cps", num(seen.exposure)}, {"energy_step", num(d.step)}};
         if (std::isfinite(d.photon)) {
             QJsonObject data = r["data"].toObject();
             data["photon_energy"] = d.photon, r["data"] = data;   // the Auger lines lie elsewhere with other X-rays
@@ -323,7 +323,9 @@ bool loadFits(const QString &path, QVector<Sample> *samples, QString *error) {
             g.be = list(d["binding_energy"]), g.spec = list(d["cps"]), g.trans = list(d["transmission"]);
             g.exposure = num(d["seconds_per_point"]), g.correction = num(d["charge_correction"]), g.photon = num(d["photon_energy"]);
             if (g.be.size() < 5 || g.spec.size() != g.be.size()) { s.skipped << texts::noData(g.name); continue; }
-            g.step = std::abs(g.be.last() - g.be.first()) / (g.be.size() - 1);
+            // the step of the file it came from, to the last digit (Region::lumps rounds 0.25 eV / step); files saved before
+            // 0.3.5: from the energies, as before
+            g.step = num(d["energy_step"]) > 0 ? num(d["energy_step"]) : std::abs(g.be.last() - g.be.first()) / (g.be.size() - 1);
             for (double t : g.trans) g.transMissing += !(t > 0);
             Fit f;
             if (r["result"].toObject()["fitted"].toBool()) {   // the curves again from the saved values

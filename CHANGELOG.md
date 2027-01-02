@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.5 (2 January 2027)
+- Scans with an empty cell: every line of a text export keeps its place on the energy axis, so the energy step and the
+  charge correction stay right when an intensity, a background or a binding energy is missing. A missing binding energy is
+  taken from the kinetic energy, else from its neighbours. An empty envelope cell no longer drops the measurement: the fit
+  is simply not defined there. In .xlsx exports the step comes from the energy column, also where an intensity is empty.
+  Files without empty cells read exactly as before.
+- A saved fit keeps the energy step of the file it came from, so the smoothing of the residual does not change when the fit
+  is opened again. Fits saved before keep the step from their energies, as before.
+
 ## 0.3.4 (2 January 2027)
 - Mn 2p spin-orbit splitting 11.2 eV for the metal (2p3/2 below 639.8 eV; Thermo Fisher XPS reference pages) and 11.8 eV for
   its oxides (NIST XPS Database, MnO2, from Oku, Hirokawa & Ikeda 1975); was 11.6 eV for both. New fits, proposed fits and the

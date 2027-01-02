@@ -1,6 +1,7 @@
 // Reading the measurement files: synthetic C 1s of graphite (one peak at 284.5 eV), written in the layouts the readers take.
 // librexps-filestest encoding   a text export with a byte-order mark (UTF-8, UTF-16) or old Mac line ends reads as the plain one
 // librexps-filestest step       a point missing near the start of a scan does not change the energy step (areas, charge correction)
+#include "core/fit.h"
 #include "core/load.h"
 
 #include <QCoreApplication>
@@ -156,13 +157,111 @@ static void step() {
         check(std::abs(rs[0].step - 0.1) < 1e-9, QStringLiteral(".xlsx, second point empty: step %1 eV (0.1)").arg(rs[0].step));
         check(std::abs(netArea(rs[0]) / netArea(a) - 1) < 0.01, QStringLiteral(".xlsx, second point empty: net area %1 (whole scan %2)").arg(netArea(rs[0])).arg(netArea(a)));
     }
+
+    // .xlsx, a regular 1 eV scan with two intensities empty (codex 01-01, case 3): the step stays 1 eV
+    {
+        QVector<QVector<double>> u;
+        for (int i = 0; i < 7; ++i) u << QVector<double>{290.0 - i, i == 2 || i == 5 ? NAN : 110.0, 100, 110};
+        const QString p = dir.path() + "/B2.xlsx";
+        write(p, xlsx(QStringLiteral("C 1s"), {"Binding energy (eV)", "Spectrum", "Background", "C 1s"}, u));
+        QVector<Region> got;
+        QStringList l, sk;
+        check(loadXlsxFit(p, &got, &l, &e, &sk) && got.size() == 1 && got[0].be.size() == 5 && got[0].step == 1.0,
+              QStringLiteral(".xlsx, two intensities empty: step %1 eV (1)").arg(got.value(0).step));
+        // and a blank energy between two known ones: filled from them, the point kept
+        u[3][0] = NAN;
+        write(p, xlsx(QStringLiteral("C 1s"), {"Binding energy (eV)", "Spectrum", "Background", "C 1s"}, u));
+        got.clear();
+        check(loadXlsxFit(p, &got, &l, &e, &sk) && got.size() == 1 && got[0].be.size() == 5 && got[0].be[2] == 287.0 && got[0].step == 1.0,
+              QStringLiteral(".xlsx, a blank energy: filled (%1 points)").arg(got.value(0).be.size()));
+    }
+
+    // text exports written row by row: KE, BE, intensity, background, envelope (empty cells as NaN)
+    auto text = [&](const QString &name, const QVector<QVector<double>> &rows) {
+        QString x = QStringLiteral("Dataset C 1s:1(test)\r\nKinetic Energy(eV)\tBinding Energy(eV)\tIntensity(cps)\tBackground(cps)\tEnvelope(cps)\r\n");
+        for (const auto &r : rows) {
+            QStringList c;
+            for (double v : r) c << (std::isnan(v) ? QString() : QString::number(v, 'f', 2));
+            x += c.join('\t') + "\r\n";
+        }
+        const QString p = dir.path() + "/" + name + "_C 1s.txt";
+        write(p, x.toUtf8());
+        return p;
+    };
+    {   // the fit two rows from the data (-0.2 eV), the intensity between the measured and the fitted top empty
+        const double in[7] = {110, NAN, 100, 100, 100, 100, 100}, fit[7] = {0, 0, 10, 0, 0, 0, 0};
+        QVector<QVector<double>> rows;
+        for (int i = 0; i < 7; ++i) rows << QVector<double>{1486.6 - (290.0 - 0.1 * i), 290.0 - 0.1 * i, in[i], 100, fit[i]};
+        Region g;
+        check(loadText(text("G", rows), &g, &e) && g.be.size() == 6 && std::abs(g.correction + 0.2) < 1e-9,
+              QStringLiteral("text export, empty intensity next to the top: correction %1 eV (-0.2), %2 points").arg(g.correction).arg(g.be.size()));
+        // codex case 4: the binding energy of that row empty, its kinetic energy there
+        rows[1] = QVector<double>{1486.6 - 289.9, NAN, 100, 100, 0};
+        Region h;
+        check(loadText(text("C4", rows), &h, &e) && h.be.size() == 7 && std::abs(h.correction + 0.2) < 1e-9,
+              QStringLiteral("text export, empty binding energy: from the kinetic energy, correction %1 eV (-0.2)").arg(h.correction));
+    }
+    {   // codex case 5: the envelope empty at 289.7 eV, the fit one row from the data: that measurement kept, the gap moves with the fit
+        QVector<QVector<double>> rows;
+        for (int i = 0; i < 7; ++i) rows << QVector<double>{1486.6 - (290.0 - 0.1 * i), 290.0 - 0.1 * i, 101.0 + i, 100, i == 3 ? NAN : double(i)};
+        Region g;
+        const bool ok = loadText(text("D5", rows), &g, &e);
+        int gaps = 0, at = -1;
+        for (int i = 0; i < g.env.size(); ++i) if (std::isnan(g.env[i])) ++gaps, at = i;
+        check(ok && g.be.size() == 7 && g.spec[3] == 104, QStringLiteral("text export, empty envelope cell: all 7 measurements kept (%1)").arg(g.be.size()));
+        check(ok && std::abs(g.correction + 0.1) < 1e-9 && g.env.size() == 7 && std::isfinite(g.env[3]) && std::abs(g.env[3] - 104) < 1e-9,
+              QStringLiteral("text export, empty envelope cell: the envelope at the 4th point %1 (104), correction %2").arg(g.env.value(3)).arg(g.correction));
+        check(gaps >= 1 && at != 3, QStringLiteral("text export, empty envelope cell: the gap moved with the fit (at %1)").arg(at));
+    }
+}
+
+// the same 0.1 eV scan from an .xlsx and from our own fit file: the same step to the last digit. Region::lumps() rounds
+// 0.25 eV / step = 2.5 points, so a step that differs in the 14th digit smoothed the residual over 2 points, then over 3
+static void rounding() {
+    QTemporaryDir dir;
+    QVector<QVector<double>> rows;
+    QString bes, cps;
+    for (int i = 0; i <= 100; ++i) {
+        const double e = QString::number(290.0 - 0.1 * i, 'f', 2).toDouble();
+        rows << QVector<double>{e, kBg + peak(e), kBg, kBg + peak(e)};
+        bes += (i ? "," : "") + QString::number(e, 'g', 17), cps += (i ? "," : "") + QString::number(kBg + peak(e), 'g', 17);
+    }
+    write(dir.path() + "/E.xlsx", xlsx(QStringLiteral("C 1s"), {"Binding energy (eV)", "Spectrum", "Background", "C 1s"}, rows));
+    QStringList errors;
+    const QVector<Sample> xs = loadSamples({dir.path() + "/E.xlsx"}, &errors);
+    QString why;
+    const bool saved = xs.size() == 1 && xs[0].regions.size() == 1 && xps::fit::save(dir.path() + "/E.json", {xps::fit::fitSample(xs[0])}, &why);
+    const QVector<Sample> js = loadSamples({dir.path() + "/E.json"}, &errors);
+    const double a = xs.value(0).regions.value(0).step, b = js.value(0).regions.value(0).step;
+    check(saved && a == b, QStringLiteral("saved and opened: step %1 from the .xlsx, %2 from the fit file %3 %4").arg(a, 0, 'g', 17).arg(b, 0, 'g', 17).arg(why, errors.join("; ")));
+
+    // a charge-corrected text export across 256 eV, fitted, saved and opened again: the same step
+    QString t = QStringLiteral("Dataset C 1s:1(test)\r\nKinetic Energy(eV)\tBinding Energy(eV)\tIntensity(cps)\tBackground(cps)\tEnvelope(cps)\r\n");
+    for (int i = 0; i < 7; ++i) {
+        const double e = 256.0 - 0.1 * i;
+        t += QStringLiteral("%1\t%2\t%3\t100\t%4\r\n").arg(1486.6 - e, 0, 'f', 2).arg(e, 0, 'f', 1).arg(101 + i).arg(2 + i);
+    }
+    write(dir.path() + "/H_C 1s.txt", t.toUtf8());
+    errors.clear();
+    const QVector<Sample> read = loadSamples({dir.path() + "/H_C 1s.txt"}, &errors);
+    const bool saved2 = read.size() == 1 && read[0].regions.size() == 1 && xps::fit::save(dir.path() + "/H.json", {xps::fit::fitSample(read[0])}, &why);
+    const QVector<Sample> again = loadSamples({dir.path() + "/H.json"}, &errors);
+    const double c = read.value(0).regions.value(0).step, d = again.value(0).regions.value(0).step;
+    check(saved2 && c == d, QStringLiteral("charge-corrected text export saved and opened: step %1, opened %2 %3").arg(c, 0, 'g', 17).arg(d, 0, 'g', 17).arg(why));
+
+    // a fit file saved before 0.3.5 (no energy_step): the step from the energies as before (codex case 1)
+    write(dir.path() + "/old.json", QStringLiteral("{\"librexps_fit\": 1, \"samples\": [{\"sample\": \"A\", \"regions\": [{\"region\": \"C 1s\", "
+                                                  "\"data\": {\"binding_energy\": [%1], \"cps\": [%2]}, \"result\": {\"fitted\": false}}]}]}").arg(bes, cps).toUtf8());
+    const QVector<Sample> old = loadSamples({dir.path() + "/old.json"}, &errors);
+    const double o = old.value(0).regions.value(0).step, want = std::abs(rows.last()[0] - rows.first()[0]) / 100;
+    check(o == want, QStringLiteral("fit file without energy_step: step %1 as in 0.3.4 (%2)").arg(o, 0, 'g', 17).arg(want, 0, 'g', 17));
 }
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     const QString mode = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString();
-    const std::map<QString, std::function<void()>> modes{{"encoding", encoding}, {"step", step}};
-    if (!modes.count(mode)) { std::printf("modes: encoding step\n"); return 2; }
+    const std::map<QString, std::function<void()>> modes{{"encoding", encoding}, {"step", step}, {"rounding", rounding}};
+    if (!modes.count(mode)) { std::printf("modes: encoding step rounding\n"); return 2; }
     modes.at(mode)();
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;

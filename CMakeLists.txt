@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(LibreXPS VERSION 0.3.4 LANGUAGES CXX)
+project(LibreXPS VERSION 0.3.5 LANGUAGES CXX)
 # LibreXPS: checks XPS peak fits (analysis only).  src/core: files + checks (Qt Core)
 #   src/cli: librexps-cli    src/gui + src/app: the window (Qt Widgets)
 set(CMAKE_CXX_STANDARD 17)
@@ -35,6 +35,8 @@ target_link_libraries(librexps-fittest PRIVATE xps_core)
 add_executable(librexps-filestest tests/files_test.cpp)   # reading the measurement files: encodings, line ends, missing points
 target_link_libraries(librexps-filestest PRIVATE xps_core)
 add_test(NAME files-encoding COMMAND librexps-filestest encoding)
+add_test(NAME files-step COMMAND librexps-filestest step)
+add_test(NAME files-rounding COMMAND librexps-filestest rounding)
 add_executable(librexps-sigmatest tests/sigma_test.cpp)   # the uncertainty of the at.%
 target_link_libraries(librexps-sigmatest PRIVATE xps_core)
 add_test(NAME uncertainty COMMAND librexps-sigmatest)

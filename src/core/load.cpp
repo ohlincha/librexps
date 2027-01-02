@@ -15,6 +15,19 @@
 
 namespace xps {
 namespace {
+// binding energies with a blank cell between two known ones filled in by the row order (a scan is a regular grid);
+// blanks at either end stay NaN
+void fillEnergyGaps(QVector<double> *be) {
+    QVector<double> &b = *be;
+    int last = -1;
+    for (int i = 0; i < b.size(); ++i) {
+        if (!std::isfinite(b[i])) continue;
+        if (last >= 0 && i - last > 1)
+            for (int j = last + 1; j < i; ++j) b[j] = b[last] + (b[i] - b[last]) * (j - last) / (i - last);
+        last = i;
+    }
+}
+
 double num(const QVariant &v) {
     bool ok = false;
     const double d = v.toDouble(&ok);
@@ -31,9 +44,11 @@ int align(const QVector<double> &net, const QVector<double> &env, int hint) {
     for (int k = -kmax; k <= kmax; ++k) {
         double s = 0;
         int c = 0;
-        for (int i = std::max(0, -k); i < std::min(n, n - k); ++i) s += (net[i] - env[i + k]) * (net[i] - env[i + k]), ++c;
-        cost[k] = s / std::max(1, c);
+        for (int i = std::max(0, -k); i < std::min(n, n - k); ++i)
+            if (std::isfinite(net[i]) && std::isfinite(env[i + k])) s += (net[i] - env[i + k]) * (net[i] - env[i + k]), ++c;   // an empty cell: that pair left out
+        if (c) cost[k] = s / c;
     }
+    if (cost.isEmpty()) return INT_MIN;
     QVector<double> vals = cost.values().toVector();
     std::sort(vals.begin(), vals.end());
     const double med = vals[vals.size() / 2];
@@ -187,9 +202,17 @@ bool loadXlsxFit(const QString &path, QVector<Region> *regions, QStringList *sur
                   ienv = head.indexOf(QLatin1String("Envelope"));
         auto skip = [&](const QString &why) { if (skipped) *skipped << QStringLiteral("%1: %2").arg(s.name.trimmed(), why); };
         if (isp < 0) { skip(QStringLiteral("no 'Spectrum' column")); continue; }
-        QVector<int> rows;
+        // the scan's rows: from the header down to the last row with a binding energy; an interior blank energy is filled
+        // from its neighbours, so that the step comes from the grid, not from the rows that happen to have an intensity
+        int lastRow = hi;
         for (int r = hi + 1; r < s.rows.size(); ++r)
-            if (std::isfinite(num(s.at(r, 0))) && std::isfinite(num(s.at(r, isp)))) rows << r;
+            if (std::isfinite(num(s.at(r, 0)))) lastRow = r;
+        QVector<double> gridBe;
+        for (int r = hi + 1; r <= lastRow; ++r) gridBe << num(s.at(r, 0));
+        fillEnergyGaps(&gridBe);
+        QVector<int> rows;
+        for (int r = hi + 1; r <= lastRow; ++r)
+            if (std::isfinite(gridBe[r - hi - 1]) && std::isfinite(num(s.at(r, isp)))) rows << r;
         if (rows.size() < 5) { skip(QStringLiteral("fewer than 5 points with a binding energy and an intensity")); continue; }
         auto col = [&](int c) {
             QVector<double> v;
@@ -199,7 +222,8 @@ bool loadXlsxFit(const QString &path, QVector<Region> *regions, QStringList *sur
         Region g;
         g.name = s.name.trimmed();
         g.path = path;
-        g.be = col(0), g.spec = col(isp), g.bg = col(ibg);
+        g.spec = col(isp), g.bg = col(ibg);
+        for (int r : rows) g.be << gridBe[r - hi - 1];
         QMap<QString, int> seen;
         for (int c = 1; c < head.size(); ++c) {
             if (c == isp || c == ibg || c == ienv || head[c].isEmpty()) continue;
@@ -210,7 +234,11 @@ bool loadXlsxFit(const QString &path, QVector<Region> *regions, QStringList *sur
         else if (g.comps.size() == 1) g.env = g.comps[0].second;   // one component: it is the envelope
         else if (g.comps.isEmpty()) g.env = g.bg;                   // measured, not fitted
         else { skip(QStringLiteral("several components but no 'Envelope' column")); continue; }
-        g.step = g.be.size() > 1 ? std::abs(g.be[1] - g.be[0]) : 0.1;
+        {   // the first two energies of the grid, as before when no cell is blank
+            QVector<double> known;
+            for (double b : gridBe) if (std::isfinite(b)) known << b;
+            g.step = known.size() > 1 ? std::abs(known[1] - known[0]) : 0.1;
+        }
         regions->append(g);
     }
     return true;
@@ -240,7 +268,9 @@ bool loadText(const QString &path, Region *r, QString *error, int hint) {
     while (!cols.isEmpty() && cols.last().isEmpty()) cols.removeLast();
     for (const char *need : {"Binding Energy", "Intensity", "Background"})
         if (!cols.contains(QLatin1String(need))) return fail(QStringLiteral("no '%1' column").arg(QLatin1String(need)));
-    QVector<QVector<double>> data;
+    QVector<QVector<double>> data;   // every line with a number: an empty cell keeps its place on the energy axis
+    QVector<bool> keep;              // the rows that are measurements (an intensity and a background)
+    const int ibe = cols.indexOf(QLatin1String("Binding Energy")), ike0 = cols.indexOf(QLatin1String("Kinetic Energy"));
     for (int k = head + 1; k < lines.size(); ++k) {
         QString l = lines[k];
         if (l.endsWith(QLatin1Char('\r'))) l.chop(1);
@@ -251,12 +281,28 @@ bool loadText(const QString &path, Region *r, QString *error, int hint) {
             const double v = p.value(c).trimmed().toDouble(&ok);
             row << (ok && std::isfinite(v) ? v : NAN);
         }
-        bool need = true;   // the row counts when its energy, intensity and background are numbers
-        for (const char *c : {"Binding Energy", "Intensity", "Background", "Envelope"})
-            if (cols.contains(QLatin1String(c))) need = need && std::isfinite(row[cols.indexOf(QLatin1String(c))]);
-        if (need) data << row;
+        if (std::any_of(row.cbegin(), row.cend(), [](double v) { return std::isfinite(v); })) data << row;
     }
-    if (data.size() < 5) return fail(QStringLiteral("fewer than 5 data rows"));
+    {   // a blank binding energy: from the kinetic energy (KE + BE is the photon energy of the other rows), else between its
+        // neighbours; rows still without one (at the ends) are left out
+        QVector<double> hv;
+        if (ike0 >= 0)
+            for (const auto &row : data) if (std::isfinite(row[ike0]) && std::isfinite(row[ibe])) hv << row[ike0] + row[ibe];
+        std::sort(hv.begin(), hv.end());
+        QVector<double> be;
+        for (auto &row : data) {
+            if (!std::isfinite(row[ibe]) && !hv.isEmpty() && std::isfinite(row[ike0])) row[ibe] = hv[hv.size() / 2] - row[ike0];
+            be << row[ibe];
+        }
+        fillEnergyGaps(&be);
+        QVector<QVector<double>> d;
+        for (int i = 0; i < data.size(); ++i)
+            if (std::isfinite(be[i])) data[i][ibe] = be[i], d << data[i];
+        data = d;
+    }
+    const int iy0 = cols.indexOf(QLatin1String("Intensity")), ibg0 = cols.indexOf(QLatin1String("Background"));
+    for (const auto &row : data) keep << (std::isfinite(row[iy0]) && std::isfinite(row[ibg0]));   // the envelope may be empty
+    if (std::count(keep.cbegin(), keep.cend(), true) < 5) return fail(QStringLiteral("fewer than 5 data rows"));
     auto col = [&](int c) {
         QVector<double> v;
         for (const auto &row : data) v << row[c];
@@ -277,7 +323,7 @@ bool loadText(const QString &path, Region *r, QString *error, int hint) {
     }
     const int ienv = cols.indexOf(QLatin1String("Envelope"));
     QVector<double> env = ienv >= 0 ? col(ienv) : QVector<double>(n, 0.0);
-    const bool any = std::any_of(env.cbegin(), env.cend(), [](double v) { return v != 0; });
+    const bool any = std::any_of(env.cbegin(), env.cend(), [](double v) { return std::isfinite(v) && v != 0; });
     // the fit is stored on the charge-corrected scale, the spectrum on the measured one: line them up, move the
     // fit back onto the data; points the moved fit does not cover are left out
     int k = 0;
@@ -301,12 +347,25 @@ bool loadText(const QString &path, Region *r, QString *error, int hint) {
     const double corr = -k * step;
     for (double &b : r->be) b += corr;
     r->step = std::abs(step);
+    if (keep.contains(false)) {   // the rows without a measurement left out, now that the fit is in its place
+        auto counted = [&](QVector<double> &v) {
+            QVector<double> o;
+            for (int i = 0; i < n; ++i) if (keep[i]) o << v[i];
+            v = o;
+        };
+        for (QVector<double> *v : {&r->be, &r->spec, &r->bg, &r->env, &r->rawBe, &r->rawEnv}) counted(*v);
+        for (auto &c : r->comps) counted(c.second);
+        for (auto &c : r->rawComps) counted(c);
+        QVector<QVector<double>> d;
+        for (int i = 0; i < n; ++i) if (keep[i]) d << data[i];
+        data = d;
+    }
     r->correction = any && r->alignProblem.isEmpty() ? corr : NAN;
     r->path = path;
     r->fromText = true;
     if (const int ike = cols.indexOf(QLatin1String("Kinetic Energy")); ike >= 0) {
         QVector<double> e;
-        for (const auto &row : data) if (std::isfinite(row[ike])) e << row[ike] + row[cols.indexOf(QLatin1String("Binding Energy"))];
+        for (const auto &row : data) if (std::isfinite(row[ike])) e << row[ike] + row[ibe];
         if (!e.isEmpty()) r->photon = e[e.size() / 2];
     }
     if (cols.contains(QLatin1String("Transmission Value"))) {
@@ -474,8 +533,8 @@ QVector<Sample> loadSamples(const QStringList &paths, QStringList *errors) {
         if (!known.isEmpty()) {
             double mid = known.size() % 2 ? known[known.size() / 2] : (known[known.size() / 2 - 1] + known[known.size() / 2]) / 2;   // median
             for (Region &r : rs)
-                if (!r.alignProblem.isEmpty() && r.be.size() > 1 && r.be[0] != r.be[1]) {
-                    const double signedStep = r.be[0] - r.be[1];   // as loadText: correction = -k × step
+                if (!r.alignProblem.isEmpty() && r.be.size() > 1 && r.be.first() != r.be.last() && r.step > 0) {
+                    const double signedStep = std::copysign(r.step, r.be.first() - r.be.last());   // as loadText: correction = -k × step
                     Region again;
                     QString e;
                     if (loadText(r.path, &again, &e, int(std::lround(-mid / signedStep))) && again.alignProblem.isEmpty()) {
