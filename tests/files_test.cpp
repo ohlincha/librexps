@@ -465,7 +465,7 @@ const std::map<std::string, std::function<void()>> &tests() {
         // keeps the whole factor
         {"a2-1-user-whole-factor", [] {
             const Factors f(QStringLiteral("Cu 2p,6.0\n"));
-            const double want = 100 * (35470 / 3999.6) / (35470 / 3999.6 + 10000);   // 46.99
+            const double want = 100 * (35470 / 3.9996) / (35470 / 3.9996 + 10000);   // 46.99
             const double a = atOf(load("a2-1-alone", {carbon(), alone()}), "Cu 2p"), b = atOf(load("a2-1-both", {carbon(), both()}), "Cu 2p");
             check(within(a, want), QStringLiteral("2p3/2 alone with Cu 2p 6.0: Cu %1 at.%, got %2").arg(num(want), num(a)));
             check(within(b, want), QStringLiteral("both lines with Cu 2p 6.0: Cu %1 at.%, got %2").arg(num(want), num(b)));
@@ -514,7 +514,7 @@ const std::map<std::string, std::function<void()>> &tests() {
             check(std::abs(rsf().value(QStringLiteral("Cu 2p")) - 5.321) < 1e-9, "Cu 2p factor after reading Cu 2p3/2,4.0: 5.321, got " + QString::number(rsf().value(QStringLiteral("Cu 2p"))));
             const double b = atOf(load("pre-both", {carbon(), both()}), "Cu 2p"), a = atOf(load("pre-alone", {carbon(), alone()}), "Cu 2p");
             check(within(b, 50), "both lines: whole factor 5.321, Cu 50 at.%, got " + num(b));
-            const double want = 100 * (35470 / 4000.) / (35470 / 4000. + 10000);   // 46.99
+            const double want = 100 * (35470 / 4.0) / (35470 / 4.0 + 10000);   // 46.99
             check(within(a, want), QStringLiteral("2p3/2 alone: the file's 4.0, Cu %1 at.%, got %2").arg(num(want), num(a)));
         }},
     };

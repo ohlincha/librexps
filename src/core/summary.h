@@ -31,8 +31,8 @@ struct LineSeen { QString line; bool own = false; int level = 0; double noise = 
 int countedLine(const QVector<LineSeen> &lines);
 double lineNoise(const Sample &s, const QString &line);   // counting noise of a line's area, relative to it (one standard deviation)
 bool isCounted(const QMap<QString, QString> &counted, const QString &line);
-// at.% from areas ÷ the factors in use; the counted lines add to 100, the others are on the same scale
-QMap<QString, double> quantify(const QMap<QString, double> &areas, const QMap<QString, QString> &counted = {});
+// at.% from areas ÷ the sample's factors (sampleFactors); the counted lines add to 100, the others are on the same scale
+QMap<QString, double> quantify(const QMap<QString, double> &areas, const QMap<QString, double> &factors, const QMap<QString, QString> &counted = {});
 // the list of all findings (acrossToo: the part across files even with fewer than two samples given)
 QString reportText(const QVector<Sample> &samples, const QVector<Finding> &across, bool acrossToo = false);
 
@@ -45,6 +45,19 @@ QString &rsfName();                                   // what the set in use is 
 QMap<QString, double> &rsf();                         // the table in use (the instrument's unless replaced)
 bool loadRsf(const QString &path, QString *error);    // CSV line,rsf[,...] into the table in use
 bool readRsf(const QString &path, QMap<QString, double> *out, QString *error);   // the same, into *out only
+// A doublet's first line measured alone (2p3/2, 3d5/2, 4f7/2): every component of the line is named as that line ("Cu 2p 3/2 A",
+// "Cu2p3/2 A") and the scan ends before the second line would be. It keeps the line's key ("Cu 2p") and is counted with the first
+// line's own factor: the entry "Cu 2p3/2" of the table in use when there is one (a user's file), else the whole line's factor in use
+// times first/whole of Kratos Table 1 (the doublet's area share for lines the table lacks). An unnamed single peak keeps the whole
+// factor. The same rule completes one peak of a doublet for the overlap estimates (assess.cpp).
+const QMap<QString, double> &publishedFirstRsf();     // Kratos Table 1, the first line alone, keyed by the whole line ("Cu 2p" 3.547)
+QString firstLine(const QString &line);               // "Cu 2p" -> "Cu 2p3/2"; empty for a line without a doublet
+bool namedFirst(const QString &comp, const QString &line);   // the component is named as the first line of this line's doublet
+QSet<QString> aloneLines(const Sample &s);            // the lines of which only the first line was measured
+double firstFactor(const QString &line, const QMap<QString, double> &table);   // NaN: no factor for the line
+// the factors of one sample: whole lines only, a line measured as its first line alone with that line's factor
+QMap<QString, double> sampleFactors(const Sample &s, const QMap<QString, double> &table = rsf());
+QString factorNote(const QString &line, const QMap<QString, double> &factors, const QSet<QString> &alone);   // the note beside the at.%
 // The scan of its own of each line that was found there. A peak of that line in another scan (K 2p beside C 1s) is the same signal: it is counted once, in its own scan
 class OwnScans {
 public:

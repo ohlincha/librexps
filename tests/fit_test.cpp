@@ -2140,7 +2140,7 @@ void bothPages(int n, unsigned seed, bool proposed) {
         Sample t = toSample(f);
         checkSample(&t);   // as the window does on opening
         auto counted = countedLines(t);
-        const auto at = quantify(lineAreas(t), counted);
+        const auto at = quantify(lineAreas(t), sampleFactors(t), counted);
         QMap<QString, double> page;
         QMap<QString, QString> with;
         for (const Proposal &p : f.fits) for (const Peak &k : p.fit.model.peaks) if (std::isfinite(k.at)) page[k.line] += k.at, with[texts::element(k.line)] = k.line;
@@ -3457,7 +3457,7 @@ int main(int argc, char **argv) {
         double rows = 0;
         const TableEntry entry = tableFromAreas(toSample(f));
         for (const TableRow &q : entry.lines["K 2p"]) rows += q.at;
-        check(std::abs(rows / quantify(lineAreas(toSample(f)))["K 2p"] - 1) < 1e-6, "and has one row of at.%", rows);
+        check(std::abs(rows / quantify(lineAreas(toSample(f)), sampleFactors(toSample(f)))["K 2p"] - 1) < 1e-6, "and has one row of at.%", rows);
     }
     {   // Auger lines of a model are recorded; the photon energy stays with the saved fit
         std::mt19937 g(9);

@@ -27,6 +27,7 @@ struct TotalRow {
     double alone = NAN;              // a second line of an element: the at.% if this line counted in place of the other one
     double sigma = NAN, sigmaStat = NAN, sigmaSys = NAN;   // 1 sigma of at; NaN: a second line, or the only line
     QString counted;                 // the line that counts for it
+    QString factor;                  // a first line measured alone: which factor (factorNote), said in the note beside the at.%
     Level level = Level::Ok;
     QString text, details, topic;
     double lo = NAN, hi = NAN;       // at.% with an overlapping line of another element taken out, the least and the most

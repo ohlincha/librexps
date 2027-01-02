@@ -43,9 +43,9 @@ constexpr double LmmLow = 0.24, LmmHigh = 0.56;
 constexpr double LmmFe = 0.25;
 // 2p1/2 and 2p3/2 cross-sections (Scofield), an energy between the two peaks, and the distance below which only one was fitted:
 // the two are 20, 17 and 15 eV apart, a satellite at most 13 eV from its peak
-struct Halves { double low, high, middle, apart; };
+struct Halves { double low, high; };   // cross-sections of 2p1/2 and 2p3/2
 const QMap<S, Halves> &halves() {
-    static const QMap<S, Halves> m{{"Cu", {8.66, 16.73, 947, 15}}, {"Ni", {7.57, 14.61, 867, 15}}, {"Co", {6.54, 12.62, 787.5, 14}}};
+    static const QMap<S, Halves> m{{"Cu", {8.66, 16.73}}, {"Ni", {7.57, 14.61}}, {"Co", {6.54, 12.62}}};
     return m;
 }
 // the part of Ni 3p on one side of an energy: without and with its satellites. Peak 67.6 eV, 3.0 eV wide, 62 % of the area;
@@ -297,8 +297,10 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
     A.sample = smp.name;
     QVector<Mark> marks;
     QMap<S, TotalRow> rows;
-    QMap<S, double> factors = rsf();   // the factors in use; the instrument's own for lines they lack
-    for (auto it = instrumentRsf().cbegin(); it != instrumentRsf().cend(); ++it) if (!factors.contains(it.key())) factors[it.key()] = it.value();
+    QMap<S, double> whole = rsf();   // the factors in use; the instrument's own for lines they lack
+    for (auto it = instrumentRsf().cbegin(); it != instrumentRsf().cend(); ++it) if (!whole.contains(it.key())) whole[it.key()] = it.value();
+    const QSet<S> aloneSet = aloneLines(smp);   // measured as their first line alone: that line's own factor (summary.h)
+    const QMap<S, double> factors = sampleFactors(smp, whole);   // this sample's; `whole` where the signal is the whole doublet (survey, a completed area)
     auto mark = [&](const S &place, Level level, const S &line, const S &text, const S &details, const S &topic) -> Mark & {
         Mark m;
         m.place = place, m.level = level, m.line = line, m.text = text, m.details = details, m.topic = topic;
@@ -330,7 +332,7 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
             alone[it.key()] = 100 * v / (tot - at[counted[el0(it.key())]] + v);
         }
     for (double &v : at) v = 100 * v / tot;
-    auto newRow = [&](const S &l) { TotalRow r; r.line = l, r.at = at.value(l, NAN), r.table = have.value(l, NAN); if (alone.contains(l)) r.alone = alone[l], r.counted = counted[el0(l)]; return r; };
+    auto newRow = [&](const S &l) { TotalRow r; r.line = l, r.at = at.value(l, NAN), r.table = have.value(l, NAN), r.factor = factorNote(l, factors, aloneSet); if (alone.contains(l)) r.alone = alone[l], r.counted = counted[el0(l)]; return r; };
     for (const S &l : areas.keys() + have.keys())
         if (!rows.contains(l) && (areas.value(l) > 0 || have.contains(l))) rows[l] = newRow(l), rows[l].text = "No problem found.";
     // the worst mark of a total is shown, the others go to its details
@@ -368,7 +370,7 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
         }
     // the rough amounts always from the same factors, so that the window and the report give the same value whatever the
     // factors in use (P 2p differs between the published and the instrument's table: 1.50 became "1" in one, "2" in the other)
-    QMap<S, double> rough = factors;
+    QMap<S, double> rough = whole;
     for (auto it = instrumentRsf().cbegin(); it != instrumentRsf().cend(); ++it) rough[it.key()] = it.value();
     double total = 0, share = 0, room = 0;
     QSet<S> crowded;
@@ -470,10 +472,8 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
         double full = areas.value(main), times = 1;
         if (halves().contains(el) && hasMain) {   // a scan or fit of one peak of the doublet only: the other from the cross-sections
             const Halves h = halves()[el];
-            double a = INFINITY, z = -INFINITY;
-            for (const Region &q : first) for (const Component &c : fit.value(q.name)) if (orbitalOf(c.name, q.name) == main && c.area > 0) a = std::min(a, c.centre), z = std::max(z, c.centre);
-            half = z - a < h.apart;
-            if (half) times = (h.low + h.high) / (a < h.middle ? h.high : h.low), full *= times;
+            half = aloneSet.contains(main);   // by the rule of the factors: only the first line measured
+            if (half) times = (h.low + h.high) / h.high, full *= times;
         }
         if (own && r->doubt && !doubted.contains(line) && areas.value(line) > 0) {   // said once for all of them
             doubted << line;
@@ -549,7 +549,7 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
         const S shape = el0(line) == "Li" && other.endsWith("3p") ? " The Li value also depends on the assumed shape of " + other + "." : S();
         if (share) {
             rng = percentRange(s0, s1);
-            const double scale = factors[main] / factors[line];
+            const double scale = whole[main] / factors[line];   // `full` is the whole doublet's area
             const auto e = tens(s0, s1);
             if (!soft && (!far || hasMain))   // with F KLL in Ni 2p the amount of Ni is open too; the tail of Ni 3p alone says little about it
                 taken << Taken{el, other, main, line, {e.first >= 10 ? e.first / 100.0 : 0.0, e.second >= 10 ? e.second / 100.0 : 0.0}, {r0 * scale * fraction.first, r1 * scale * fraction.second}, gap.whole, el == "Ni" ? times : 1, s1 > 0.05};
@@ -1148,13 +1148,13 @@ void addRanges(Assessment *a, const Survey *sv) {
 void addLimits(Assessment *a, const Sample &s, const Survey *sv) {
     QMap<S, double> f = rsf();   // the factors the at.% were calculated with; the instrument's own for lines they lack
     for (auto it = instrumentRsf().cbegin(); it != instrumentRsf().cend(); ++it) if (!f.contains(it.key())) f[it.key()] = it.value();
-    const QMap<S, double> areas = lineAreas(s, true);
+    const QMap<S, double> areas = lineAreas(s, true), fs = sampleFactors(s, f);   // fs: the measured areas'; f: whole doublets (survey, a line not found)
     double scan = 0, total = 0, share = 0;   // signal per factor: scans; survey, and the at.% it stands for
     QSet<S> known;
     for (const TotalRow &r : a->totals) {
         known << el0(r.line);
         if (!std::isfinite(r.at) || std::isfinite(r.alone)) continue;
-        if (r.at > 0 && f.value(r.line) > 0) scan = std::max(scan, r.at > 5 ? areas.value(r.line) / f[r.line] / r.at * 100 : 0.0);
+        if (r.at > 0 && fs.value(r.line) > 0) scan = std::max(scan, r.at > 5 ? areas.value(r.line) / fs[r.line] / r.at * 100 : 0.0);   // the area measured, its factor
         for (const Look &k : looks) if (sv && r.line == QLatin1String(k.line) && f.value(r.line) > 0) total += std::max(0.0, sv->area(k.lo - 4, k.hi + k.wide).first) / f[r.line], share += r.at;
     }
     for (TotalRow &r : a->totals) {
@@ -1541,7 +1541,12 @@ S loud(const S &t) {   // 'Do not use: ...' -> 'DO NOT USE: ...', so that the ma
 }
 S num(double v) { return std::isnan(v) ? S("–") : f1(v); }
 }  // namespace
-QString noteText(const TotalRow &r) {   // with a corrected range the row can be used
+static S noteOnly(const TotalRow &r);
+QString noteText(const TotalRow &r) {   // and which factor, for a first line measured alone
+    const S t = noteOnly(r);
+    return r.factor.isEmpty() ? t : t + (t.isEmpty() ? S() : S(" ")) + r.factor;
+}
+static S noteOnly(const TotalRow &r) {   // with a corrected range the row can be used
     if ((r.use == TotalRow::Range || r.use == TotalRow::Limit || r.use == TotalRow::Ratio) && r.level <= Level::Change) return r.why;
     if ((r.use == TotalRow::CheckFirst || r.use == TotalRow::Not) && r.level == Level::Ok && !r.why.isEmpty()) return r.why;   // the Fit page found what the checks did not
     if (std::isfinite(r.lo) && r.text.startsWith("Check: ") && r.use == TotalRow::Range) return "Corrected range: " + r.text.mid(7);
@@ -1605,6 +1610,7 @@ QJsonObject toJson(const Assessment &a) {
         QJsonObject o{{"line", r.line}, {"at", n(r.at)}, {"table", n(r.table)}, {"level", lev(r.level)}, {"text", r.text}, {"details", r.details}, {"topic", r.topic}};
         if (!std::isnan(r.sigma)) o["sigma"] = r.sigma, o["sigma_statistical"] = r.sigmaStat, o["sigma_systematic"] = r.sigmaSys;
         if (!std::isnan(r.alone)) o["at_alone"] = r.alone, o["counted_from"] = r.counted;   // a second line of an element, not in the 100 at.%
+        if (!r.factor.isEmpty()) o["factor"] = r.factor;
         if (std::isfinite(r.lo)) o["range"] = QJsonArray{r.lo, r.hi};
         if (std::isfinite(r.limit)) o["limit"] = r.limit;
         if (std::isfinite(r.from)) o["within_2_sigma"] = QJsonArray{r.from, r.to};
