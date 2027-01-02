@@ -257,6 +257,41 @@ static void step() {
         QStringList l, sk;
         check(loadXlsxFit(p, &got, &l, &e, &sk) && got.size() == 1 && got[0].be.size() == 5, QStringLiteral(".xlsx, numbers below the table: %1 points (5)").arg(got.value(0).be.size()));
     }
+    {   // agy 01-02, 3: a stray number above the table and a blank row: the step from the scan (1 eV), not across the gap
+        QVector<QVector<double>> u{{1, NAN, NAN, NAN}, {NAN, NAN, NAN, NAN}};
+        for (int i = 0; i < 5; ++i) u << QVector<double>{290.0 - i, 110, 100, 110};
+        const QString p = dir.path() + "/F4.xlsx";
+        write(p, xlsx(QStringLiteral("C 1s"), {"Binding energy (eV)", "Spectrum", "Background", "C 1s"}, u));
+        QVector<Region> got;
+        QStringList l, sk;
+        check(loadXlsxFit(p, &got, &l, &e, &sk) && got.size() == 1 && got[0].be.size() == 5 && got[0].step == 1.0,
+              QStringLiteral(".xlsx, a number above the table: step %1 eV (1)").arg(got.value(0).step));
+        // 5: alternate blank energies at the start: filled from the scan's step
+        QVector<QVector<double>> w;
+        const double bes[7] = {290, NAN, 288, NAN, 286, 285, 284};
+        for (int i = 0; i < 7; ++i) w << QVector<double>{bes[i], 110, 100, 110};
+        write(p, xlsx(QStringLiteral("C 1s"), {"Binding energy (eV)", "Spectrum", "Background", "C 1s"}, w));
+        got.clear();
+        check(loadXlsxFit(p, &got, &l, &e, &sk) && got.size() == 1 && got[0].be.size() == 7 && got[0].step == 1.0 && got[0].be[3] == 287.0,
+              QStringLiteral(".xlsx, alternate blank energies: %1 points, step %2").arg(got.value(0).be.size()).arg(got.value(0).step));
+    }
+    {   // agy 2: a footer line with a number in the first (kinetic energy) column: not a row of the scan
+        QVector<QVector<double>> rows;
+        for (int i = 0; i < 10; ++i) rows << QVector<double>{1486.6 - (290.0 - 0.1 * i), 290.0 - 0.1 * i, 101.0 + i, 100, double(1 + i)};
+        rows << QVector<double>{1.05, NAN, NAN, NAN, NAN};
+        Region g;
+        check(loadText(text("A2", rows), &g, &e) && g.be.size() == 10 && !g.gaps && std::abs(g.correction) < 1e-9,
+              QStringLiteral("text export, a number below the table: %1 points (10), gaps %2").arg(g.be.size()).arg(g.gaps));
+    }
+    {   // agy 1: the second half has no measurement: an offset over two baseline points does not win (the fit is in place)
+        QVector<QVector<double>> rows;
+        for (int i = 0; i < 20; ++i) {
+            const double pk = i < 10 ? 50 * std::exp(-0.5 * (i - 4.5) * (i - 4.5)) : NAN;
+            rows << QVector<double>{1486.6 - (290.0 - 0.1 * i), 290.0 - 0.1 * i, i < 10 ? 100 + pk + (i % 2 ? 0.3 : -0.3) : NAN, i < 10 ? 100 : NAN, i < 10 ? pk : NAN};
+        }
+        Region g;
+        check(loadText(text("A1", rows), &g, &e) && std::abs(g.correction) < 1e-9, QStringLiteral("text export, half without measurement: correction %1 (0)").arg(g.correction));
+    }
 }
 
 // the same 0.1 eV scan from an .xlsx and from our own fit file: the same step to the last digit. Region::lumps() rounds

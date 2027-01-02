@@ -15,23 +15,23 @@
 
 namespace xps {
 namespace {
-// binding energies with a blank cell between two known ones filled in by the row order (a scan is a regular grid);
-// blanks at either end stay NaN
-// blanks at either end, or a gap whose two sides do not fit the step next to it (a number below the table), stay NaN
+// binding energies with a blank cell between two known ones filled in by the row order (a scan is a regular grid):
+// only where the gap fits the scan's step (the median of adjacent known pairs); blanks at either end stay NaN
 void fillEnergyGaps(QVector<double> *be) {
     QVector<double> &b = *be;
     const QVector<double> known = b;
-    auto localStep = [&](int a, int z) {   // the step of two adjacent known energies before a, else after z
-        if (a >= 1 && std::isfinite(known[a - 1])) return known[a] - known[a - 1];
-        if (z + 1 < known.size() && std::isfinite(known[z + 1])) return known[z + 1] - known[z];
-        return double(NAN);
-    };
+    QVector<double> steps;
+    for (int i = 1; i < known.size(); ++i) if (std::isfinite(known[i]) && std::isfinite(known[i - 1])) steps << known[i] - known[i - 1];
+    if (steps.isEmpty()) return;
+    std::sort(steps.begin(), steps.end());
+    const double ls = steps.size() % 2 ? steps[steps.size() / 2] : (steps[steps.size() / 2 - 1] + steps[steps.size() / 2]) / 2;
+    if (ls == 0) return;
     int last = -1;
     for (int i = 0; i < b.size(); ++i) {
         if (!std::isfinite(known[i])) continue;
         if (last >= 0 && i - last > 1) {
-            const double st = (known[i] - known[last]) / (i - last), ls = localStep(last, i);
-            if (std::isfinite(ls) && ls != 0 && std::abs(st - ls) <= 0.1 * std::abs(ls))
+            const double st = (known[i] - known[last]) / (i - last);
+            if (std::abs(st - ls) <= 0.1 * std::abs(ls))
                 for (int j = last + 1; j < i; ++j) b[j] = known[last] + (known[i] - known[last]) * (j - last) / (i - last);
         }
         last = i;
@@ -53,10 +53,10 @@ int align(const QVector<double> &net, const QVector<double> &env, int hint) {
     QMap<int, double> cost;
     for (int k = -kmax; k <= kmax; ++k) {
         double s = 0;
-        int c = 0;
-        for (int i = std::max(0, -k); i < std::min(n, n - k); ++i)
+        int c = 0, all = 0;
+        for (int i = std::max(0, -k); i < std::min(n, n - k); ++i, ++all)
             if (std::isfinite(net[i]) && std::isfinite(env[i + k])) s += (net[i] - env[i + k]) * (net[i] - env[i + k]), ++c;   // an empty cell: that pair left out
-        if (c) cost[k] = s / c;
+        if (c && 2 * c >= all) cost[k] = s / c;   // an offset with empty cells in most of its overlap is not tried
     }
     if (cost.isEmpty()) return INT_MIN;
     QVector<double> vals = cost.values().toVector();
@@ -222,14 +222,16 @@ bool loadXlsxFit(const QString &path, QVector<Region> *regions, QStringList *sur
         // the scan's rows: from the header down to the last row with a binding energy; an interior blank energy is filled
         // from its neighbours, so that the step comes from the grid, not from the rows that happen to have an intensity
         int lastRow = hi;
+        int firstRow = -1;   // from the first to the last row with an energy and an intensity: numbers around the table are not the scan
         for (int r = hi + 1; r < s.rows.size(); ++r)
-            if (std::isfinite(num(s.at(r, 0)))) lastRow = r;
+            if (std::isfinite(num(s.at(r, 0))) && std::isfinite(num(s.at(r, isp)))) lastRow = r, firstRow = firstRow < 0 ? r : firstRow;
+        if (firstRow < 0) firstRow = hi + 1;
         QVector<double> gridBe;
-        for (int r = hi + 1; r <= lastRow; ++r) gridBe << num(s.at(r, 0));
+        for (int r = firstRow; r <= lastRow; ++r) gridBe << num(s.at(r, 0));
         fillEnergyGaps(&gridBe);
         QVector<int> rows;
-        for (int r = hi + 1; r <= lastRow; ++r)
-            if (std::isfinite(gridBe[r - hi - 1]) && std::isfinite(num(s.at(r, isp)))) rows << r;
+        for (int r = firstRow; r <= lastRow; ++r)
+            if (std::isfinite(gridBe[r - firstRow]) && std::isfinite(num(s.at(r, isp)))) rows << r;
         if (rows.size() < 5) { skip(QStringLiteral("fewer than 5 points with a binding energy and an intensity")); continue; }
         auto col = [&](int c) {
             QVector<double> v;
@@ -240,7 +242,7 @@ bool loadXlsxFit(const QString &path, QVector<Region> *regions, QStringList *sur
         g.name = s.name.trimmed();
         g.path = path;
         g.spec = col(isp), g.bg = col(ibg);
-        for (int r : rows) g.be << gridBe[r - hi - 1];
+        for (int r : rows) g.be << gridBe[r - firstRow];
         QMap<QString, int> seen;
         for (int c = 1; c < head.size(); ++c) {
             if (c == isp || c == ibg || c == ienv || head[c].isEmpty()) continue;
@@ -251,11 +253,9 @@ bool loadXlsxFit(const QString &path, QVector<Region> *regions, QStringList *sur
         else if (g.comps.size() == 1) g.env = g.comps[0].second;   // one component: it is the envelope
         else if (g.comps.isEmpty()) g.env = g.bg;                   // measured, not fitted
         else { skip(QStringLiteral("several components but no 'Envelope' column")); continue; }
-        {   // the first two energies of the grid, as before when no cell is blank
-            QVector<double> known;
-            for (double b : gridBe) if (std::isfinite(b)) known << b;
-            g.step = known.size() > 1 ? std::abs(known[1] - known[0]) : 0.1;
-        }
+        g.step = 0.1;   // the first two adjacent energies of the grid, as before when no cell is blank
+        for (int i = 1; i < gridBe.size(); ++i)
+            if (std::isfinite(gridBe[i]) && std::isfinite(gridBe[i - 1])) { g.step = std::abs(gridBe[i] - gridBe[i - 1]); break; }
         regions->append(g);
     }
     return true;
@@ -300,6 +300,14 @@ bool loadText(const QString &path, Region *r, QString *error, int hint) {
         }
         if (std::any_of(row.cbegin(), row.cend(), [](double v) { return std::isfinite(v); })) data << row;
     }
+    const int iy0 = cols.indexOf(QLatin1String("Intensity")), ibg0 = cols.indexOf(QLatin1String("Background"));
+    bool holes = false;   // a row inside the scan left out for want of an energy: the rows are no longer a regular grid
+    {   // only from the first to the last measurement (an intensity and a background): lines around the table are not the scan
+        int a = -1, z = -1;
+        for (int i = 0; i < data.size(); ++i)
+            if (std::isfinite(data[i][iy0]) && std::isfinite(data[i][ibg0])) z = i, a = a < 0 ? i : a;
+        data = a < 0 ? QVector<QVector<double>>{} : data.mid(a, z - a + 1);
+    }
     {   // a blank binding energy: from the kinetic energy (KE + BE is the photon energy of the other rows), else between its
         // neighbours; rows still without one (at the ends) are left out
         QVector<double> hv;
@@ -316,9 +324,9 @@ bool loadText(const QString &path, Region *r, QString *error, int hint) {
         QVector<QVector<double>> d;
         for (int i = 0; i < data.size(); ++i)
             if (std::isfinite(be[i])) data[i][ibe] = be[i], d << data[i];
+            else holes = true;   // between the first and the last measurement, so inside the scan
         data = d;
     }
-    const int iy0 = cols.indexOf(QLatin1String("Intensity")), ibg0 = cols.indexOf(QLatin1String("Background"));
     for (const auto &row : data) keep << (std::isfinite(row[iy0]) && std::isfinite(row[ibg0]));   // the envelope may be empty
     if (std::count(keep.cbegin(), keep.cend(), true) < 5) return fail(QStringLiteral("fewer than 5 data rows"));
     auto col = [&](int c) {
@@ -370,6 +378,7 @@ bool loadText(const QString &path, Region *r, QString *error, int hint) {
         for (const auto &row : data) if (std::isfinite(row[ike])) e << row[ike] + row[ibe];
         if (!e.isEmpty()) r->photon = e[e.size() / 2];
     }
+    r->gaps = holes;
     if (keep.contains(false)) {   // the rows without a measurement left out, now that the fit is in its place
         r->gaps = true;
         auto counted = [&](QVector<double> &v) {
