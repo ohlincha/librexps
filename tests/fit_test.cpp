@@ -3057,6 +3057,22 @@ SampleFit cuAlone(std::mt19937 &g, double ratio = 0) {   // ratio > 0: a doublet
     if (ratio > 0) cu.peaks[0].split = 19.8, cu.peaks[0].ratio = ratio;
     return fitSample(s, {{"C 1s", c}, {"Cu 2p", cu}});
 }
+SampleFit mixedCu() {   // a narrow Cu 2p scan fitted with a doublet model (ratio 0.5, partner beyond the scan) and a single Cu 2p3/2 peak
+    std::mt19937 g(5);
+    const auto peak = [](const char *name, const char *line, double be, double w) {
+        Peak k;
+        k.name = name, k.line = line, k.p[Centre] = Param::free(be, be - 1, be + 1), k.p[Fwhm] = Param::free(w, 0.8, 3);
+        return k;
+    };
+    Sample s;
+    s.name = "Cu mixed";
+    s.regions << make("C 1s", 279, 293, {{284.8, 1.3, 2780}}, 300, 0.01, 400, g) << make("Cu 2p", 925, 945, {{932.8, 1.4, 20000}, {934.0, 1.6, 15470}}, 1500, 0.01, 20, g);
+    Model c, cu;
+    c.region = "C 1s", c.lo = 280, c.hi = 292, c.peaks << peak("C 1s A", "C 1s", 284.8, 1.3);
+    cu.region = "Cu 2p", cu.lo = 926, cu.hi = 944, cu.peaks << peak("Cu 2p A", "Cu 2p", 932.8, 1.4) << peak("Cu 2p 3/2 B", "Cu 2p", 934.0, 1.6);
+    cu.peaks[0].split = 19.8, cu.peaks[0].ratio = 0.5;
+    return fitSample(s, {{"C 1s", c}, {"Cu 2p", cu}});
+}
 int regionOf(const SampleFit &f, const char *name) {
     for (int i = 0; i < f.data.size(); ++i) if (f.data[i].name == QLatin1String(name)) return i;
     return -1;
@@ -3299,6 +3315,41 @@ const std::map<std::string, std::function<void()>> &singleLine() {
             std::printf("  scan %s: Fit page %.2f, Quantify %.2f\n", i >= 0 ? qPrintable(f.data[i].name) : "not renamed", page, quant);
             check(std::abs(page - 50) < 1.5 && std::abs(quant - 50) < 1.5, "I 50 at.% on both pages", page);
         }},
+        // third review, codex 6: Quantify's uncertainty of a first line measured alone, fitted with a doublet model (area 150, ratio 0.5, sd 15;
+        // its partner beyond the scan) and a single first-line peak (area 100, no uncertainty): of the first-line areas Quantify reads,
+        // 10 / 200 = 5 %, not 15 / 250
+        {"r3-codex6-quantify-noise", [] {
+            SampleFit f = mixedCu();
+            const int i = regionOf(f, "Cu 2p");
+            if (i < 0 || !f.fits[i].fit.ok || f.fits[i].fit.model.peaks.size() != 2) { check(false, "Cu 2p fitted with two peaks", i); return; }
+            Fit &cu = f.fits[i].fit;
+            cu.model.peaks[0].p[Area].value = 150, cu.model.peaks[1].p[Area].value = 100;
+            cu.areaCov = {{225, 0}, {0, 0}}, cu.noiseCov.clear(), cu.tried.clear();
+            const Region r = toRegion(f.data[i], cu);
+            const int a = int(r.errors.lines.indexOf(QStringLiteral("Cu 2p")));
+            const double rel = a >= 0 ? std::sqrt(r.errors.noise[a][a]) : NAN;
+            std::printf("  relative noise of Cu 2p: %.4f (want 0.05)\n", rel);
+            check(std::abs(rel - 0.05) < 1e-9, "5 % of the first-line areas", rel);
+        }},
+        // codex 7: the same model, another background changes the areas from (150, 100) to (120, 130): the raw total stays 250, the first-line
+        // total Quantify counts goes from 200 to 210. The range of the at.% over the backgrounds shows that
+        {"r3-codex7-background-range", [] {
+            SampleFit f = mixedCu();
+            const int i = regionOf(f, "Cu 2p");
+            if (i < 0 || !f.fits[i].fit.ok || f.fits[i].fit.model.peaks.size() != 2) { check(false, "Cu 2p fitted with two peaks", i); return; }
+            for (Proposal &p : f.fits) p.fit.byBack.clear(), p.fit.byBackAreas.clear(), p.fit.tried.clear(), p.fit.low = p.fit.high = NAN;
+            Fit &cu = f.fits[i].fit;
+            auto &ps = cu.model.peaks;
+            ps[0].p[Area].value = 150, ps[1].p[Area].value = 100;
+            for (Peak &k : ps) k.areaT = k.p[Area].value * k.perArea;
+            cu.total = cu.low = cu.high = 250;
+            cu.tried = {Fit::Tried{1.0, {{QStringLiteral("Cu 2p"), 250.0}}, {120.0, 130.0}}};
+            amountsAgain(&f);
+            const double at = cu.at / 100, m0 = 150 * ps[0].perArea / 1.5 + 100 * ps[1].perArea, m1 = 120 * ps[0].perArea / 1.5 + 130 * ps[1].perArea;
+            const double q = at * m1 / m0, want = 100 * q / (1 - at + q);
+            std::printf("  Cu 2p %.3f at.%%, over the backgrounds %.3f-%.3f (want %.3f-%.3f)\n", cu.at, cu.atLow, cu.atHigh, cu.at, want);
+            check(std::abs(cu.atLow - cu.at) < 1e-9 && std::abs(cu.atHigh - want) < 1e-9 && want > 1.03 * cu.at, "the range follows the first-line total", cu.atHigh - want);
+        }},
     };
     return t;
 }
@@ -3339,7 +3390,7 @@ int main(int argc, char **argv) {
         if (std::string(argv[1]) == "single") {
             const auto &t = singleLine();
             const std::string id = argc > 2 ? argv[2] : "";
-            if (!t.count(id)) { std::printf("single: a1-4-mn-metal-proposal a2-4-fit-page a2-5-uncertainty sf-1-fit-doublet sf-4-overlap-constraint sf-5-survey r2-agy1-evidence r2-agy3-mixed-uncertainty r2-codex4-user-first-factor r2-codex5-fit-conversion\n"); return 2; }
+            if (!t.count(id)) { std::printf("single: a1-4-mn-metal-proposal a2-4-fit-page a2-5-uncertainty sf-1-fit-doublet sf-4-overlap-constraint sf-5-survey r2-agy1-evidence r2-agy3-mixed-uncertainty r2-codex4-user-first-factor r2-codex5-fit-conversion r3-codex6-quantify-noise r3-codex7-background-range\n"); return 2; }
             t.at(id)();
             std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
             return failures ? 1 : 0;

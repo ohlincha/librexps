@@ -1,0 +1,231 @@
+{
+ "about": "the one reading of names (line_part / linePart), run by both engines: [name, line, part, the line of a component so named in a C 1s scan]; regions: [region name, its line]",
+ "names": [
+  [
+   "Cu 2p3/2",
+   "Cu 2p",
+   "first",
+   "Cu 2p"
+  ],
+  [
+   "Cu 2p 3/2",
+   "Cu 2p",
+   "first",
+   "Cu 2p"
+  ],
+  [
+   "Cu2p3/2 A",
+   "Cu 2p",
+   "first",
+   "Cu 2p"
+  ],
+  [
+   "Cu 2p3 / 2",
+   "Cu 2p",
+   "first",
+   "Cu 2p"
+  ],
+  [
+   "Cu\t2p 3/2",
+   "Cu 2p",
+   "first",
+   "Cu 2p"
+  ],
+  [
+   "Cu  2p   3/2 A",
+   "Cu 2p",
+   "first",
+   "Cu 2p"
+  ],
+  [
+   "Cu 2p 3/2 Cu2+",
+   "Cu 2p",
+   "first",
+   "Cu 2p"
+  ],
+  [
+   "Cu 2p 1/2",
+   "Cu 2p",
+   "second",
+   "Cu 2p"
+  ],
+  [
+   "Cu 2p",
+   "Cu 2p",
+   "whole",
+   "Cu 2p"
+  ],
+  [
+   "Cu 2p 3/2 + 1/2",
+   "Cu 2p",
+   "both",
+   "Cu 2p"
+  ],
+  [
+   "Cu 2p3/2 + Cu 2p1/2",
+   "Cu 2p",
+   "both",
+   "Cu 2p"
+  ],
+  [
+   "Cu 2p 3/2, Cu 2p 1/2",
+   "Cu 2p",
+   "both",
+   "Cu 2p"
+  ],
+  [
+   "Cu 2p 3/2-1/2",
+   "Cu 2p",
+   "both",
+   "Cu 2p"
+  ],
+  [
+   "Cu 2p 3/2 and 1/2",
+   "Cu 2p",
+   "both",
+   "Cu 2p"
+  ],
+  [
+   "Cu 2p3/2/2p1/2",
+   "Cu 2p",
+   "both",
+   "Cu 2p"
+  ],
+  [
+   "Cu 2p 3/2 + Cu2p 1/2 A",
+   "Cu 2p",
+   "both",
+   "Cu 2p"
+  ],
+  [
+   "Fe 2p 3/2 + Cu 2p 1/2",
+   "Fe 2p",
+   "first",
+   "Fe 2p"
+  ],
+  [
+   "Au 4f7/2",
+   "Au 4f",
+   "first",
+   "Au 4f"
+  ],
+  [
+   "Au 4f 5/2 + 7/2",
+   "Au 4f",
+   "both",
+   "Au 4f"
+  ],
+  [
+   "Cu 2p 3/20",
+   "Cu 2p",
+   null,
+   "Cu 2p"
+  ],
+  [
+   "C 1s 3/2",
+   "C 1s",
+   null,
+   "C 1s"
+  ],
+  [
+   "C 1s1/2",
+   "C 1s",
+   "whole",
+   "C 1s"
+  ],
+  [
+   "C 1s 1/2 A",
+   "C 1s",
+   "whole",
+   "C 1s"
+  ],
+  [
+   "C 1s C-C/C-O",
+   "C 1s",
+   "whole",
+   "C 1s"
+  ],
+  [
+   "K 2p3 / 2 A",
+   "K 2p",
+   "first",
+   "K 2p"
+  ],
+  [
+   "K\t2p 3/2 A",
+   "K 2p",
+   "first",
+   "K 2p"
+  ],
+  [
+   "Cu 2pA",
+   null,
+   null,
+   "C 1s"
+  ],
+  [
+   "A 2p",
+   null,
+   null,
+   "C 1s"
+  ],
+  [
+   "M 2p",
+   null,
+   null,
+   "C 1s"
+  ],
+  [
+   "Ni LMM",
+   null,
+   null,
+   "Ni LMM"
+  ],
+  [
+   "F KLL A",
+   null,
+   null,
+   "F KLL"
+  ],
+  [
+   "Survey",
+   null,
+   null,
+   "C 1s"
+  ]
+ ],
+ "regions": [
+  [
+   "Mn 2p 3/2",
+   "Mn 2p"
+  ],
+  [
+   "Mn 2p",
+   "Mn 2p"
+  ],
+  [
+   "Mn 2p3 / 2",
+   "Mn 2p"
+  ],
+  [
+   "Mn\t2p 3/2",
+   "Mn 2p"
+  ],
+  [
+   "Mn 2p 3/2 (2)",
+   "Mn 2p"
+  ],
+  [
+   "C 1s (2)",
+   "C 1s"
+  ],
+  [
+   "Survey",
+   "Survey"
+  ],
+  [
+   "Cu 2p 3/2 + 1/2",
+   "Cu 2p"
+  ]
+ ]
+}

@@ -1,4 +1,5 @@
 #include "core/checks.h"
+#include "core/summary.h"
 
 #include <QRegularExpression>
 #include <QSet>
@@ -54,12 +55,11 @@ QString spaced(const QString &name) {
     return m.captured(1) + QLatin1Char(' ') + m.captured(3) + (m.captured(4).isEmpty() ? QString() : QLatin1Char(' ') + m.captured(4)) + name.mid(m.capturedEnd(0));
 }
 
-QString orbitalOf(const QString &comp, const QString &region) {
-    static const QRegularExpression re(QStringLiteral("^([A-Z][a-z]?\\s+\\d[spdf]|(?:Ni|Co) LMM|F KLL)(\\s|$)"));   // the Auger lines that overlap a measured line
-    static const QRegularExpression half(QStringLiteral("^([A-Z][a-z]? [0-9][spdf]) [0-9]/2$"));
-    const auto m = re.match(spaced(comp));
-    return m.hasMatch() && elements().contains(m.captured(1).section(QLatin1Char(' '), 0, 0).trimmed())
-               ? m.captured(1).simplified() : base(region).replace(half, QStringLiteral("\\1"));
+QString orbitalOf(const QString &comp, const QString &region) {   // linePart: the one reading of names ("K 2p3 / 2 A", "K\t2p 3/2 A" are K 2p)
+    static const QRegularExpression auger(QStringLiteral("^((?:Ni|Co) LMM|F KLL)( |$)"));   // the Auger lines that overlap a measured line
+    if (const LinePart p = linePart(comp); !p.line.isEmpty()) return p.line;
+    const auto m = auger.match(comp.simplified());
+    return m.hasMatch() ? m.captured(1) : regionLine(region);
 }
 
 const QMap<QString, Sigma> &sigmas() {

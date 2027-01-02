@@ -452,27 +452,34 @@ QString lineName(const QString &name) {
 }
 
 LinePart linePart(const QString &name) {
-    static const QRegularExpression head(QStringLiteral("^([A-Z][a-z]?) ?([0-9][spdf])(.*)$")), frac(QStringLiteral("^([0-9]+/[0-9]+)"));
-    static const QRegularExpression frac0(QStringLiteral("([0-9]) ?/ ?([0-9])"));
+    static const QRegularExpression head(QStringLiteral("^([A-Z][a-z]?) ?([0-9][spdf])(.*)$"), QRegularExpression::DotMatchesEverythingOption),
+        frac(QStringLiteral("^([0-9]+/[0-9]+)")), frac0(QStringLiteral("([0-9]) ?/ ?([0-9])"));
     LinePart out;
-    const QString n = name.simplified().replace(frac0, QStringLiteral("\\1/\\2"));   // "Cu 2p 3 / 2" -> "Cu 2p 3/2"
+    const QString n = name.simplified().replace(frac0, QStringLiteral("\\1/\\2"));   // tabs and repeated spaces are one; "Cu 2p 3 / 2" -> "Cu 2p 3/2"
     const auto m = head.match(n);
-    if (!m.hasMatch()) return out;
+    if (!m.hasMatch() || !elements().contains(m.captured(1))) return out;
     QString rest = m.captured(3);
     if (!rest.isEmpty() && !rest[0].isSpace() && !rest[0].isDigit()) return out;   // "Cu 2pA": not a line
-    out.line = m.captured(1) + QLatin1Char(' ') + m.captured(2);
+    const QString el = m.captured(1), orb = m.captured(2);
+    out.line = el + QLatin1Char(' ') + orb;
     if (rest.startsWith(QLatin1Char(' '))) rest = rest.mid(1);
     const auto j = frac.match(rest);
     if (!j.hasMatch()) { out.part = LinePart::Whole; return out; }   // "C 1s C-C/C-O", "C 1s 1": a label
-    const QChar o = out.line.back();
-    if (o == 's') return out;   // "C 1s 1/2"
-    const QString first = o == 'p' ? "3/2" : o == 'd' ? "5/2" : "7/2", second = o == 'p' ? "1/2" : o == 'd' ? "3/2" : "5/2";
     const QString got = j.captured(1), after = rest.mid(got.size());
+    const QChar o = orb.back();
+    if (o == 's') { if (got == QLatin1String("1/2")) out.part = LinePart::Whole; return out; }   // "C 1s1/2" is C 1s
+    const QString first = o == 'p' ? "3/2" : o == 'd' ? "5/2" : "7/2", second = o == 'p' ? "1/2" : o == 'd' ? "3/2" : "5/2";
     if (got != first && got != second) return out;   // "Cu 2p 3/20"
-    // the partner's fraction named after it: both lines in one ("3/2 + 1/2", "3/2&1/2", "2p3/2/2p1/2")
-    const QRegularExpression partner(QStringLiteral("^ ?(?:[+&/,]|and)? ?(?:[0-9][spdf] ?)?%1(?![0-9])").arg(QRegularExpression::escape(got == first ? second : first)));
+    // the partner's fraction named after it: both lines in one ("3/2 + 1/2", "3/2&1/2", "2p3/2/2p1/2", "3/2 + Cu 2p 1/2", "3/2-1/2", "3/2 and 1/2")
+    const QRegularExpression partner(QStringLiteral("^ ?(?:[-+&/,]|and)? ?(?:%1 ?)?(?:%2 ?)?%3(?![0-9])").arg(el, orb, QRegularExpression::escape(got == first ? second : first)));
     out.part = partner.match(after).hasMatch() ? LinePart::Both : got == first ? LinePart::First : LinePart::Second;
     return out;
+}
+
+QString regionLine(const QString &region) {
+    const QString b = base(region);
+    const LinePart p = linePart(b);
+    return p.part == LinePart::First || p.part == LinePart::Second || p.part == LinePart::Both ? p.line : b;
 }
 
 bool namedFirst(const QString &comp, const QString &line) {
@@ -504,8 +511,11 @@ QSet<QString> aloneLines(const Sample &s, const QMap<QString, double> &table) {
 }
 
 double firstShare(const QString &line) {
-    if (firstLine(line).isEmpty()) return NAN;
-    return publishedFirstRsf().contains(line) ? publishedFirstRsf()[line] / publishedRsf()[line] : 1 / (1 + doubletTable()[line].ratio);
+    if (publishedFirstRsf().contains(line)) return publishedFirstRsf()[line] / publishedRsf()[line];
+    if (doubletTable().contains(line)) return 1 / (1 + doubletTable()[line].ratio);
+    if (firstKey(line).isEmpty()) return NAN;
+    const QChar o = line.back();   // a line the splitting table lacks: the statistical share
+    return o == 'p' ? 2.0 / 3 : o == 'd' ? 3.0 / 5 : 4.0 / 7;
 }
 
 double firstFactor(const QString &line, const QMap<QString, double> &table) {
@@ -527,7 +537,7 @@ double completion(const QString &line, const QMap<QString, double> &table) {
 
 QMap<QString, double> sampleFactors(const Sample &s, const QMap<QString, double> &table) {
     QMap<QString, double> out;
-    for (auto it = table.cbegin(); it != table.cend(); ++it) if (isLine(it.key()) && it.key().count(QLatin1Char(' ')) == 1 && !it.key().contains(QLatin1Char('/'))) out[it.key()] = it.value();
+    for (auto it = table.cbegin(); it != table.cend(); ++it) if (const LinePart p = linePart(it.key()); p.part == LinePart::Whole && p.line == it.key()) out[it.key()] = it.value();
     for (const QString &l : aloneLines(s, table))   // a user's "I 3d5/2" counts the line measured alone even without a whole "I 3d" entry
         if (const double f = firstFactor(l, table); f > 0) out[l] = f;
     return out;
@@ -753,7 +763,7 @@ QVector<RsfEstimate> estimateRsf(const QVector<QPair<Sample, TableEntry>> &data,
     QMap<QString, QVector<double>> est;
     for (const auto &d : data) {
         const QMap<QString, double> have = tableAt(d.second), areas = lineAreas(d.first);
-        const QSet<QString> alone = aloneLines(d.first, publishedRsf());
+        const QSet<QString> alone = aloneLines(d.first, publishedRsf()), named = alone + aloneLines(d.first, rsf());   // named: the key of each estimate, "Au 4f7/2" for a line the user's file counts so
         // the published scale, whatever factors are in use; a line measured as its first line alone on that line's own factor
         const QMap<QString, double> published = sampleFactors(d.first, publishedRsf());
         QMap<QString, double> raw;
@@ -762,7 +772,7 @@ QVector<RsfEstimate> estimateRsf(const QVector<QPair<Sample, TableEntry>> &data,
         const QString r0 = raw.contains(ref) ? ref : raw.contains(QStringLiteral("C 1s")) ? QStringLiteral("C 1s") : QString();
         if (r0.isEmpty() || !published.contains(r0)) continue;
         if (used) (*used)[alone.contains(r0) ? firstKey(r0) : r0] = published[r0];
-        for (auto it = raw.cbegin(); it != raw.cend(); ++it) est[alone.contains(it.key()) ? firstKey(it.key()) : it.key()] << it.value() / raw[r0] * published[r0];   // "Cu 2p3/2": its own factor
+        for (auto it = raw.cbegin(); it != raw.cend(); ++it) est[named.contains(it.key()) ? firstKey(it.key()) : it.key()] << it.value() / raw[r0] * published[r0];   // "Cu 2p3/2": its own factor
     }
     QVector<RsfEstimate> rows;
     for (auto it = est.cbegin(); it != est.cend(); ++it) {

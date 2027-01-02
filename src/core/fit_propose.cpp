@@ -1307,6 +1307,14 @@ void setAmounts(SampleFit *all, const QSet<QString> &there) {
     // holds both lines, its partner extrapolated beyond the scan, of which the first is area / (1 + ratio), as Quantify reads the same fit
     // (toRegion). So Fit and Quantify agree with a user's first-line factor too; with the built-in factors this is the whole factor
     auto per = [&](const Peak &k) { return fac.value(k.line, NAN) * (k.ratio > 0 && single.contains(k.line) ? 1 + k.ratio : 1); };
+    auto areasOf = [](const Fit &g) { QVector<double> a; for (const Peak &k : g.model.peaks) a << k.p[Area].value; return a; };
+    auto measured = [&](int j, const QVector<double> &areas) {   // the amount of region j's line with these areas of its peaks, as the at.% take it
+        const Fit &g = fitOf(j);
+        const QString l = base(out.data[j].name);
+        double a = 0;
+        for (int k = 0; k < g.model.peaks.size() && k < areas.size(); ++k) if (g.model.peaks[k].line == l) a += areas[k] * g.model.peaks[k].perArea / per(g.model.peaks[k]);
+        return a;
+    };
     // one line per element by the rule of Quantify (countedLine); how good a line is, is judged from its fit here (docs/fitting.md)
     struct Source { int region = -1; QString line; };
     QMap<QString, QVector<LineSeen>> seen;
@@ -1406,11 +1414,23 @@ void setAmounts(SampleFit *all, const QSet<QString> &there) {
             // another total of this line: its share changes, and so does the sum
             auto with = [&](double total) { const double q = f.at / 100 * total / f.total; return 100 * q / (1 - f.at / 100 + q); };
             f.atLow = with(f.low), f.atHigh = with(f.high);
+            if (single.contains(line) && f.low <= f.high) {   // a first line measured alone: the amounts as above, each peak by its factor (per)
+                const double m0 = measured(i, areasOf(f));
+                double lo = m0, hi = m0;
+                for (const Fit::Tried &t : f.tried) if (t.areas.size() == f.model.peaks.size()) lo = std::fmin(lo, measured(i, t.areas)), hi = std::fmax(hi, measured(i, t.areas));
+                auto by = [&](double m) { const double q = f.at / 100 * m / m0; return 100 * q / (1 - f.at / 100 + q); };
+                if (m0 > 0) f.atLow = by(lo), f.atHigh = by(hi);
+            }
             // the same other background under all lines; a line that the data do not let it describe keeps its own
             QSet<QString> types;
             for (auto j = share.cbegin(); j != share.cend(); ++j) for (const QString &b : fitOf(j.key()).byBack.keys()) types << b;
             for (const QString &b : types) {
-                const auto by = [&](int j) { return fitOf(j).byBack.value(b, fitOf(j).total) / fitOf(j).total; };
+                const auto by = [&](int j) {
+                    const Fit &g = fitOf(j);
+                    if (single.contains(base(out.data[j].name)) && g.byBackAreas.value(b).size() == g.model.peaks.size() && measured(j, areasOf(g)) > 0)
+                        return measured(j, g.byBackAreas[b]) / measured(j, areasOf(g));   // a first line measured alone: each peak by its factor
+                    return g.byBack.value(b, g.total) / g.total;
+                };
                 double all = 1;
                 for (auto j = share.cbegin(); j != share.cend(); ++j) all += *j * (by(j.key()) - 1);
                 const double v = f.at * by(i) / all;
@@ -2612,6 +2632,8 @@ SampleFit otherModel(SampleFit f, int region) {
     setAmounts(&f, measuredElements(toSample(f)));   // of the other lines, too: 100 % are all lines together
     return f;
 }
+
+void amountsAgain(SampleFit *f) { setAmounts(f, measuredElements(toSample(*f))); }
 
 Sample toSample(const SampleFit &f) {
     Sample s;

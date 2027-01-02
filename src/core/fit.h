@@ -101,6 +101,7 @@ struct Fit {
     double low = NAN, high = NAN;       // the lowest and highest total among all backgrounds, this one included; NaN: not checked
     double atLow = NAN, atHigh = NAN;   // the same in at.%: with the other lines unchanged, and with one kind of background under all lines
     QMap<QString, double> byBack;       // the total with each other kind of background that the data allow
+    QMap<QString, QVector<double>> byBackAreas;   // the same, each peak's area (a first line measured alone counts its doublet models' first lines)
     double select = NAN;         // chi2 with 1.5 % uncertainty of the shapes added, for choosing between models
     QVector<QVector<double>> areaCov;   // covariance of the components' areas (empty: singular)
     double noiseErr = NAN;       // totalErr without the uncertainty of the shape
@@ -121,7 +122,7 @@ struct Fit {
     bool totalDoubtful() const;  // that, or the peaks themselves visibly miss the data: for the amount of this line
     bool shapeOnly = false;      // rejected as a species, yet a possible shape: counts in the uncertainty of the area
     QVector<double> noise;       // 1 sigma of each point, from the fitted curve
-    struct Tried { double weight; QMap<QString, double> total; };
+    struct Tried { double weight; QMap<QString, double> total; QVector<double> areas; };   // areas: of each peak
     QVector<Tried> tried;        // the other backgrounds: how likely against this one, and the total of each line
     double backCov(const QString &a, const QString &b) const;   // covariance of two totals because of them
     double knownWeight = 1;      // weight of the known areas in the fit
@@ -219,6 +220,7 @@ SampleFit fitSample(const Sample &s, const QMap<QString, Model> &models = {}, bo
 int partlyCharged(const Model &m);   // the number of species when only a part of the surface is charged: of each its drawn-out peak, then the sharp one at the same energy; 0: another model
 Region toRegion(const Region &data, const Fit &f, bool doubt = false);   // for the checks: data + our background, components, envelope
 Sample toSample(const SampleFit &f);
+void amountsAgain(SampleFit *f);   // every at.% again from the fits as they are (after a fit was changed from outside)
 
 QJsonObject toJson(const Model &m);
 Model modelFromJson(const QJsonObject &o, QString *error);

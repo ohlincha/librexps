@@ -309,7 +309,7 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
     };
     QVector<Region> first;
     QMap<S, QVector<Component>> fit;
-    QMap<S, const Region *> regs;
+    QMap<S, const Region *> regs, byLine;   // byLine: first scans by their line (regionLine)
     QSet<S> measured;
     for (const Region &r : smp.regions) {
         measured << el0(r.name);
@@ -317,6 +317,7 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
         if (r.name == base(r.name)) first << r;
         fit[r.name] = r.components();
         regs[r.name] = &r;
+        if ((r.name == base(r.name) && !byLine.contains(regionLine(r.name))) || r.name == regionLine(r.name)) byLine[regionLine(r.name)] = &r;   // a scan named "Mn 2p 3/2" is Mn 2p's
         for (const Component &c : fit[r.name]) if (const S o = orbitalOf(c.name, r.name); S("spdf").contains(o.back())) measured << el0(o);   // Auger lines measure nothing
     }
     QMap<S, QVector<Component>> fit1;   // first scans only (ladder test)
@@ -445,7 +446,7 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
     const S raysSaid = rays == "Al" ? S() : S("Place for Al Kα X-rays. X-ray source not given in the file. ");
     auto look = [](const S &l) { return *std::find_if(std::begin(looks), std::end(looks), [&](const Look &q) { return l == QLatin1String(q.line); }); };
     bool niOpen = areas.value("Ni 2p") > 0 && present.contains("Ni") && present.contains("F") && rays != "Mg" && rays != "other";   // part of Ni 2p may be F KLL: no corrected at.% for any element
-    if (const Region *q = regs.value("Ni 2p")) {   // unless this scan has a component for it or lies beside its energies; a scan elsewhere says nothing about this one
+    if (const Region *q = byLine.value("Ni 2p")) {   // unless this scan has a component for it or lies beside its energies; a scan elsewhere says nothing about this one
         for (const Component &c : fit.value(q->name)) niOpen &= orbitalOf(c.name, q->name) != "F KLL";
         double lo = INFINITY, hi = -INFINITY;
         for (int i : q->fitted()) lo = std::min(lo, q->be[i]), hi = std::max(hi, q->be[i]);
@@ -455,13 +456,14 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
     QSet<S> doubted;   // lines of which that has been said
     for (const Band &b : bands) {
         const S el = b.el, line = b.line, other = b.other, main = el + " 2p";
-        const Region *r = regs.value(line);
-        if (!r || r->fitted().isEmpty() || fit[line].isEmpty() || !present.contains(el)) continue;
+        const Region *r = byLine.value(line);
+        if (!r || r->fitted().isEmpty() || fit[r->name].isEmpty() || !present.contains(el)) continue;
+        const QVector<Component> comps = fit[r->name];
         double lo = INFINITY, hi = -INFINITY;
         for (int i : r->fitted()) lo = std::min(lo, r->be[i]), hi = std::max(hi, r->be[i]);
         if (b.b1 + (other == "Ni 3p" && line == "Al 2p" ? 2 : 0) < lo || b.b0 > hi) continue;
         bool fitted = false;   // the fit has a component for it
-        for (const Component &c : fit[line]) fitted |= orbitalOf(c.name, line) == other;
+        for (const Component &c : comps) fitted |= orbitalOf(c.name, line) == other;
         if (fitted && !r->other(other)) continue;
         const Region::Other *own = r->other(other);   // our own fit: this line was fitted and is in the background
         const bool lmm = other.endsWith("LMM");
@@ -499,13 +501,13 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
         const bool far = other == "Ni 3p";   // beside the line, not under it: only its tail counts
         Band place = b;   // where signal missing from the fit can be this line
         if (far) place.b1 -= 1.5;
-        Gap gap = al || far ? gapOf(*r, fit[line], place) : Gap();
-        if (other == "Cu 3p" && present.contains("Ni")) gap.whole -= gapOf(*r, fit[line], Band{"Ni", "Al 2p", "Ni 3p", 67, 69.5}).here;   // that is Ni 3p, not Al
+        Gap gap = al || far ? gapOf(*r, comps, place) : Gap();
+        if (other == "Cu 3p" && present.contains("Ni")) gap.whole -= gapOf(*r, comps, Band{"Ni", "Al 2p", "Ni 3p", 67, 69.5}).here;   // that is Ni 3p, not Al
         QPair<double, double> fraction{1, 1};
         if (far) {
             gap.whole -= gap.here;   // Ni 3p left out of the fit does no harm
             double a = INFINITY, z = -INFINITY;
-            for (const Component &c : fit[line]) if (orbitalOf(c.name, line) == line && c.area > 0) a = std::min(a, c.centre), z = std::max(z, c.centre);
+            for (const Component &c : comps) if (orbitalOf(c.name, line) == line && c.area > 0) a = std::min(a, c.centre), z = std::max(z, c.centre);
             if (std::isfinite(a)) fraction = al ? ni3p(a - 1, true) : ni3p(z + 1, false);
         }
         bool share = false, soft = false;
@@ -586,7 +588,7 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
         Mark &m = mark("band", level, line, other + " falls here: " + (rng.isEmpty() ? S("its share is unknown.") : rng + " of the signal."), details, "overlap");
         m.element = el, m.from = b.b0, m.to = b.b1, m.other = other, m.share = rng, m.basis = basis;
         m.todo = (hasMain || !known ? S("Fit ") : "Measure " + main + ", then fit ") + other + " in " + line + (known || lmm ? withWhat(other, line) : S()) + "." + shape;
-        for (const Component &c : fit[line])
+        for (const Component &c : comps)
             if (b.b0 - 0.5 <= c.centre && c.centre <= b.b1 + 0.5) {
                 Mark &k = mark("component", level, line, el0(line) + ", " + el + " or both.", details, "overlap");
                 k.component = c.name, k.element = el;

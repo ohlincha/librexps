@@ -34,6 +34,7 @@ target_compile_definitions(librexps-fittest PRIVATE SPECIES_TEST="${CMAKE_CURREN
 target_link_libraries(librexps-fittest PRIVATE xps_core)
 add_executable(librexps-filestest tests/files_test.cpp)   # reading the measurement files: encodings, line ends, missing points
 target_link_libraries(librexps-filestest PRIVATE xps_core)
+target_compile_definitions(librexps-filestest PRIVATE LINE_NAMES="${CMAKE_CURRENT_SOURCE_DIR}/tests/line_names.json")
 add_test(NAME files-encoding COMMAND librexps-filestest encoding)
 add_test(NAME files-step COMMAND librexps-filestest step)
 add_test(NAME files-rounding COMMAND librexps-filestest rounding)
@@ -64,6 +65,14 @@ add_test(NAME single-r2-codex7-fraction-spaces COMMAND librexps-filestest single
 add_test(NAME single-r2-codex8-csv-multiline COMMAND librexps-filestest single r2-codex8-csv-multiline)
 add_test(NAME single-r2-agy4-csv-space-quote COMMAND librexps-filestest single r2-agy4-csv-space-quote)
 add_test(NAME single-r2-agy5-factor-column COMMAND librexps-filestest single r2-agy5-factor-column)
+add_test(NAME single-r3-parser-table COMMAND librexps-filestest single r3-parser-table)
+add_test(NAME single-r3-codex1-share-outside-table COMMAND librexps-filestest single r3-codex1-share-outside-table)
+add_test(NAME single-r3-codex2-combined-rows COMMAND librexps-filestest single r3-codex2-combined-rows)
+add_test(NAME single-r3-codex3-fraction-spelling COMMAND librexps-filestest single r3-codex3-fraction-spelling)
+add_test(NAME single-r3-codex4-estimate-key COMMAND librexps-filestest single r3-codex4-estimate-key)
+add_test(NAME single-r3-codex5-region-name COMMAND librexps-filestest single r3-codex5-region-name)
+add_test(NAME single-r3-codex8-s-fraction COMMAND librexps-filestest single r3-codex8-s-fraction)
+add_test(NAME single-r3-agy3-elements-only COMMAND librexps-filestest single r3-agy3-elements-only)
 add_executable(librexps-sigmatest tests/sigma_test.cpp)   # the uncertainty of the at.%
 target_link_libraries(librexps-sigmatest PRIVATE xps_core)
 add_test(NAME uncertainty COMMAND librexps-sigmatest)
@@ -110,6 +119,8 @@ add_test(NAME single-r2-agy1-evidence COMMAND librexps-fittest single r2-agy1-ev
 add_test(NAME single-r2-agy3-mixed-uncertainty COMMAND librexps-fittest single r2-agy3-mixed-uncertainty)
 add_test(NAME single-r2-codex4-user-first-factor COMMAND librexps-fittest single r2-codex4-user-first-factor)
 add_test(NAME single-r2-codex5-fit-conversion COMMAND librexps-fittest single r2-codex5-fit-conversion)
+add_test(NAME single-r3-codex6-quantify-noise COMMAND librexps-fittest single r3-codex6-quantify-noise)
+add_test(NAME single-r3-codex7-background-range COMMAND librexps-fittest single r3-codex7-background-range)
 add_test(NAME fitting-study COMMAND librexps-fittest study)   # many minutes: only with LIBREXPS_FIT_STUDY=1
 set_tests_properties(fitting-study PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200)
 if(DEFINED ENV{pythonLocation})   # CI: the interpreter actions/setup-python installed (with openpyxl)

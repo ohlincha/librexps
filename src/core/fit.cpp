@@ -971,13 +971,13 @@ double Fit::backCov(const QString &a, const QString &b) const {
 
 void backgroundSpread(const Region &r, Fit *f, const std::atomic_bool *stop) {
     if (!f->ok) return;
-    f->byBack.clear(), f->tried.clear();
+    f->byBack.clear(), f->byBackAreas.clear(), f->tried.clear();
     // docs/uncertainty.md: every background counts by exp(-BIC/2), its noise as in the covariance of the fit
     const auto keep = [&](const Fit &g) {
         const double scale = std::max(1., f->chi2r) * std::max(1., f->corr);
         const double worse = g.points == f->points ? (g.chi2 - f->chi2) / scale + (g.nfree - f->nfree) * std::log(double(f->points)) : (g.chi2r - f->chi2r) * f->points / scale;
-        Fit::Tried t{std::exp(-std::clamp(worse, -20., 200.) / 2), {}};
-        for (const Peak &k : g.model.peaks) t.total[k.line] += k.p[Area].value;
+        Fit::Tried t{std::exp(-std::clamp(worse, -20., 200.) / 2), {}, {}};
+        for (const Peak &k : g.model.peaks) t.total[k.line] += k.p[Area].value, t.areas << k.p[Area].value;
         f->tried << t;
     };
     f->backShift = f->low = f->high = NAN;   // stays so when no other background fits: not checked is not zero
@@ -1039,7 +1039,7 @@ void backgroundSpread(const Region &r, Fit *f, const std::atomic_bool *stop) {
         const Model &m = others[i];
         const Fit g = fitRegion(r, m, stop, false);
         if (g.stopped) {
-            f->byBack.clear(), f->tried.clear(), f->backShift = f->low = f->high = NAN;
+            f->byBack.clear(), f->byBackAreas.clear(), f->tried.clear(), f->backShift = f->low = f->high = NAN;
             for (Peak &k : f->model.peaks) k.backShift = NAN;
             return;
         }
@@ -1052,7 +1052,12 @@ void backgroundSpread(const Region &r, Fit *f, const std::atomic_bool *stop) {
             keep(g);
             continue;
         }
-        if (m.back.p[Curve].fixed && m.back.p[Slope].fixed == (m.back.type != QLatin1String("linear"))) f->byBack[m.back.type] = g.total;
+        if (m.back.p[Curve].fixed && m.back.p[Slope].fixed == (m.back.type != QLatin1String("linear"))) {
+            f->byBack[m.back.type] = g.total;
+            QVector<double> &a = f->byBackAreas[m.back.type];
+            a.clear();
+            for (const Peak &k : g.model.peaks) a << k.p[Area].value;
+        }
         if (g.bg.size() == f->bg.size()) {   // the same background under another name (Shirley without a step is a straight line): nothing was tried
             bool same = true;
             for (int i = 0; i < g.bg.size() && same; ++i) same = std::abs(g.bg[i] - f->bg[i]) < 0.02 * f->noise[i];
@@ -1129,26 +1134,6 @@ Region toRegion(const Region &data, const Fit &f, bool doubt) {
             for (int i = 0; i < n; ++i) if (idx[i] >= 0) r.bg[i] += f.curves[k][idx[i]], r.under.resize(n), r.under[i] += f.curves[k][idx[i]];
     const auto &ps = f.model.peaks;
     r.doubt = doubt;
-    r.errors = {};
-    QVector<double> totals;
-    for (const Peak &k : ps) {   // this line, and those of other elements that are counted from this scan
-        Fit g = f;
-        setTotal(&g, k.line);
-        if (r.errors.lines.contains(k.line) || (k.line != base(data.name) && !hasFactor(k.line)) || !(g.total > 0) || !std::isfinite(g.totalErr)) continue;
-        r.errors.lines << k.line, totals << g.total;
-    }
-    for (int a = 0; a < totals.size(); ++a) {
-        QVector<double> noise, shape;
-        for (int b = 0; b < totals.size(); ++b) {
-            double all = 0, n = 0;
-            for (int i = 0; i < ps.size(); ++i) for (int j = 0; j < ps.size(); ++j) if (ps[i].line == r.errors.lines[a] && ps[j].line == r.errors.lines[b]) all += f.areaCov[i][j], n += f.noiseCov.isEmpty() ? f.areaCov[i][j] : f.noiseCov[i][j];
-            if (a == b) n = std::clamp(n, 0., all);
-            double s = all - n + f.backCov(r.errors.lines[a], r.errors.lines[b]);
-            if (a == b) s = std::max(s + (f.misses() || f.sumDoubtful() ? f.residual * f.residual : 0), 1e-4 * totals[a] * totals[a]);
-            noise << n / totals[a] / totals[b], shape << s / totals[a] / totals[b];
-        }
-        r.errors.noise << noise, r.errors.shape << shape;
-    }
     for (int k = 0; k < ps.size(); ++k) {   // the 3p and Auger lines of other elements that were fitted: the checks compare them with the 2p lines
         if (ps[k].line == base(data.name) || !(ps[k].line.endsWith(QLatin1String(" 3p")) || ps[k].line.endsWith(QLatin1String(" LMM")) || ps[k].line == QLatin1String("F KLL")) || r.other(ps[k].line)) continue;
         Region::Other o{ps[k].line, 0, NAN};
@@ -1192,6 +1177,46 @@ Region toRegion(const Region &data, const Fit &f, bool doubt) {
         auto named = [&](const QString &j) { return QStringLiteral("%1 %2 %3").arg(l, j, tail).trimmed(); };
         put(named(j1), [&](int i) { return p.p[Area].value * share * a[i]; });
         if (!beyond(p)) put(named(j2), [&](int i) { return f.curves[k][i] - p.p[Area].value * share * a[i]; });
+    }
+    r.errors = {};
+    // the amounts' uncertainties of the lines counted from this scan, of the areas Quantify reads: a first line measured alone (aloneLines)
+    // whose peak is a doublet model with its partner beyond the scan is area / (1 + ratio), as its component above (and the Fit page's
+    // factor per peak); every other peak its whole area
+    Sample one;
+    one.regions << r;
+    const QSet<QString> single = aloneLines(one);
+    QVector<double> w(ps.size(), 1.0);
+    QSet<QString> weighted;
+    for (int k = 0; k < ps.size(); ++k) if (ps[k].ratio > 0 && beyond(ps[k]) && single.contains(ps[k].line)) w[k] = 1 / (1 + ps[k].ratio), weighted << ps[k].line;
+    auto amount = [&](const QString &line, auto area) { double a = 0; for (int k = 0; k < ps.size(); ++k) if (ps[k].line == line) a += w[k] * area(k); return a; };
+    auto backCov = [&](const QString &a, const QString &b) {   // Fit::backCov on these amounts
+        if (!weighted.contains(a) && !weighted.contains(b)) return f.backCov(a, b);
+        const double xa = amount(a, [&](int k) { return ps[k].p[Area].value; }), xb = amount(b, [&](int k) { return ps[k].p[Area].value; });
+        double sum = 0, weights = 1;
+        for (const Fit::Tried &t : f.tried) {
+            if (t.areas.size() != ps.size()) return f.backCov(a, b);
+            weights += t.weight, sum += t.weight * (amount(a, [&](int k) { return t.areas[k]; }) - xa) * (amount(b, [&](int k) { return t.areas[k]; }) - xb);
+        }
+        return sum / weights;
+    };
+    QVector<double> totals;
+    for (const Peak &k : ps) {   // this line, and those of other elements that are counted from this scan
+        Fit g = f;
+        setTotal(&g, k.line);
+        if (r.errors.lines.contains(k.line) || (k.line != base(data.name) && !hasFactor(k.line)) || !(g.total > 0) || !std::isfinite(g.totalErr)) continue;
+        r.errors.lines << k.line, totals << (weighted.contains(k.line) ? amount(k.line, [&](int q) { return ps[q].p[Area].value; }) : g.total);
+    }
+    for (int a = 0; a < totals.size(); ++a) {
+        QVector<double> noise, shape;
+        for (int b = 0; b < totals.size(); ++b) {
+            double all = 0, n = 0;
+            for (int i = 0; i < ps.size(); ++i) for (int j = 0; j < ps.size(); ++j) if (ps[i].line == r.errors.lines[a] && ps[j].line == r.errors.lines[b]) all += w[i] * w[j] * f.areaCov[i][j], n += w[i] * w[j] * (f.noiseCov.isEmpty() ? f.areaCov[i][j] : f.noiseCov[i][j]);
+            if (a == b) n = std::clamp(n, 0., all);
+            double s = all - n + backCov(r.errors.lines[a], r.errors.lines[b]);
+            if (a == b) s = std::max(s + (f.misses() || f.sumDoubtful() ? f.residual * f.residual : 0), 1e-4 * totals[a] * totals[a]);
+            noise << n / totals[a] / totals[b], shape << s / totals[a] / totals[b];
+        }
+        r.errors.noise << noise, r.errors.shape << shape;
     }
     return r;
 }

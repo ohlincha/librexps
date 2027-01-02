@@ -15,6 +15,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QFile>
 #include <QStringEncoder>
@@ -379,7 +380,7 @@ Sample load(const QString &name, const QVector<Scan> &scans) {
             }
             x += QStringLiteral("%1\t%2\t%3\t0.5\t1000\t%4\t%5\r\n").arg(1486.6 - e, 0, 'f', 2).arg(e, 0, 'f', 2).arg(1000 + sum, 0, 'f', 4).arg(c.join(QLatin1Char('\t'))).arg(sum, 0, 'f', 4);
         }
-        paths << dir.path() + QStringLiteral("/%1_%2.txt").arg(name, sc.name);
+        paths << dir.path() + QStringLiteral("/%1_%2.txt").arg(name, QString(sc.name).replace(QLatin1Char('/'), QLatin1Char('-')));   // "Mn 2p 3/2"
         write(paths.last(), x.toUtf8());
     }
     QStringList errors;
@@ -669,6 +670,91 @@ const std::map<std::string, std::function<void()>> &tests() {
             const TotalRow r = rowOf(assess(load("r2-a5", {carbon(), alone()})), "Cu 2p");
             rsf() = was;
             check(within(r.rsf, 3.547, 1e-6) && !r.factor.isEmpty() && within(r.at, 50), QStringLiteral("Cu 2p: factor 3.547 (the first line's), %1 at.%; got %2").arg(num(r.at), QString::number(r.rsf)));
+        }},
+        // third review (codex 9 + agy 3 faults); codex 6, 7 are of the Fit page (librexps-fittest single r3-N)
+        // the one reading of names: the same table as the Python test test_r3_parser_table (tests/line_names.json)
+        {"r3-parser-table", [] {
+            QFile f(QStringLiteral(LINE_NAMES));
+            check(f.open(QIODevice::ReadOnly), "tests/line_names.json read");
+            const QJsonObject t = QJsonDocument::fromJson(f.readAll()).object();
+            static const QMap<QString, LinePart::Part> parts{{"whole", LinePart::Whole}, {"first", LinePart::First}, {"second", LinePart::Second}, {"both", LinePart::Both}};
+            int n = 0;
+            for (const QJsonValue &v : t["names"].toArray()) {
+                const QJsonArray a = v.toArray();
+                const QString name = a[0].toString(), line = a[1].toString(), orb = a[3].toString();
+                const LinePart::Part part = a[2].isNull() ? LinePart::None : parts.value(a[2].toString());
+                const LinePart p = linePart(name);
+                check(p.line == line && p.part == part, QStringLiteral("\"%1\": %2 %3, got %4 %5").arg(name, line).arg(int(part)).arg(p.line).arg(int(p.part)));
+                check(orbitalOf(name, QStringLiteral("C 1s")) == orb, QStringLiteral("\"%1\" in C 1s belongs to %2, got %3").arg(name, orb, orbitalOf(name, QStringLiteral("C 1s"))));
+                ++n;
+            }
+            for (const QJsonValue &v : t["regions"].toArray())
+                check(regionLine(v.toArray()[0].toString()) == v.toArray()[1].toString(), QStringLiteral("region \"%1\": %2, got %3").arg(v.toArray()[0].toString(), v.toArray()[1].toString(), regionLine(v.toArray()[0].toString())));
+            check(n >= 25, QStringLiteral("%1 names").arg(n));
+        }},
+        // codex 1, agy 2: F 2p3/2 with only its own factor (a line the splitting table lacks), Ni 2p3/2 alone: the F KLL estimate completes
+        // F 2p by the statistical share (2/3 p, 3/5 d, 4/7 f), no NaN
+        {"r3-codex1-share-outside-table", [] {
+            check(within(completion(QStringLiteral("F 2p"), {{QStringLiteral("F 2p3/2"), 1.0}}), 1.5, 1e-12), "F 2p completed by 3/2");
+            check(within(firstShare(QStringLiteral("Au 4f")), 4.0 / 7, 1e-12) && within(firstShare(QStringLiteral("Ag 3d")), 3.0 / 5, 1e-12), "Au 4f 4/7, Ag 3d 3/5");
+            const Factors f(QStringLiteral("F 2p3/2,1\n"));
+            const Assessment a = assess(load("r3-c1", {carbon(11120), {QStringLiteral("F 2p"), 14, 2, {{QStringLiteral("F 2p3/2 A"), 8.0, 20000}}},
+                                                       {QStringLiteral("Ni 2p"), 861, 849, {{QStringLiteral("Ni 2p3/2 A"), 855.0, 107840}}}}));
+            const QJsonObject ends = toJson(a)["corrected"].toObject();
+            for (auto it = ends.begin(); it != ends.end(); ++it)
+                check(std::isfinite(it.value().toArray()[0].toDouble()) && std::isfinite(it.value().toArray()[1].toDouble()), it.key() + ": corrected range finite");
+            for (const auto &q : a.correctedFor) check(std::isfinite(q.timesLow) && std::isfinite(q.timesHigh), q.line + ": completion finite");
+        }},
+        // codex 2, agy 1: names of both lines that repeat the element or take a hyphen are the whole line, in a factor file and in a name
+        {"r3-codex2-combined-rows", [] {
+            const QMap<QString, double> m = readFactors(QStringLiteral("Cu 2p3/2 + Cu 2p1/2,6\n\"Cu 2p 3/2, Cu 2p 1/2\",6\nCu 2p 3/2-1/2,6\nCu 2p 3/2 and 1/2,6\n"));
+            check(m == QMap<QString, double>{{QStringLiteral("Cu 2p"), 6.0}}, "all four rows are Cu 2p: " + QStringList(m.keys()).join(QLatin1Char(',')));
+            const double a = atOf(load("r3-c2", {carbon(), alone(QStringLiteral("Cu 2p3/2 + Cu 2p1/2 A"), 925, 53210)}), "Cu 2p");
+            check(within(a, 50), "\"Cu 2p3/2 + Cu 2p1/2 A\": whole factor, Cu 50 at.%, got " + num(a));
+        }},
+        // codex 3: "K 2p3 / 2 A" in a C 1s scan is potassium (K 2p3/2 alone, 0.977): K and C 50 at.% each
+        {"r3-codex3-fraction-spelling", [] {
+            const Assessment a = assess(load("r3-c3", {{QStringLiteral("C 1s"), 295, 280, {{QStringLiteral("C 1s A"), 284.8, 2780}, {QStringLiteral("K 2p3 / 2 A"), 293.0, 9770}}}}));
+            check(within(rowOf(a, "C 1s").at, 50) && within(rowOf(a, "K 2p").at, 50), QStringLiteral("C %1, K %2 at.%, want 50 each").arg(num(rowOf(a, "C 1s").at), num(rowOf(a, "K 2p").at)));
+        }},
+        // codex 4: Au 4f7/2,4 in use, Au 4f7/2 alone at 4 x the area of F 1s at equal at.%: the estimate is written as Au 4f7/2 4
+        {"r3-codex4-estimate-key", [] {
+            const Factors f(QStringLiteral("Au 4f7/2,4\n"));
+            const Sample s = load("r3-c4", {other(QStringLiteral("F 1s"), 685.0, 10000), {QStringLiteral("Au 4f"), 88, 80, {{QStringLiteral("Au 4f7/2 A"), 84.0, 40000}}}});
+            TableEntry t;
+            t.lines[QStringLiteral("F 1s")] << TableRow{685.0, 50, QString()};
+            t.lines[QStringLiteral("Au 4f")] << TableRow{84.0, 50, QString()};
+            double au = NAN;
+            bool whole = false;
+            for (const RsfEstimate &e : estimateRsf({qMakePair(s, t)}, QStringLiteral("F 1s"))) au = e.line == QLatin1String("Au 4f7/2") ? e.mean : au, whole |= e.line == QLatin1String("Au 4f");
+            check(!whole && within(au, 4.0, 0.05), "estimate Au 4f7/2 4.0, got " + QString::number(au, 'f', 3) + (whole ? " and Au 4f" : ""));
+        }},
+        // codex 5: the Ni LMM correction of Mn 2p is the same whether the scan is named "Mn 2p" or "Mn 2p 3/2"
+        {"r3-codex5-region-name", [] {
+            QJsonObject got[2];
+            for (int k = 0; k < 2; ++k) {
+                const QString name = k ? QStringLiteral("Mn 2p 3/2") : QStringLiteral("Mn 2p");
+                const Assessment a = assess(load(QStringLiteral("r3-c5-%1").arg(k), {carbon(11120), {QStringLiteral("Ni 2p"), 861, 849, {{QStringLiteral("Ni 2p3/2 A"), 855.0, 26960}}},
+                                                                                {name, 647, 635, {{QStringLiteral("Mn 2p3/2 A"), 641.0, 17730}}}}));
+                got[k] = toJson(a)["corrected"].toObject();
+            }
+            check(!got[0].isEmpty(), "a correction with the scan named Mn 2p");
+            check(got[0] == got[1], QStringLiteral("the same correction: %1 against %2").arg(QString::fromUtf8(QJsonDocument(got[0]).toJson(QJsonDocument::Compact)), QString::fromUtf8(QJsonDocument(got[1]).toJson(QJsonDocument::Compact))));
+        }},
+        // codex 8: "C 1s1/2,0.5" is C 1s's factor again (as in 0.3.5)
+        {"r3-codex8-s-fraction", [] {
+            const QMap<QString, double> m = readFactors(QStringLiteral("C 1s1/2,0.5\nO 1s,0.780\n"));
+            check(m == QMap<QString, double>{{QStringLiteral("C 1s"), 0.5}, {QStringLiteral("O 1s"), 0.78}}, "C 1s 0.5, O 1s 0.78: " + QStringList(m.keys()).join(QLatin1Char(',')));
+        }},
+        // agy 3: rows of no element ("A 2p", "M 2p") are no factors; a file of only such rows has none
+        {"r3-agy3-elements-only", [] {
+            check(readFactors(QStringLiteral("A 2p,1.0\nC 1s,0.278\n")) == QMap<QString, double>{{QStringLiteral("C 1s"), 0.278}}, "only C 1s");
+            QTemporaryDir dir;
+            write(dir.path() + "/m.csv", QByteArray("M 2p,1.0\n"));
+            QMap<QString, double> m;
+            QString why;
+            check(!readRsf(dir.path() + "/m.csv", &m, &why) && why == QLatin1String("no line,rsf rows"), "M 2p only: no line, got " + why);
+            check(!sampleFactors(Sample(), {{QStringLiteral("A 2p"), 1.0}, {QStringLiteral("C 1s"), 0.278}}).contains(QStringLiteral("A 2p")), "A 2p no factor of a sample");
         }},
     };
     return t;

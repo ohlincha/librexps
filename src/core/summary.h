@@ -58,6 +58,8 @@ QString firstKey(const QString &line);                // "Au 4f" -> "Au 4f7/2", 
 // "Cu 2p3/2/2p1/2"); None: not a line, or a fraction the line does not have ("Cu 2p 3/20")
 struct LinePart { enum Part { None, Whole, First, Second, Both } part = None; QString line; };
 LinePart linePart(const QString &name);
+// the line of a region: a scan named as one line or both ("Mn 2p 3/2", "Mn 2p3/2") is the line's; other names as they are, without " (2)"
+QString regionLine(const QString &region);
 bool hasFactor(const QString &line);                  // the table in use has a factor for the line or for its first line
 bool namedFirst(const QString &comp, const QString &line);   // the component is named as the first line of this line's doublet
 // the lines of which only the first line was measured; a line the splitting table lacks only with a first-line entry in `table`, every
@@ -65,7 +67,7 @@ bool namedFirst(const QString &comp, const QString &line);   // the component is
 QSet<QString> aloneLines(const Sample &s, const QMap<QString, double> &table = rsf());
 QString lineName(const QString &name);                // spaces simplified, "Cu2p3/2" -> "Cu 2p 3/2", "3 / 2" -> "3/2"
 double firstFactor(const QString &line, const QMap<QString, double> &table);   // NaN: no factor for the line
-double firstShare(const QString &line);               // the first line's part of the doublet's signal (Kratos first/whole, else 1/(1+ratio))
+double firstShare(const QString &line);               // the first line's part of the doublet's signal (Kratos first/whole, else 1/(1+ratio), else 2/3 p, 3/5 d, 4/7 f; NaN for s)
 // a first line measured alone, completed to the whole doublet: whole ÷ first factor of the table, 1/firstShare without a whole entry
 double completion(const QString &line, const QMap<QString, double> &table);
 QMap<QString, double> wholeRsf();                     // the factors in use, the instrument's own for lines they lack (as the assessment)
