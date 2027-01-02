@@ -1354,6 +1354,85 @@ class SingleLine(Base):
             said = subprocess.run([CLI, "--rsf-from", *files, "--ref", "Cu 2p"], capture_output=True, encoding="utf-8").stdout
             self.assertIn("(reference Cu 2p3/2 = 3.547)", said)
 
+    # second review (agy 5 + codex 8 faults); agy 1, 3, 5 and codex 4, 5 are of the Fit page and the window (C++ only: single-r2-N)
+    def one(self, line, name, centre, lo, hi, area, seed=1):
+        return spectrum(lo, hi, {name: (centre, 1.5, area * self.H)}, seed=seed, scale=4)
+
+    def carbon(self, at=50, seed=0):
+        return self.one("C 1s", "C 1s A", 284.8, 278.8, 290.8, at * 0.278, seed)
+
+    def rsf_file(self, text):
+        with open(self.path("r2.csv"), "w", newline="") as f:
+            f.write(text)
+        return x.load_rsf(self.path("r2.csv"))
+
+    def cli_factors(self, text):
+        """the C++ reader of the same file: the factors the window would have (--rsf, then the factor list of --json is not there:
+        the at.% of a Cu 2p3/2-alone sample tells the Cu factor)"""
+        with open(self.path("r2.csv"), "w", newline="") as f:
+            f.write(text)
+        write_xlsx(self.path("r2.xlsx"), self.scans({"C 1s": 50, "Cu 2p": 50}))
+        out = json.loads(subprocess.run([CLI, "--rsf", self.path("r2.csv"), "--json", self.path("r2.xlsx")], capture_output=True, encoding="utf-8").stdout)
+        return next(r for r in out[0]["totals"] if r["line"] == "Cu 2p")["at"]
+
+    def test_r2_codex1_ni_other_line(self):   # Ni 2p1/2 alone, Ni 3s counted (the table): the Ni LMM correction of Mn 2p does not need Ni 2p
+        r = {"C 1s": self.carbon(40), "Ni 2p": self.one("Ni 2p", "Ni 2p1/2 A", 872.0, 866, 880, 10, 1),
+             "Ni 3s": self.one("Ni 3s", "Ni 3s A", 111.0, 104, 118, 10, 2),
+             "Mn 2p": spectrum(634, 662, {"Mn 2p 3/2 A": (641.0, 1.5, 20 * self.H), "Mn 2p 1/2 A": (652.8, 1.5, 10 * self.H)}, seed=3, scale=4)}
+        self.CENTRE.update({"Ni 3s": 111.0, "Mn 2p": 641.0})
+        a = self.ask(r, {"C 1s": 0.278, "Ni 3s": 1.0}, table={"C 1s": 60, "Mn 2p": 20, "Ni 3s": 20})
+        self.assertEqual(a["rows"]["Ni 2p"].get("counted_from"), "Ni 3s")
+        self.assertNotIn("Ni 2p", a["corrected"] or {})   # no Ni 2p amount made up
+
+    def test_r2_codex2_counted_once(self):   # I 3d5/2 (4, its own factor only) and I 4d (1): iodine once, I and C 50 at.% each
+        self.CENTRE.update({"I 3d": 619.0, "I 4d": 50.0})
+        r = {"C 1s": self.carbon(), "I 3d": self.one("I 3d", "I 3d5/2 A", 619.0, 612, 625, 50 * 4.0),
+             "I 4d": self.one("I 4d", "I 4d A", 50.0, 43, 57, 50 * 1.0, 2)}
+        a = self.ask(r, {"C 1s": 0.278, "I 3d5/2": 4.0, "I 4d": 1.0})
+        self.assertAlmostEqual(a["rows"]["C 1s"]["at"], 50, delta=0.5)
+        self.assertIn(a["rows"]["I 4d"].get("counted_from", a["rows"]["I 3d"].get("counted_from")), ("I 3d", "I 4d"))
+
+    def test_r2_codex3_chemical_label(self):   # a chemical label after the first line keeps it the first line: Cu 50 at.%
+        for n in ("Cu 2p 3/2 Cu2+", "Cu 2p3/2 Cu(II) sat", "Cu 2p 3/2 C-C/C-O"):
+            self.assertTrue(x.named_first(n, "Cu 2p"), n)
+            self.assertAlmostEqual(self.cu(self.scans({"C 1s": 50, "Cu 2p": 50}, cu=n)), 50, delta=0.5, msg=n)
+        self.assertTrue(x.named_first("Fe 2p3/2 Fe3+ sat", "Fe 2p"))
+        for n in ("Cu 2p 3/2 + 1/2", "Cu 2p3/2+1/2", "Cu 2p 3/2 & 1/2", "Cu 2p3/2/2p1/2"):
+            self.assertEqual(x.line_part(n), ("Cu 2p", x.BOTH), n)
+
+    def test_r2_agy2_combined_row(self):   # a factor file's 'Cu 2p 3/2 + 1/2' is the whole line; 'C 1s C-C/C-O' is C 1s
+        got = self.rsf_file("Cu 2p 3/2 + 1/2,6.0\nC 1s C-C/C-O,0.278\nCu 2p3/2 & 1/2,6.0\n")
+        self.assertEqual(got, {"Cu 2p": 6.0, "C 1s": 0.278})
+        want = 100 * (3.547 / 4.0) / (3.547 / 4.0 + 1)   # 2p3/2 alone: 6.0 x 3.547/5.321 = 4.0
+        self.assertAlmostEqual(self.cu(self.scans({"C 1s": 50, "Cu 2p": 50}), got), want, delta=0.5)
+        if CLI:
+            self.assertAlmostEqual(self.cli_factors("Cu 2p 3/2 + 1/2,6.0\nC 1s C-C/C-O,0.278\n"), want, delta=0.5)
+
+    def test_r2_codex6_outside_table(self):   # Au 4f7/2 and Ag 3d5/2 (no splitting known) are kept; Au 4f7/2 named so and alone counts with it
+        self.assertEqual(self.rsf_file("Au 4f7/2,4\nAg 3d5/2,3\n"), {"Au 4f7/2": 4.0, "Ag 3d5/2": 3.0})
+        self.CENTRE.update({"Au 4f": 84.0})
+        alone = {"C 1s": self.carbon(), "Au 4f": self.one("Au 4f", "Au 4f7/2 A", 84.0, 80, 88, 50 * 4.0)}
+        a = self.ask(alone, {"C 1s": 0.278, "Au 4f7/2": 4.0})
+        self.assertAlmostEqual(a["rows"]["Au 4f"]["at"], 50, delta=0.5)
+        both = {"C 1s": self.carbon(), "Au 4f": spectrum(78, 92, {"Au 4f7/2 A": (84.0, 1.5, 50 * 4.0 * self.H), "Au 4f5/2 A": (87.7, 1.5, 50 * 3.0 * self.H)}, seed=1, scale=4)}
+        self.assertIsNone(self.ask(both, {"C 1s": 0.278, "Au 4f7/2": 4.0})["rows"]["Au 4f"]["at"])   # a partner named: not measured alone, no factor
+
+    def test_r2_codex7_fraction_spaces(self):   # 'Cu 2p 3 / 2' is 'Cu 2p3/2': it never replaces the whole Cu 2p factor
+        self.assertEqual(self.rsf_file("Cu 2p 3 / 2,4\n"), {"Cu 2p3/2": 4.0})
+        self.assertEqual(x.line_name("Cu 2p 3 / 2"), "Cu 2p 3/2")
+        self.assertAlmostEqual(self.cu(self.scans({"C 1s": 50, "Cu 2p": 50}, cu="Cu 2p 3 / 2 A")), 50, delta=0.5)
+        if CLI:
+            self.assertAlmostEqual(self.cli_factors("Cu 2p 3 / 2,4\n"), 100 * (3.547 / 4.0) / (3.547 / 4.0 + 1), delta=0.5)
+
+    def test_r2_codex8_csv_rules(self):   # quotes only at the start of a field, quoted fields over lines: as Python's csv module, in both engines
+        multi = '"Cu 2p3/2",4,"note\nCu 2p,8\nend"\n'
+        self.assertEqual(self.rsf_file(multi), {"Cu 2p3/2": 4.0})
+        space = ' "Cu 2p3/2", 4.0\nC 1s,0.278\n'   # agy 4: a space before the quote: the quote is a character, no line
+        self.assertEqual(self.rsf_file(space), {"C 1s": 0.278})
+        if CLI:
+            self.assertAlmostEqual(self.cli_factors(multi), 100 * (3.547 / 4.0) / (3.547 / 4.0 + 1), delta=0.5)
+            self.assertAlmostEqual(self.cli_factors(space), 50, delta=0.5)
+
 
 class Answers(Base):
     """the two answers, what to do, and the marks at their place (librexps_assess.py, src/core/assess.cpp)"""

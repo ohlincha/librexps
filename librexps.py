@@ -1014,32 +1014,67 @@ PUBLISHED_FIRST = {"S 2p": 0.445, "K 2p": 0.977, "Ca 2p": 1.222, "Ti 2p": 1.334,
                    "Cd 3d": 3.974, "W 4f": 2.013, "Bi 4f": 5.223}
 
 
+def first_key(line):
+    """'Au 4f' -> 'Au 4f7/2', also for a line the splitting table lacks; '' for s lines (as firstKey in C++)"""
+    import re
+    return line + {"p": "3/2", "d": "5/2", "f": "7/2"}[line[-1]] if re.fullmatch(r"[A-Z][a-z]? [0-9][pdf]", line) else ""
+
+
 def first_line(line):
     """'Cu 2p' -> 'Cu 2p3/2'; '' for a line without a doublet"""
-    return line + {"p": "3/2", "d": "5/2", "f": "7/2"}[line[-1]] if line in DOUBLETS else ""
+    return first_key(line) if line in DOUBLETS else ""
 
 
 def line_name(name):
-    """the one name parser of the factor lookup: spaces simplified, 'Cu2p3/2' -> 'Cu 2p 3/2' (as lineName in C++)"""
-    return spaced(" ".join(name.split()))
+    """spaces simplified, 'Cu2p3/2' -> 'Cu 2p 3/2', '3 / 2' -> '3/2' (as lineName in C++)"""
+    import re
+    return spaced(re.sub(r"([0-9]) ?/ ?([0-9])", r"\1/\2", " ".join(name.split())))
+
+
+WHOLE, FIRST, SECOND, BOTH = "whole", "first", "second", "both"
+
+
+def line_part(name):
+    """what a name holds, the one predicate of names in data and rows of factor files (as linePart in C++): (line, part) with part
+    WHOLE (no fraction, or a label after it: 'C 1s C-C/C-O'), FIRST ('Cu 2p 3/2', 'Cu 2p3/2 Cu2+'), SECOND ('Cu 2p 1/2'), BOTH (the
+    partner's fraction named after it: 'Cu 2p 3/2 + 1/2', 'Cu 2p3/2/2p1/2'); None: not a line, or a fraction the line does not have"""
+    import re
+    n = re.sub(r"([0-9]) ?/ ?([0-9])", r"\1/\2", " ".join(name.split()))   # 'Cu 2p 3 / 2' -> 'Cu 2p 3/2'
+    m = re.match(r"([A-Z][a-z]?) ?([0-9][spdf])(.*)$", n, re.S)
+    if not m:
+        return None, None
+    rest = m.group(3)
+    if rest and not rest[0].isspace() and not rest[0] in "0123456789":   # 'Cu 2pA': not a line
+        return None, None
+    line = f"{m.group(1)} {m.group(2)}"
+    rest = rest[1:] if rest.startswith(" ") else rest
+    j = re.match(r"[0-9]+/[0-9]+", rest)
+    if not j:
+        return line, WHOLE
+    if line[-1] == "s":   # 'C 1s 1/2'
+        return line, None
+    first, second = {"p": ("3/2", "1/2"), "d": ("5/2", "3/2"), "f": ("7/2", "5/2")}[line[-1]]
+    got = j.group(0)
+    if got not in (first, second):   # 'Cu 2p 3/20'
+        return line, None
+    partner = second if got == first else first
+    if re.match(r" ?(?:[+&/,]|and)? ?(?:[0-9][spdf] ?)?" + re.escape(partner) + r"(?![0-9])", rest[len(got):]):
+        return line, BOTH
+    return line, FIRST if got == first else SECOND
 
 
 def named_first(comp, line):
-    """the component is named as the first line of this line's doublet ('Cu 2p 3/2 A', 'Cu2p3/2 A'; not 'Cu 2p 3/20', nor both
-    lines in one: 'Cu 2p 3/2 + 1/2')"""
-    f = first_line(line)
-    if not f:
-        return False
-    n, want = line_name(comp), f"{line} {f[len(line):]}"
-    if not n.startswith(want) or len(n) > len(want) and not n[len(want)].isspace():
-        return False
-    return not any(c in n[len(want):] for c in "+&/")
+    """the component is named as the first line of this line's doublet ('Cu 2p 3/2 A', 'Cu2p3/2 A', 'Cu 2p 3/2 Cu2+'; not
+    'Cu 2p 3/20', nor both lines in one: 'Cu 2p 3/2 + 1/2')"""
+    return line_part(comp) == (line, FIRST)
 
 
-def alone_lines(regions, fit):
+def alone_lines(regions, fit, table=None):
     """the lines of which only the first line was measured: every component of the line named as that line, and the scan ends
     before the second line would be. They keep the line's key and take the first line's own factor (sample_factors); an unnamed
-    single peak keeps the whole factor. The same rule completes one peak of a doublet for the overlap estimates"""
+    single peak keeps the whole factor. The same rule completes one peak of a doublet for the overlap estimates. A line the
+    splitting table lacks only with a first-line entry in table, every component named as that line"""
+    table = RSF if table is None else table
     ok, own = {}, own_scans(regions, fit)
     for r in regions:
         if r.name != base(r.name) or not r.be:
@@ -1047,9 +1082,15 @@ def alone_lines(regions, fit):
         top = max(r.be)
         for c in fit.get(r.name, []):
             line = orbital(c["name"], r.name)
-            if elsewhere(own, r.name, c) or line not in DOUBLETS:
+            if elsewhere(own, r.name, c):
                 continue
-            ok[line] = ok.get(line, True) and named_first(c["name"], line) and top < c["centre"] + doublet_at(line, c["centre"])[0]
+            if line in DOUBLETS:
+                one = named_first(c["name"], line) and top < c["centre"] + doublet_at(line, c["centre"])[0]
+            elif first_key(line) and first_key(line) in table:   # splitting unknown: named so, no partner named
+                one = named_first(c["name"], line)
+            else:
+                continue
+            ok[line] = ok.get(line, True) and one
     return {l for l, v in ok.items() if v}
 
 
@@ -1061,10 +1102,10 @@ def first_share(line):
 def first_factor(line, table):
     """the first line's own factor: the table's 'Cu 2p3/2' (a user's file), else the whole line's factor times first_share;
     None without a factor"""
-    f = first_line(line)
+    f = first_key(line)
     if f and f in table:
         return table[f]
-    if not f or line not in table:
+    if not first_line(line) or line not in table:
         return None
     return table[line] * first_share(line)
 
@@ -1079,7 +1120,7 @@ def sample_factors(regions, fit, table=None):
     """the factors of one sample: whole lines only; a line measured as its first line alone takes that line's factor"""
     table = RSF if table is None else table
     out = {l: v for l, v in table.items() if len(l.split()) == 2 and "/" not in l}
-    for l in alone_lines(regions, fit):   # a user's 'I 3d5/2' counts the line measured alone even without a whole 'I 3d' entry
+    for l in alone_lines(regions, fit, table):   # a user's 'I 3d5/2' counts the line measured alone even without a whole 'I 3d' entry
         if (f := first_factor(l, table)) and f > 0:
             out[l] = f
     return out
@@ -1087,23 +1128,22 @@ def sample_factors(regions, fit, table=None):
 
 def factor_note(line, factors, alone):
     """the note beside the at.% of a first line measured alone"""
-    return f"Only {first_line(line)} measured, counted with its own factor {factors[line]:.3f}." if line in alone and line in factors else ""
+    return f"Only {first_key(line)} measured, counted with its own factor {factors[line]:.3f}." if line in alone and line in factors else ""
 
 
 def load_rsf(path):
     """CSV 'line,rsf[,...]' (as written by --save-rsf) -> {line: rsf}. 'Cu 2p3/2' is the first line's own factor, for it measured
-    alone; the whole line's stays. A second line alone (2p1/2) is no line's factor"""
+    alone; the whole line's stays. Both lines in one ('Cu 2p 3/2 + 1/2') are the whole line; a second line alone is no line's factor"""
     import csv
     out = {}
     with open(path, newline="") as f:
         for row in csv.reader(f):
-            if len(row) >= 2 and finite(row[1]) and float(row[1]) > 0 and is_line(line_name(row[0])):
-                w = line_name(row[0]).split()
-                line = f"{w[0]} {w[1]}"
-                if len(w) < 3 or "/" not in w[2]:
+            if len(row) >= 2 and finite(row[1]) and float(row[1]) > 0:
+                line, part = line_part(row[0])
+                if part in (WHOLE, BOTH):
                     out[line] = float(row[1])
-                elif first_line(line) and w[2] == first_line(line)[len(line):]:
-                    out[first_line(line)] = float(row[1])
+                elif part == FIRST:
+                    out[first_key(line)] = float(row[1])
     return out
 
 
@@ -1167,8 +1207,9 @@ def counted_lines(regions, fit, out, labels=(), survey=(), table=None):
     100 at.% once. The one in the user's table, else the one reported best, with the smaller noise, the stronger."""
     lines = {}
     areas = line_areas(regions, fit)
+    factors = sample_factors(regions, fit)   # a line with only its first line's factor (a user's 'I 3d5/2') has one too
     for l in sorted(areas):
-        if areas[l] > 0 and l in RSF:
+        if areas[l] > 0 and l in factors:
             lines.setdefault(l.split()[0], []).append(l)
     lines = {el: v for el, v in lines.items() if len(v) > 1}
     if not lines:
@@ -1256,13 +1297,13 @@ def estimate_rsf(samples, ref="F 1s", use_t=True, used=None):
         raw = {l: areas[l] / have[l] for l in have if areas.get(l, 0) > 0 and have[l] > 0}
         r0 = ref if ref in raw else "C 1s" if "C 1s" in raw else None
         # the published scale, whatever factors are in use; a line measured as its first line alone on that line's own factor
-        alone, published = alone_lines(regions, fit), sample_factors(regions, fit, PUBLISHED_RSF)
+        alone, published = alone_lines(regions, fit, PUBLISHED_RSF), sample_factors(regions, fit, PUBLISHED_RSF)
         if r0 is None or r0 not in published:
             continue
         if used is not None:   # the reference factors taken: 'Cu 2p3/2' 3.547 for the reference measured as its first line alone
-            used[first_line(r0) if r0 in alone else r0] = published[r0]
+            used[first_key(r0) if r0 in alone else r0] = published[r0]
         for l, v in raw.items():
-            est.setdefault(first_line(l) if l in alone else l, []).append((title, v / raw[r0] * published[r0]))   # 'Cu 2p3/2': its own factor
+            est.setdefault(first_key(l) if l in alone else l, []).append((title, v / raw[r0] * published[r0]))   # 'Cu 2p3/2': its own factor
     return est
 
 

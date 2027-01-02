@@ -292,7 +292,7 @@ def overlap_ends(at, terms, only=None):
             comp[l] = at[l] * w * (1 - total[l])
             if not acquired:   # not acquired: its atoms, from the share and the signal per atom
                 comp[main] = p * at[l] * w / tq
-            elif times > 1:   # one peak of the doublet: all of Ni
+            elif times > 1 and main in at:   # one peak of the doublet: all of Ni (when Ni 2p counts, not Ni 3s)
                 comp[main] = at[main] * times
         whole = sum(comp.values())
         for l, v in comp.items():
@@ -339,7 +339,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
     measured = {o.split()[0] for r in regions for c in fit.get(r.name, []) for o in [x.orbital(c["name"], r.name)] if o[-1] in "spdf"} | {n.split()[0] for n in names}
     first = [r for r in regions if r.name == x.base(r.name)]
     areas = x.line_areas(first, fit)
-    alone_set = x.alone_lines(first, fit)   # measured as their first line alone: that line's own factor
+    alone_set = x.alone_lines(first, fit, whole_f)   # measured as their first line alone: that line's own factor
     rsf = x.sample_factors(first, fit, whole_f)
     amounts_of = {l: a / rsf[l] for l, a in areas.items() if l in rsf and a > 0}
     tot = sum(v for l, v in amounts_of.items() if x.is_counted(counted, l))
