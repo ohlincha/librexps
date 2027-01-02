@@ -15,6 +15,7 @@ const QMap<QString, Doublet> &doubletTable();
 // (2p3/2 below 639.8 eV; Thermo Fisher XPS reference pages) against 11.8 eV for its oxides (the table)
 Doublet doubletAt(const QString &orbital, double be);
 const QSet<QString> &elements();
+const QSet<QString> &periodicTable();   // every element, Z = 1 to 103
 
 struct DoubletPairs { QVector<QPair<int, int>> pairs; QVector<int> lone; };   // indices into the components
 // per orbital: named pairs (3/2+1/2, 5/2+3/2, 7/2+5/2) one to one, unnamed neighbours in BE order

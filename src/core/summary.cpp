@@ -457,9 +457,9 @@ LinePart linePart(const QString &name) {
     LinePart out;
     const QString n = name.simplified().replace(frac0, QStringLiteral("\\1/\\2"));   // tabs and repeated spaces are one; "Cu 2p 3 / 2" -> "Cu 2p 3/2"
     const auto m = head.match(n);
-    if (!m.hasMatch() || !elements().contains(m.captured(1))) return out;
+    if (!m.hasMatch() || !periodicTable().contains(m.captured(1))) return out;
     QString rest = m.captured(3);
-    if (!rest.isEmpty() && !rest[0].isSpace() && !rest[0].isDigit()) return out;   // "Cu 2pA": not a line
+    if (!rest.isEmpty() && !rest[0].isSpace() && !(rest[0] >= QLatin1Char('0') && rest[0] <= QLatin1Char('9'))) return out;   // "Cu 2pA", "K 2p３/２": not a line (ASCII digits only)
     const QString el = m.captured(1), orb = m.captured(2);
     out.line = el + QLatin1Char(' ') + orb;
     if (rest.startsWith(QLatin1Char(' '))) rest = rest.mid(1);
@@ -479,7 +479,9 @@ LinePart linePart(const QString &name) {
 QString regionLine(const QString &region) {
     const QString b = base(region);
     const LinePart p = linePart(b);
-    return p.part == LinePart::First || p.part == LinePart::Second || p.part == LinePart::Both ? p.line : b;
+    static const QRegularExpression sHalf(QStringLiteral("^[A-Z][a-z]? ?[0-9]s ?1 ?/ ?2$"));   // "C 1s 1/2", "C 1s1/2": C 1s (as 0.3.5)
+    const bool half = p.part == LinePart::Whole && sHalf.match(b.simplified()).hasMatch();
+    return half || p.part == LinePart::First || p.part == LinePart::Second || p.part == LinePart::Both ? p.line : b;
 }
 
 bool namedFirst(const QString &comp, const QString &line) {

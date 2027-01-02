@@ -969,14 +969,22 @@ double Fit::backCov(const QString &a, const QString &b) const {
     return sum / weights;
 }
 
+QVector<double> Fit::Tried::areasIn(int n) const {
+    if (peaks.isEmpty()) return areas.size() == n ? areas : QVector<double>();
+    QVector<double> out(n, 0.0);
+    for (int j = 0; j < areas.size() && j < peaks.size(); ++j) if (peaks[j] >= 0 && peaks[j] < n) out[peaks[j]] = areas[j];
+    return peaks.size() == areas.size() ? out : QVector<double>();
+}
+
 void backgroundSpread(const Region &r, Fit *f, const std::atomic_bool *stop) {
     if (!f->ok) return;
     f->byBack.clear(), f->byBackAreas.clear(), f->tried.clear();
     // docs/uncertainty.md: every background counts by exp(-BIC/2), its noise as in the covariance of the fit
-    const auto keep = [&](const Fit &g) {
+    const auto keep = [&](const Fit &g, const QVector<int> &out) {   // out: the peaks of this fit that g leaves out
         const double scale = std::max(1., f->chi2r) * std::max(1., f->corr);
         const double worse = g.points == f->points ? (g.chi2 - f->chi2) / scale + (g.nfree - f->nfree) * std::log(double(f->points)) : (g.chi2r - f->chi2r) * f->points / scale;
         Fit::Tried t{std::exp(-std::clamp(worse, -20., 200.) / 2), {}, {}};
+        for (int k = 0, j = 0; k < f->model.peaks.size() && j < g.model.peaks.size(); ++k) if (!out.contains(k)) t.peaks << k, ++j;
         for (const Peak &k : g.model.peaks) t.total[k.line] += k.p[Area].value, t.areas << k.p[Area].value;
         f->tried << t;
     };
@@ -1049,7 +1057,7 @@ void backgroundSpread(const Region &r, Fit *f, const std::atomic_bool *stop) {
             if (g.chi2 + g.nfree * count > f->chi2 + f->nfree * count + 10) continue;
             f->backShift = std::fmax(f->backShift, std::abs(g.total - f->total)), range(g.total);
             for (int k : without[i]) f->model.peaks[k].backShift = ps[k].p[Area].value;
-            keep(g);
+            keep(g, without[i]);
             continue;
         }
         if (m.back.p[Curve].fixed && m.back.p[Slope].fixed == (m.back.type != QLatin1String("linear"))) {
@@ -1063,7 +1071,7 @@ void backgroundSpread(const Region &r, Fit *f, const std::atomic_bool *stop) {
             for (int i = 0; i < g.bg.size() && same; ++i) same = std::abs(g.bg[i] - f->bg[i]) < 0.02 * f->noise[i];
             if (same) continue;
         }
-        keep(g);
+        keep(g, {});
         f->backShift = std::fmax(f->backShift, std::abs(g.total - f->total)), range(g.total);
         for (int k = 0; k < g.model.peaks.size(); ++k)
             f->model.peaks[k].backShift = std::fmax(f->model.peaks[k].backShift, std::abs(g.model.peaks[k].p[Area].value - f->model.peaks[k].p[Area].value));
@@ -1193,9 +1201,15 @@ Region toRegion(const Region &data, const Fit &f, bool doubt) {
         if (!weighted.contains(a) && !weighted.contains(b)) return f.backCov(a, b);
         const double xa = amount(a, [&](int k) { return ps[k].p[Area].value; }), xb = amount(b, [&](int k) { return ps[k].p[Area].value; });
         double sum = 0, weights = 1;
-        for (const Fit::Tried &t : f.tried) {
-            if (t.areas.size() != ps.size()) return f.backCov(a, b);
-            weights += t.weight, sum += t.weight * (amount(a, [&](int k) { return t.areas[k]; }) - xa) * (amount(b, [&](int k) { return t.areas[k]; }) - xb);
+        for (const Fit::Tried &t : f.tried) {   // each background on its own peaks: one that leaves peaks out counts what it keeps
+            const QVector<double> at = t.areasIn(int(ps.size()));
+            const auto in = [&](const QString &l, double x) {   // areas not known per peak: the line's total in the same proportion
+                if (!at.isEmpty()) return amount(l, [&](int k) { return at[k]; });
+                double whole = 0;
+                for (const Peak &k : ps) if (k.line == l) whole += k.p[Area].value;
+                return whole > 0 ? t.total.value(l) * x / whole : x;
+            };
+            weights += t.weight, sum += t.weight * (in(a, xa) - xa) * (in(b, xb) - xb);
         }
         return sum / weights;
     };

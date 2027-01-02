@@ -192,6 +192,54 @@
    null,
    null,
    "C 1s"
+  ],
+  [
+   "C 1s 1/2",
+   "C 1s",
+   "whole",
+   "C 1s"
+  ],
+  [
+   "Nd 3d",
+   "Nd 3d",
+   "whole",
+   "Nd 3d"
+  ],
+  [
+   "U 4f7/2",
+   "U 4f",
+   "first",
+   "U 4f"
+  ],
+  [
+   "Xe 3d5/2 A",
+   "Xe 3d",
+   "first",
+   "Xe 3d"
+  ],
+  [
+   "Lr 4f",
+   "Lr 4f",
+   "whole",
+   "Lr 4f"
+  ],
+  [
+   "Pm 3d",
+   "Pm 3d",
+   "whole",
+   "Pm 3d"
+  ],
+  [
+   "K 2p３/２",
+   null,
+   null,
+   "C 1s"
+  ],
+  [
+   "K 2p 3/２",
+   "K 2p",
+   "whole",
+   "K 2p"
   ]
  ],
  "regions": [
@@ -226,6 +274,26 @@
   [
    "Cu 2p 3/2 + 1/2",
    "Cu 2p"
+  ],
+  [
+   "C 1s1/2",
+   "C 1s"
+  ],
+  [
+   "C 1s 1/2",
+   "C 1s"
+  ],
+  [
+   "C 1s 1 / 2 (2)",
+   "C 1s"
+  ],
+  [
+   "C1s1/2",
+   "C 1s"
+  ],
+  [
+   "C 1s narrow",
+   "C 1s narrow"
   ]
  ]
 }

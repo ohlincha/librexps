@@ -122,7 +122,12 @@ struct Fit {
     bool totalDoubtful() const;  // that, or the peaks themselves visibly miss the data: for the amount of this line
     bool shapeOnly = false;      // rejected as a species, yet a possible shape: counts in the uncertainty of the area
     QVector<double> noise;       // 1 sigma of each point, from the fitted curve
-    struct Tried { double weight; QMap<QString, double> total; QVector<double> areas; };   // areas: of each peak
+    // areas: of each of its peaks; peaks: which peak of this fit each is (empty: the same peaks in the same order). A background that
+    // leaves peaks out is a model of its own: areasIn gives its areas on this fit's peaks, 0 for a peak it lacks; empty: not known
+    struct Tried {
+        double weight; QMap<QString, double> total; QVector<double> areas; QVector<int> peaks = {};
+        QVector<double> areasIn(int n) const;
+    };
     QVector<Tried> tried;        // the other backgrounds: how likely against this one, and the total of each line
     double backCov(const QString &a, const QString &b) const;   // covariance of two totals because of them
     double knownWeight = 1;      // weight of the known areas in the fit

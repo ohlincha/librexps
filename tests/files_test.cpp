@@ -756,6 +756,46 @@ const std::map<std::string, std::function<void()>> &tests() {
             check(!readRsf(dir.path() + "/m.csv", &m, &why) && why == QLatin1String("no line,rsf rows"), "M 2p only: no line, got " + why);
             check(!sampleFactors(Sample(), {{QStringLiteral("A 2p"), 1.0}, {QStringLiteral("C 1s"), 0.278}}).contains(QStringLiteral("A 2p")), "A 2p no factor of a sample");
         }},
+        // fourth review (codex 6 + agy 2 faults; codex 3, 4, agy 2 are of the Fit page: librexps-fittest single r4-N)
+        // codex 1, agy 1: a scan named "C 1s1/2" or "C 1s 1/2" is C 1s (as 0.3.5): components named "A", C 1s 0.278, O 1s 0.780, areas in the
+        // same proportion: C and O 50 at.% each
+        {"r4-codex1-s-region", [] {
+            const Factors f(QStringLiteral("C 1s,0.278\nO 1s,0.780\n"));
+            for (const char *n : {"C 1s1/2", "C 1s 1/2"}) {
+                check(regionLine(QLatin1String(n)) == QLatin1String("C 1s") && orbitalOf(QStringLiteral("A"), QLatin1String(n)) == QLatin1String("C 1s"), QStringLiteral("region \"%1\" is C 1s").arg(QLatin1String(n)));
+                const Assessment a = assess(load(QStringLiteral("r4-c1-%1").arg(QString::fromLatin1(n).size()), {{QLatin1String(n), 292, 280, {{QStringLiteral("A"), 284.8, 2780}}}, {QStringLiteral("O 1s"), 539, 525, {{QStringLiteral("A"), 532.0, 7800}}}}));
+                check(within(rowOf(a, "C 1s").at, 50) && within(rowOf(a, "O 1s").at, 50), QStringLiteral("\"%1\": C %2, O %3 at.%, want 50 each").arg(QLatin1String(n), num(rowOf(a, "C 1s").at), num(rowOf(a, "O 1s").at)));
+            }
+        }},
+        // codex 2: whole-line factors of every element are kept (Nd 3d, U 4f, Xe 3d), not only of the elements the checks know
+        {"r4-codex2-all-elements", [] {
+            const QMap<QString, double> m = readFactors(QStringLiteral("Nd 3d,5\nU 4f,6\nC 1s,0.278\nXe 3d5/2,4\n"));
+            check(m == QMap<QString, double>{{QStringLiteral("Nd 3d"), 5.0}, {QStringLiteral("U 4f"), 6.0}, {QStringLiteral("C 1s"), 0.278}, {QStringLiteral("Xe 3d5/2"), 4.0}}, "Nd 3d, U 4f, C 1s, Xe 3d5/2 kept: " + QStringList(m.keys()).join(QLatin1Char(',')));
+            const QMap<QString, double> s = sampleFactors(Sample(), m);
+            check(s.contains(QStringLiteral("Nd 3d")) && s.contains(QStringLiteral("U 4f")), "Nd 3d and U 4f factors of a sample");
+            check(periodicTable().size() == 103 && periodicTable().contains(QStringLiteral("Lr")) && periodicTable().contains(QStringLiteral("H")), "Z = 1 to 103");
+        }},
+        // codex 5: fitted Ni 2p 1/2 (871-880 eV) and Ni 2p 3/2 (849-861 eV) scans and F 1s, Al X-rays: F KLL (830-870 eV) in the 3/2 scan is
+        // found whatever the order of the scans
+        {"r4-codex5-scan-order", [] {
+            const Scan half{QStringLiteral("Ni 2p 1/2"), 880, 871, {{QStringLiteral("Ni 2p1/2 A"), 875.0, 13480}}}, first{QStringLiteral("Ni 2p 3/2"), 861, 849, {{QStringLiteral("Ni 2p3/2 A"), 855.0, 26960}}};
+            QStringList got[2];
+            for (int k = 0; k < 2; ++k) {
+                const Assessment a = assess(load(QStringLiteral("r4-c5-%1").arg(k), k ? QVector<Scan>{carbon(11120), first, half, other(QStringLiteral("F 1s"), 685.0, 10000)}
+                                                                                      : QVector<Scan>{carbon(11120), half, first, other(QStringLiteral("F 1s"), 685.0, 10000)}));
+                for (const Mark &m : a.marks) if (m.other == QLatin1String("F KLL")) got[k] << m.place + ":" + m.line + ":" + m.share;
+                got[k].sort();
+            }
+            check(!got[0].isEmpty(), "F KLL in Ni 2p found with the 1/2 scan first");
+            check(got[0] == got[1], QStringLiteral("the same whatever the order: %1 against %2").arg(got[0].join(QLatin1Char(';')), got[1].join(QLatin1Char(';'))));
+        }},
+        // codex 6: full-width digits are no fraction: "K 2p３/２" in a C 1s scan is not a line name, it is counted as C 1s (as in Python)
+        {"r4-codex6-ascii-digits", [] {
+            const QString n = QStringLiteral("K 2p\uFF13/\uFF12");
+            check(linePart(n).part == LinePart::None && linePart(n).line.isEmpty() && orbitalOf(n, QStringLiteral("C 1s")) == QLatin1String("C 1s"), "not a line: C 1s");
+            const Assessment a = assess(load(QStringLiteral("r4-c6"), {{QStringLiteral("C 1s"), 295, 280, {{QStringLiteral("C 1s A"), 284.8, 2780}, {n, 293.0, 9770}}}}));
+            check(rowOf(a, "K 2p").line.isEmpty(), "no K 2p row");
+        }},
     };
     return t;
 }

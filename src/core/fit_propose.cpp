@@ -1310,7 +1310,7 @@ void setAmounts(SampleFit *all, const QSet<QString> &there) {
     auto areasOf = [](const Fit &g) { QVector<double> a; for (const Peak &k : g.model.peaks) a << k.p[Area].value; return a; };
     auto measured = [&](int j, const QVector<double> &areas) {   // the amount of region j's line with these areas of its peaks, as the at.% take it
         const Fit &g = fitOf(j);
-        const QString l = base(out.data[j].name);
+        const QString l = regionLine(out.data[j].name);   // the line as Peak::line names it ("Cu 2p 3/2" is Cu 2p)
         double a = 0;
         for (int k = 0; k < g.model.peaks.size() && k < areas.size(); ++k) if (g.model.peaks[k].line == l) a += areas[k] * g.model.peaks[k].perArea / per(g.model.peaks[k]);
         return a;
@@ -1417,7 +1417,8 @@ void setAmounts(SampleFit *all, const QSet<QString> &there) {
             if (single.contains(line) && f.low <= f.high) {   // a first line measured alone: the amounts as above, each peak by its factor (per)
                 const double m0 = measured(i, areasOf(f));
                 double lo = m0, hi = m0;
-                for (const Fit::Tried &t : f.tried) if (t.areas.size() == f.model.peaks.size()) lo = std::fmin(lo, measured(i, t.areas)), hi = std::fmax(hi, measured(i, t.areas));
+                for (const Fit::Tried &t : f.tried)   // each background on its own peaks: one that leaves peaks out counts what it keeps
+                    if (const QVector<double> a = t.areasIn(int(f.model.peaks.size())); !a.isEmpty()) lo = std::fmin(lo, measured(i, a)), hi = std::fmax(hi, measured(i, a));
                 auto by = [&](double m) { const double q = f.at / 100 * m / m0; return 100 * q / (1 - f.at / 100 + q); };
                 if (m0 > 0) f.atLow = by(lo), f.atHigh = by(hi);
             }
@@ -1427,7 +1428,7 @@ void setAmounts(SampleFit *all, const QSet<QString> &there) {
             for (const QString &b : types) {
                 const auto by = [&](int j) {
                     const Fit &g = fitOf(j);
-                    if (single.contains(base(out.data[j].name)) && g.byBackAreas.value(b).size() == g.model.peaks.size() && measured(j, areasOf(g)) > 0)
+                    if (single.contains(regionLine(out.data[j].name)) && g.byBackAreas.value(b).size() == g.model.peaks.size() && measured(j, areasOf(g)) > 0)
                         return measured(j, g.byBackAreas[b]) / measured(j, areasOf(g));   // a first line measured alone: each peak by its factor
                     return g.byBack.value(b, g.total) / g.total;
                 };

@@ -73,6 +73,10 @@ add_test(NAME single-r3-codex4-estimate-key COMMAND librexps-filestest single r3
 add_test(NAME single-r3-codex5-region-name COMMAND librexps-filestest single r3-codex5-region-name)
 add_test(NAME single-r3-codex8-s-fraction COMMAND librexps-filestest single r3-codex8-s-fraction)
 add_test(NAME single-r3-agy3-elements-only COMMAND librexps-filestest single r3-agy3-elements-only)
+add_test(NAME single-r4-codex1-s-region COMMAND librexps-filestest single r4-codex1-s-region)
+add_test(NAME single-r4-codex2-all-elements COMMAND librexps-filestest single r4-codex2-all-elements)
+add_test(NAME single-r4-codex5-scan-order COMMAND librexps-filestest single r4-codex5-scan-order)
+add_test(NAME single-r4-codex6-ascii-digits COMMAND librexps-filestest single r4-codex6-ascii-digits)
 add_executable(librexps-sigmatest tests/sigma_test.cpp)   # the uncertainty of the at.%
 target_link_libraries(librexps-sigmatest PRIVATE xps_core)
 add_test(NAME uncertainty COMMAND librexps-sigmatest)
@@ -121,6 +125,9 @@ add_test(NAME single-r2-codex4-user-first-factor COMMAND librexps-fittest single
 add_test(NAME single-r2-codex5-fit-conversion COMMAND librexps-fittest single r2-codex5-fit-conversion)
 add_test(NAME single-r3-codex6-quantify-noise COMMAND librexps-fittest single r3-codex6-quantify-noise)
 add_test(NAME single-r3-codex7-background-range COMMAND librexps-fittest single r3-codex7-background-range)
+add_test(NAME single-r4-codex3-background-range COMMAND librexps-fittest single r4-codex3-background-range)
+add_test(NAME single-r4-codex4-background-cov COMMAND librexps-fittest single r4-codex4-background-cov)
+add_test(NAME single-r4-agy2-same-background COMMAND librexps-fittest single r4-agy2-same-background)
 add_test(NAME fitting-study COMMAND librexps-fittest study)   # many minutes: only with LIBREXPS_FIT_STUDY=1
 set_tests_properties(fitting-study PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200)
 if(DEFINED ENV{pythonLocation})   # CI: the interpreter actions/setup-python installed (with openpyxl)

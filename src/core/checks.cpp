@@ -39,6 +39,19 @@ const QSet<QString> &elements() {
     return kElements;
 }
 
+const QSet<QString> &periodicTable() {   // Z = 1 to 103, the same list as PERIODIC in librexps.py: which names are lines (linePart)
+    static const QSet<QString> kAll = [] {
+        QSet<QString> s;
+        for (const QString &e : QStringLiteral("H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se "
+                                               "Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb "
+                                               "Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm "
+                                               "Bk Cf Es Fm Md No Lr").split(QLatin1Char(' ')))
+            s.insert(e);
+        return s;
+    }();
+    return kAll;
+}
+
 namespace {
 
 void add(QVector<Finding> &out, Finding::Level l, const QString &where, const QString &what, const QString &todo, const QString &means = QString(), const QString &topic = QString()) {

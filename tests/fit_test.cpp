@@ -3350,6 +3350,63 @@ const std::map<std::string, std::function<void()>> &singleLine() {
             std::printf("  Cu 2p %.3f at.%%, over the backgrounds %.3f-%.3f (want %.3f-%.3f)\n", cu.at, cu.atLow, cu.atHigh, cu.at, want);
             check(std::abs(cu.atLow - cu.at) < 1e-9 && std::abs(cu.atHigh - want) < 1e-9 && want > 1.03 * cu.at, "the range follows the first-line total", cu.atHigh - want);
         }},
+        // fourth review, codex 3: the same model; an accepted simpler background keeps only the doublet, at area 210 (its peaks: the first of
+        // this fit). Its first-line amount is 210 / 1.5 = 140 against 200: the range reaches down to it, it is not skipped
+        {"r4-codex3-background-range", [] {
+            SampleFit f = mixedCu();
+            const int i = regionOf(f, "Cu 2p");
+            if (i < 0 || !f.fits[i].fit.ok || f.fits[i].fit.model.peaks.size() != 2) { check(false, "Cu 2p fitted with two peaks", i); return; }
+            for (Proposal &p : f.fits) p.fit.byBack.clear(), p.fit.byBackAreas.clear(), p.fit.tried.clear(), p.fit.low = p.fit.high = NAN;
+            Fit &cu = f.fits[i].fit;
+            auto &ps = cu.model.peaks;
+            ps[0].p[Area].value = 150, ps[1].p[Area].value = 100;
+            for (Peak &k : ps) k.areaT = k.p[Area].value * k.perArea;
+            cu.total = cu.high = 250, cu.low = 210;
+            cu.tried = {Fit::Tried{1.0, {{QStringLiteral("Cu 2p"), 210.0}}, {210.0}, {0}}};
+            amountsAgain(&f);
+            const double at = cu.at / 100, m0 = 150 * ps[0].perArea / 1.5 + 100 * ps[1].perArea, m1 = 210 * ps[0].perArea / 1.5;
+            const double q = at * m1 / m0, want = 100 * q / (1 - at + q);
+            std::printf("  Cu 2p %.3f at.%%, over the backgrounds %.3f-%.3f (want %.3f-%.3f)\n", cu.at, cu.atLow, cu.atHigh, want, cu.at);
+            check(std::abs(cu.atLow - want) < 1e-9 && std::abs(cu.atHigh - cu.at) < 1e-9 && want < 0.8 * cu.at, "the range reaches the simpler model's first-line amount", cu.atLow - want);
+        }},
+        // codex 4: Quantify's background covariance of the same: one accepted reduced model (weight 1, doublet 210) gives (140 - 200)^2 / 2
+        // = 1800, not (210 - 250)^2 / 2 = 800; with a second background of the whole model (120, 130: 210) (3600 + 100) / 3
+        {"r4-codex4-background-cov", [] {
+            SampleFit f = mixedCu();
+            const int i = regionOf(f, "Cu 2p");
+            if (i < 0 || !f.fits[i].fit.ok || f.fits[i].fit.model.peaks.size() != 2) { check(false, "Cu 2p fitted with two peaks", i); return; }
+            Fit &cu = f.fits[i].fit;
+            cu.model.peaks[0].p[Area].value = 150, cu.model.peaks[1].p[Area].value = 100;
+            cu.areaCov = {{0, 0}, {0, 0}}, cu.noiseCov.clear();
+            const Fit::Tried reduced{1.0, {{QStringLiteral("Cu 2p"), 210.0}}, {210.0}, {0}}, whole{1.0, {{QStringLiteral("Cu 2p"), 250.0}}, {120.0, 130.0}};
+            for (const auto &[tried, want] : {std::pair(QVector<Fit::Tried>{reduced}, 1800.0), std::pair(QVector<Fit::Tried>{reduced, whole}, 3700.0 / 3)}) {
+                cu.tried = tried;
+                const Region r = toRegion(f.data[i], cu);
+                const int a = int(r.errors.lines.indexOf(QStringLiteral("Cu 2p")));
+                const double v = a >= 0 ? r.errors.shape[a][a] * 200 * 200 : NAN;
+                std::printf("  %d backgrounds: variance of the first-line amount %.2f (want %.2f)\n", int(tried.size()), v, want);
+                check(std::abs(v - want) < 1e-6 * want, "the background variance of the first-line amounts", v - want);
+            }
+        }},
+        // agy 2: the same background under all lines on the first-line amounts (byBackAreas): Cu (150, 100) -> (120, 130), its first-line
+        // amount 200 -> 210, its raw total unchanged. C and Cu move by it. The line of the scan is read as Peak::line names it (regionLine)
+        {"r4-agy2-same-background", [] {
+            SampleFit f = mixedCu();
+            const int i = regionOf(f, "Cu 2p"), c = regionOf(f, "C 1s");
+            if (i < 0 || c < 0 || !f.fits[i].fit.ok || f.fits[i].fit.model.peaks.size() != 2) { check(false, "Cu 2p fitted with two peaks", i); return; }
+            for (Proposal &p : f.fits) p.fit.byBack.clear(), p.fit.byBackAreas.clear(), p.fit.tried.clear(), p.fit.low = p.fit.high = NAN;
+            Fit &cu = f.fits[i].fit;
+            auto &ps = cu.model.peaks;
+            ps[0].p[Area].value = 150, ps[1].p[Area].value = 100;
+            for (Peak &k : ps) k.areaT = k.p[Area].value * k.perArea;
+            cu.total = 250, cu.byBack[QStringLiteral("linear")] = 250, cu.byBackAreas[QStringLiteral("linear")] = {120, 130};
+            amountsAgain(&f);
+            const Fit &cf = f.fits[c].fit;
+            const double ratio = (120 * ps[0].perArea / 1.5 + 130 * ps[1].perArea) / (150 * ps[0].perArea / 1.5 + 100 * ps[1].perArea);
+            const double all = 1 + cu.at / 100 * (ratio - 1), cLow = cf.at / all, cuHigh = cu.at * ratio / all;
+            std::printf("  C %.3f (low %.3f, want %.3f), Cu %.3f (high %.3f, want %.3f)\n", cf.at, cf.atLow, cLow, cu.at, cu.atHigh, cuHigh);
+            check(std::abs(cf.atLow - cLow) < 1e-9 && std::abs(cu.atHigh - cuHigh) < 1e-9 && ratio > 1.03, "both follow the first-line amount", cf.atLow - cLow);
+        }},
     };
     return t;
 }
@@ -3390,7 +3447,7 @@ int main(int argc, char **argv) {
         if (std::string(argv[1]) == "single") {
             const auto &t = singleLine();
             const std::string id = argc > 2 ? argv[2] : "";
-            if (!t.count(id)) { std::printf("single: a1-4-mn-metal-proposal a2-4-fit-page a2-5-uncertainty sf-1-fit-doublet sf-4-overlap-constraint sf-5-survey r2-agy1-evidence r2-agy3-mixed-uncertainty r2-codex4-user-first-factor r2-codex5-fit-conversion r3-codex6-quantify-noise r3-codex7-background-range\n"); return 2; }
+            if (!t.count(id)) { std::printf("single: a1-4-mn-metal-proposal a2-4-fit-page a2-5-uncertainty sf-1-fit-doublet sf-4-overlap-constraint sf-5-survey r2-agy1-evidence r2-agy3-mixed-uncertainty r2-codex4-user-first-factor r2-codex5-fit-conversion r3-codex6-quantify-noise r3-codex7-background-range r4-codex3-background-range r4-codex4-background-cov r4-agy2-same-background\n"); return 2; }
             t.at(id)();
             std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
             return failures ? 1 : 0;
