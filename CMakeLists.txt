@@ -37,6 +37,18 @@ target_link_libraries(librexps-filestest PRIVATE xps_core)
 add_test(NAME files-encoding COMMAND librexps-filestest encoding)
 add_test(NAME files-step COMMAND librexps-filestest step)
 add_test(NAME files-rounding COMMAND librexps-filestest rounding)
+# a doublet's first line measured alone (Cu 2p3/2): its own factor in every at.%; one test per known fault
+add_test(NAME single-a1-1-species-share COMMAND librexps-filestest single a1-1-species-share)
+add_test(NAME single-a1-2-whole-factor-file COMMAND librexps-filestest single a1-2-whole-factor-file)
+add_test(NAME single-a1-3-table-comparison COMMAND librexps-filestest single a1-3-table-comparison)
+add_test(NAME single-a1-5-mn-metal-pairs COMMAND librexps-filestest single a1-5-mn-metal-pairs)
+add_test(NAME single-a1-6-compact-name COMMAND librexps-filestest single a1-6-compact-name)
+add_test(NAME single-a2-1-user-whole-factor COMMAND librexps-filestest single a2-1-user-whole-factor)
+add_test(NAME single-a2-2-edge-verdict COMMAND librexps-filestest single a2-2-edge-verdict)
+add_test(NAME single-a2-6-two-lines COMMAND librexps-filestest single a2-6-two-lines)
+add_test(NAME single-a2-7-species-present COMMAND librexps-filestest single a2-7-species-present)
+add_test(NAME single-a2-8-factor-reference COMMAND librexps-filestest single a2-8-factor-reference)
+add_test(NAME single-pre-user-single-factor COMMAND librexps-filestest single pre-user-single-factor)
 add_executable(librexps-sigmatest tests/sigma_test.cpp)   # the uncertainty of the at.%
 target_link_libraries(librexps-sigmatest PRIVATE xps_core)
 add_test(NAME uncertainty COMMAND librexps-sigmatest)
@@ -73,6 +85,9 @@ add_test(NAME fitting-sodium COMMAND librexps-fittest sodium)   # Na KLL beside 
 add_test(NAME fitting-elements COMMAND librexps-fittest elements)   # K 2p, Ru 3d, Ba 3d, Sb 3d, Cu 3p, Ru 3p where the scan's own line is; weak lines
 add_test(NAME fitting-elsewhere COMMAND librexps-fittest elsewhere)   # the same in fits made with other programs
 add_test(NAME fitting-lines COMMAND librexps-fittest lines)   # what the other lines of a sample say
+add_test(NAME single-a1-4-mn-metal-proposal COMMAND librexps-fittest single a1-4-mn-metal-proposal)
+add_test(NAME single-a2-4-fit-page COMMAND librexps-fittest single a2-4-fit-page)
+add_test(NAME single-a2-5-uncertainty COMMAND librexps-fittest single a2-5-uncertainty)
 add_test(NAME fitting-study COMMAND librexps-fittest study)   # many minutes: only with LIBREXPS_FIT_STUDY=1
 set_tests_properties(fitting-study PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200)
 if(DEFINED ENV{pythonLocation})   # CI: the interpreter actions/setup-python installed (with openpyxl)

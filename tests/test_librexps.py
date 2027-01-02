@@ -1177,6 +1177,118 @@ def corner(a, line, k):
     return {l: v[1 - k] if l == line else v[k] for l, v in a["corrected"].items()}
 
 
+class SingleLine(Base):
+    """A doublet's first line measured alone (Cu 2p3/2, the scan ends before 2p1/2): counted with its own factor (Kratos Table 1:
+    Cu 2p 5.321 whole, 2p3/2 3.547) in every at.%, under the key "Cu 2p". One test per known fault: a1_N and a2_N of the two earlier
+    attempts, pre of 0.3.5. Heights: at.% x factor, the same width: the areas give these at.% with the right factors."""
+    CENTRE = {"C 1s": 284.8, "O 1s": 531.0, "F 1s": 685.0, "Cu 2p": 933.0, "Cu 3p": 76.0}
+    FACTORS = {"C 1s": 0.278}   # the same as in use: changes nothing
+    H = 400.0
+    ask = TwoLines.ask
+
+    def scans(self, at, cu="Cu 2p 3/2 A", lo=927.0, both=False, cu3p=1.0):
+        """at: {line: at.%}; Cu 2p3/2 alone from lo to 939 eV, or both lines (927-959 eV)"""
+        out = {}
+        for k, (l, v) in enumerate(at.items()):
+            c = self.CENTRE[l]
+            if l == "Cu 2p" and both:
+                out[l] = spectrum(927, 959, {"Cu 2p 3/2 A": (c, 1.5, v * 3.547 * self.H), "Cu 2p 1/2 A": (c + 19.8, 1.5, v * 1.774 * self.H)}, seed=k, scale=4)
+            elif l == "Cu 2p":
+                out[l] = spectrum(lo, 939, {cu: (c, 1.5, v * 3.547 * self.H)}, seed=k, scale=4)
+            else:
+                f = 0.8 * cu3p if l == "Cu 3p" else x.RSF[l]
+                out[l] = spectrum(c - 6, c + 6, {f"{l} A": (c, 1.5, v * f * self.H)}, seed=k, scale=4)
+        return out
+
+    def cu(self, regions, factors=None, **k):
+        a = self.ask(regions, factors or self.FACTORS, **k)
+        return a["rows"]["Cu 2p"]["at"]
+
+    def fit_table(self, regions):
+        """the table made from the fit areas when there is no table of the user's (species and stoichiometry)"""
+        seen, real = [], x.species_checks
+        def spy(name, s, *a, **k):
+            if name == "fit areas":
+                seen.append(s)
+            return real(name, s, *a, **k)
+        x.species_checks = spy
+        try:
+            self.ask(regions, self.FACTORS)
+        finally:
+            x.species_checks = real
+        return seen[-1]["lines"] if seen else {}
+
+    def test_single_a1_1_species_share(self):   # the Cu species: 50 %, as the line
+        for both in (False, True):
+            rows = self.fit_table(self.scans({"C 1s": 50, "Cu 2p": 50}, both=both))
+            self.assertEqual(len(rows.get("Cu 2p", [])), 1, both)
+            self.assertAlmostEqual(rows["Cu 2p"][0][1], 50, delta=0.5, msg=f"both lines: {both}")
+
+    def test_single_a1_2_whole_factor_file(self):   # Cu 2p 10.642 (twice 5.321): Cu 33.3 at.%, one line (its factor 7.094) or both
+        f = {"Cu 2p": 10.642}
+        self.assertAlmostEqual(self.cu(self.scans({"C 1s": 50, "Cu 2p": 50}, both=True), f), 100 / 3, delta=0.5)
+        self.assertAlmostEqual(self.cu(self.scans({"C 1s": 50, "Cu 2p": 50}), f), 100 / 3, delta=0.5)
+
+    def test_single_a1_3_table_comparison(self):   # calculated Cu 20 / C 80
+        r = self.scans({"C 1s": 80, "Cu 2p": 20})
+        self.assertAlmostEqual(self.cu(r, table={"C 1s": 80, "Cu 2p": 20}), 20, delta=0.5)
+        self.assertNotIn("quantification:", self.found)   # the table is right
+        self.cu(r, table={"C 1s": 85.714, "Cu 2p": 14.286})   # the whole-doublet factor on the 2p3/2 area
+        self.assertIn("quantification:", self.found)
+        self.cu(r, table={"C 1s": 72.727, "Cu 2p": 27.273})   # Cu 1.5 times too high against C
+        self.assertIn("quantification:", self.found)
+
+    def test_single_a1_5_mn_metal_pairs(self):   # kept as a regression test: two Mn metal doublets, 11.2 eV each, paired as fitted
+        two = [{"name": "Mn 2p3/2 A", "centre": 638.8, "area": 2}, {"name": "Mn 2p1/2 A", "centre": 650.0, "area": 1},
+               {"name": "Mn 2p3/2 B", "centre": 639.4, "area": 2}, {"name": "Mn 2p1/2 B", "centre": 650.6, "area": 1}]
+        pairs, lone = x.doublets(two, "Mn 2p")["Mn 2p"]
+        self.assertEqual(sorted((a["name"], b["name"]) for a, b in pairs), [("Mn 2p3/2 A", "Mn 2p1/2 A"), ("Mn 2p3/2 B", "Mn 2p1/2 B")])
+
+    def test_single_a1_6_compact_name(self):   # Cu2p3/2 is the first line; Cu 2p 3/20 is not: the whole factor, 40 at.%
+        self.assertAlmostEqual(self.cu(self.scans({"C 1s": 50, "Cu 2p": 50}, cu="Cu2p3/2 A")), 50, delta=0.5)
+        self.assertAlmostEqual(self.cu(self.scans({"C 1s": 50, "Cu 2p": 50}, cu="Cu 2p 3/20 A")), 100 * 3.547 / (3.547 + 5.321), delta=0.5)
+
+    def test_single_a2_1_user_whole_factor(self):   # Cu 2p 6.0 alone in the file: 2p3/2 alone takes 6.0 x 3.547/5.321 = 4.0; both lines 6.0
+        want = 100 * (3.547 / 4.0) / (3.547 / 4.0 + 1)   # 46.99
+        self.assertAlmostEqual(self.cu(self.scans({"C 1s": 50, "Cu 2p": 50}), {"Cu 2p": 6.0}), want, delta=0.5)
+        self.assertAlmostEqual(self.cu(self.scans({"C 1s": 50, "Cu 2p": 50}, both=True), {"Cu 2p": 6.0}), want, delta=0.5)
+
+    def test_single_a2_2_edge_verdict(self):   # the peak at the lower edge of the scan: no reportable Cu amount under any key
+        a = self.ask(self.scans({"C 1s": 50, "Cu 2p": 50}, lo=932.9), self.FACTORS)
+        cu = [r for r in a["totals"] if r["line"].startswith("Cu")]
+        self.assertTrue(any(r["level"] == "no" for r in cu), cu)
+        self.assertFalse(any(r["at"] is not None and r["level"] != "no" for r in cu), cu)
+
+    def test_single_a2_6_two_lines(self):   # Cu 2p3/2 alone and Cu 3p (0.8): Cu 2p counts, 20 at.%, and they agree; twice as much Cu 3p is said
+        f = {"Cu 3p": 0.8}
+        a = self.ask(self.scans({"C 1s": 60, "F 1s": 20, "Cu 2p": 20, "Cu 3p": 20}), f)
+        self.assertEqual(a["rows"]["Cu 3p"]["counted_from"], "Cu 2p")
+        self.assertAlmostEqual(a["rows"]["Cu 2p"]["at"], 20, delta=0.5)
+        self.assertIn("The two lines agree.", a["rows"]["Cu 3p"]["text"])
+        a = self.ask(self.scans({"C 1s": 60, "F 1s": 20, "Cu 2p": 20, "Cu 3p": 20}, cu3p=2.0), f)
+        self.assertIn("more than the uncertainties allow", a["rows"]["Cu 2p"]["text"])
+
+    def test_single_a2_7_species_present(self):   # the Cu species are in the table from the fit areas at all
+        rows = self.fit_table(self.scans({"C 1s": 50, "Cu 2p": 50}))
+        self.assertTrue(rows.get("Cu 2p") and rows["Cu 2p"][0][1] is not None, rows)
+
+    def test_single_a2_8_factor_reference(self):   # --ref "Cu 2p" on 2p3/2 alone + O 1s (50/50): kept, on its own factor; O 1s 0.780
+        files, keep = [self.path("s.xlsx"), self.path("table.xlsx")], []
+        write_xlsx(files[0], self.scans({"O 1s": 50, "Cu 2p": 50}))
+        write_summary(files[1], {"s": {"lines": [("O 1s", 531.0, 50.0, ""), ("Cu 2p", 933.0, 50.0, "")]}})
+        x.run(files, keep)
+        est = x.estimate_rsf([k for k in keep if k[3]], "Cu 2p")
+        self.assertIn("O 1s", est)
+        self.assertAlmostEqual(est["O 1s"][0][1], 0.780, delta=0.008)
+
+    def test_single_pre_user_single_factor(self):   # "Cu 2p3/2,4.0" is the first line's own factor, not the whole Cu 2p one
+        with open(self.path("f.csv"), "w") as f:
+            f.write("Cu 2p3/2,4.0\n")
+        self.assertNotEqual(x.load_rsf(self.path("f.csv")).get("Cu 2p"), 4.0)
+        self.assertAlmostEqual(self.cu(self.scans({"C 1s": 50, "Cu 2p": 50}, both=True), {"Cu 2p3/2": 4.0}), 50, delta=0.5)
+        self.assertAlmostEqual(self.cu(self.scans({"C 1s": 50, "Cu 2p": 50}), {"Cu 2p3/2": 4.0}), 100 * (3.547 / 4.0) / (3.547 / 4.0 + 1), delta=0.5)
+
+
 class Answers(Base):
     """the two answers, what to do, and the marks at their place (librexps_assess.py, src/core/assess.cpp)"""
     # C 1s, O 1s, F 1s for the survey: heights that go with the regions below
@@ -1561,6 +1673,14 @@ class Answers(Base):
         more = {"Cu 2p": spectrum(925, 965, cu), "Al 2p": spectrum(70, 86, {**al, **cu3p}, al)}
         self.assertTrue(self.ask({**self.mixed(), **more}, survey(self.PLAIN))["corrected"])
         self.assertFalse(self.ask({**self.mixed(f=True), **more}, survey(self.COMMON), name="f.xlsx")["corrected"])
+
+    def test_single_a2_3_ni_open(self):   # Ni 2p3/2 alone (845-865 eV, 2p1/2 not measured) with F: F KLL may be in it, no corrected composition
+        al, cu3p = {"Al 2p A": (74.4, 1.6, 2000)}, {"c": (76.2, 2.6, 700)}
+        cu = {"Cu 2p 3/2 A": (932.7, 2.0, 6000), "Cu 2p 1/2 A": (952.5, 2.0, 3000)}
+        more = {"Cu 2p": spectrum(925, 965, cu), "Al 2p": spectrum(70, 86, {**al, **cu3p}, al)}
+        ni = {"Ni 2p": spectrum(845, 865, {"Ni 2p 3/2 A": (854.9, 3.0, 3000), "Ni 2p 3/2 sat": (861.2, 4.5, 1200)})}
+        self.assertTrue(self.ask({**self.mixed(ni=0), **ni, **more}, survey(self.PLAIN))["corrected"])
+        self.assertFalse(self.ask({**self.mixed(ni=0, f=True), **ni, **more}, survey(self.COMMON), name="f.xlsx")["corrected"])
 
     def test_auger_line_in_another_scan_says_nothing_about_ni2p(self):
         far = {"F KLL": spectrum(590, 620, {"F KLL": (600.0, 6.0, 900)})}

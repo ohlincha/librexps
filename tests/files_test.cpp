@@ -1,8 +1,16 @@
 // Reading the measurement files: synthetic C 1s of graphite (one peak at 284.5 eV), written in the layouts the readers take.
 // librexps-filestest encoding   a text export with a byte-order mark (UTF-8, UTF-16) or old Mac line ends reads as the plain one
 // librexps-filestest step       a point missing near the start of a scan does not change the energy step (areas, charge correction)
+// librexps-filestest single ID  a doublet's first line measured alone (Cu 2p3/2): its own factor in every at.% (one ID per known fault)
 #include "core/fit.h"
 #include "core/load.h"
+#include "core/assess.h"
+#include "core/checks.h"
+#include "core/species.h"
+#include "core/summary.h"
+#include <algorithm>
+#include <tuple>
+#include <vector>
 
 #include <QCoreApplication>
 #include <QDir>
@@ -336,9 +344,201 @@ static void rounding() {
     check(o == want, QStringLiteral("fit file without energy_step: step %1 as in 0.3.4 (%2)").arg(o, 0, 'g', 17).arg(want, 0, 'g', 17));
 }
 
+// A doublet's first line measured alone: a single peak "Cu 2p 3/2 A" in a scan that ends before 2p1/2. It is counted with its own
+// factor (Kratos Table 1: Cu 2p 5.321 whole, 2p3/2 3.547) in every at.%, under the key "Cu 2p". Areas: Cu 35470 = 3.547 x 10000,
+// C 1s 2780 = 0.278 x 10000, so Cu is 50 at.%. Both lines: 35470 + 17740 = 5.321 x 10000, also 50 at.%. IDs: the faults of the two
+// earlier attempts (a1-N, a2-N) and the one in 0.3.5 (pre).
+namespace single_line {
+using Peaks = QVector<std::tuple<QString, double, double>>;   // name, centre (eV), area (cps eV)
+struct Scan { QString name; double hi, lo; Peaks peaks; };
+Scan carbon(double area = 2780) { return {QStringLiteral("C 1s"), 292, 280, {{QStringLiteral("C 1s A"), 284.8, area}}}; }
+Scan alone(const QString &peak = QStringLiteral("Cu 2p 3/2 A"), double lo = 925, double area = 35470) { return {QStringLiteral("Cu 2p"), 945, lo, {{peak, 933.0, area}}}; }
+Scan both() { return {QStringLiteral("Cu 2p"), 962, 925, {{QStringLiteral("Cu 2p 3/2 A"), 933.0, 35470}, {QStringLiteral("Cu 2p 1/2 A"), 952.8, 17740}}}; }
+Scan other(const QString &line, double centre, double area) { return {line, centre + 7, centre - 7, {{line + QStringLiteral(" A"), centre, area}}}; }
+
+// text exports, one per scan: Gaussian components (FWHM 1.2 eV) net of 1000 cps, 0.1 eV steps, transmission 0.5; checked as on opening
+Sample load(const QString &name, const QVector<Scan> &scans) {
+    static QTemporaryDir dir;
+    QStringList paths;
+    for (const Scan &sc : scans) {
+        QString x = QStringLiteral("Dataset %1:1(test)\r\nDwell Time (s)\t0.1\r\nNumber of sweeps\t10\r\n"
+                                   "Kinetic Energy(eV)\tBinding Energy(eV)\tIntensity(cps)\tTransmission Value\tBackground(cps)").arg(sc.name);
+        for (const auto &p : sc.peaks) x += QLatin1Char('\t') + std::get<0>(p) + QStringLiteral("(cps)");
+        x += QStringLiteral("\tEnvelope(cps)\r\n");
+        const double w = 1.2 / 2.3548;
+        const int n = int(std::lround((sc.hi - sc.lo) / 0.1));
+        for (int i = 0; i <= n; ++i) {
+            const double e = sc.hi - 0.1 * i;
+            double sum = 0;
+            QStringList c;
+            for (const auto &p : sc.peaks) {   // a Gaussian of area A: height A / (w sqrt(2 pi))
+                const double v = std::get<2>(p) / (w * std::sqrt(2 * M_PI)) * std::exp(-0.5 * std::pow((e - std::get<1>(p)) / w, 2));
+                sum += v, c << QString::number(v, 'f', 4);
+            }
+            x += QStringLiteral("%1\t%2\t%3\t0.5\t1000\t%4\t%5\r\n").arg(1486.6 - e, 0, 'f', 2).arg(e, 0, 'f', 2).arg(1000 + sum, 0, 'f', 4).arg(c.join(QLatin1Char('\t'))).arg(sum, 0, 'f', 4);
+        }
+        paths << dir.path() + QStringLiteral("/%1_%2.txt").arg(name, sc.name);
+        write(paths.last(), x.toUtf8());
+    }
+    QStringList errors;
+    QVector<Sample> got = loadSamples(paths, &errors);
+    if (got.size() != 1) { check(false, name + QStringLiteral(": not read as one sample (") + errors.join(QStringLiteral("; ")) + ")"); return Sample(); }
+    checkSample(&got[0]);
+    return got[0];
+}
+TotalRow rowOf(const Assessment &a, const QString &line) {
+    for (const TotalRow &r : a.totals) if (r.line == line) return r;
+    return TotalRow();
+}
+double atOf(const Sample &s, const QString &line) { return rowOf(assess(s), line).at; }
+bool within(double got, double want, double tol = 0.5) { return std::isfinite(got) && std::abs(got - want) <= tol; }
+QString num(double v) { return QString::number(v, 'f', 2); }
+// the user's file of factors (readRsf, loadRsf), in use until the end of the block
+struct Factors {
+    QMap<QString, double> was = rsf();
+    QTemporaryDir dir;
+    explicit Factors(const QString &csv) {
+        QString why;
+        write(dir.path() + "/own.csv", csv.toUtf8());
+        check(loadRsf(dir.path() + "/own.csv", &why), QStringLiteral("factor file read ") + why);
+    }
+    ~Factors() { rsf() = was; }
+};
+bool quantWarning(const Sample &s, double cu, double c) {   // compareQuant against a table with these at.%
+    TableEntry t;
+    t.lines[QStringLiteral("Cu 2p")] << TableRow{933.0, cu, QString()};
+    t.lines[QStringLiteral("C 1s")] << TableRow{284.8, c, QString()};
+    QVector<Finding> out;
+    compareQuant(QStringLiteral("table"), t, s, out);
+    return std::any_of(out.cbegin(), out.cend(), [](const Finding &f) { return f.topic == QLatin1String("quant"); });
+}
+
+const std::map<std::string, std::function<void()>> &tests() {
+    static const std::map<std::string, std::function<void()>> t{
+        // attempt 1, fault 1: a species' share uses the same factor as the line (component table and table from the areas)
+        {"a1-1-species-share", [] {
+            for (const bool pair : {false, true}) {
+                const Sample s = load(pair ? "a1-1-both" : "a1-1-alone", {carbon(), pair ? both() : alone()});
+                double comp = NAN;
+                for (const Assigned &a : assignSample(s)) if (a.name == QLatin1String("Cu 2p 3/2 A")) comp = a.at;
+                const TableEntry e = tableFromAreas(s);
+                const double row = e.lines.value(QStringLiteral("Cu 2p")).isEmpty() ? NAN : e.lines.value(QStringLiteral("Cu 2p")).first().at;
+                check(within(comp, 50) && within(row, 50), QStringLiteral("%1: species Cu 50 %: component %2, table from the areas %3").arg(QLatin1String(pair ? "both lines" : "2p3/2 alone"), num(comp), num(row)));
+            }
+        }},
+        // attempt 1, fault 2: the user's whole-doublet factor (Cu 2p 10.642, twice 5.321) halves the Cu amount whether one line or both were measured
+        {"a1-2-whole-factor-file", [] {
+            const Factors f(QStringLiteral("Cu 2p,10.642\n"));
+            const double b = atOf(load("a1-2-both", {carbon(), both()}), "Cu 2p"), a = atOf(load("a1-2-alone", {carbon(), alone()}), "Cu 2p");
+            check(within(b, 100.0 / 3), "both lines with Cu 2p 10.642: Cu 33.33 at.%, got " + num(b));
+            check(within(a, 100.0 / 3), "2p3/2 alone with Cu 2p 10.642 (its own factor 10.642 x 3.547/5.321 = 7.094): Cu 33.33 at.%, got " + num(a));
+        }},
+        // attempt 1, fault 3: the table comparison. Calculated Cu 20 / C 80 (C 1s area 11120)
+        {"a1-3-table-comparison", [] {
+            const Sample s = load("a1-3", {carbon(11120), alone()});
+            check(within(atOf(s, "Cu 2p"), 20), "2p3/2 alone: Cu 20 at.%, got " + num(atOf(s, "Cu 2p")));
+            check(!quantWarning(s, 20, 80), "table Cu 20 / C 80 (right): no quantification warning");
+            check(quantWarning(s, 14.286, 85.714), "table Cu 14.3 / C 85.7 (whole-doublet factor on the 2p3/2 area): quantification warning");
+            check(quantWarning(s, 27.273, 72.727), "table Cu 27.3 / C 72.7 (Cu 1.5 times too high against C): quantification warning");
+        }},
+        // attempt 1, fault 5 (kept as a regression test): two Mn metal doublets, 11.2 eV each, are paired as fitted
+        {"a1-5-mn-metal-pairs", [] {
+            QVector<Component> cs;
+            const std::vector<std::pair<const char *, double>> peaks{{"Mn 2p3/2 A", 638.8}, {"Mn 2p1/2 A", 650.0}, {"Mn 2p3/2 B", 639.4}, {"Mn 2p1/2 B", 650.6}};
+            for (const auto &p : peaks) {
+                Component c;
+                c.name = QLatin1String(p.first), c.centre = p.second, c.area = c.areaT = c.name.contains(QLatin1String("3/2")) ? 2 : 1;
+                cs << c;
+            }
+            auto pairs = doubletPairs(cs, QStringLiteral("Mn 2p")).value(QStringLiteral("Mn 2p")).pairs;
+            std::sort(pairs.begin(), pairs.end());
+            check(pairs == QVector<QPair<int, int>>{{0, 1}, {2, 3}}, QStringLiteral("Mn metal doublets paired A-A, B-B (%1 pairs)").arg(pairs.size()));
+        }},
+        // attempt 1, fault 6: the compact spelling Cu2p3/2 is the first line too; a malformed 3/20 is not
+        {"a1-6-compact-name", [] {
+            const double c = atOf(load("a1-6-compact", {carbon(), alone(QStringLiteral("Cu2p3/2 A"))}), "Cu 2p");
+            const double m = atOf(load("a1-6-malformed", {carbon(), alone(QStringLiteral("Cu 2p 3/20 A"))}), "Cu 2p");
+            check(within(c, 50), "Cu2p3/2 A alone: Cu 50 at.%, got " + num(c));
+            check(within(m, 100 * (35470 / 5.321) / (35470 / 5.321 + 10000)), "Cu 2p 3/20 A: not the first line, whole factor: Cu 40 at.%, got " + num(m));
+        }},
+        // attempt 2, fault 1: a whole factor from the user's file also sets the first line's factor (Cu 2p 6.0 -> 2p3/2 3.9996), and a whole doublet
+        // keeps the whole factor
+        {"a2-1-user-whole-factor", [] {
+            const Factors f(QStringLiteral("Cu 2p,6.0\n"));
+            const double want = 100 * (35470 / 3999.6) / (35470 / 3999.6 + 10000);   // 46.99
+            const double a = atOf(load("a2-1-alone", {carbon(), alone()}), "Cu 2p"), b = atOf(load("a2-1-both", {carbon(), both()}), "Cu 2p");
+            check(within(a, want), QStringLiteral("2p3/2 alone with Cu 2p 6.0: Cu %1 at.%, got %2").arg(num(want), num(a)));
+            check(within(b, want), QStringLiteral("both lines with Cu 2p 6.0: Cu %1 at.%, got %2").arg(num(want), num(b)));
+        }},
+        // attempt 2, fault 2: a peak at the edge of the scan: no reportable Cu amount under any key
+        {"a2-2-edge-verdict", [] {
+            const Assessment a = assess(load("a2-2", {carbon(), alone(QStringLiteral("Cu 2p 3/2 A"), 932.9)}));
+            bool no = false, free = false;
+            for (const TotalRow &r : a.totals) if (r.line.startsWith(QLatin1String("Cu"))) no |= r.level == Level::No, free |= std::isfinite(r.at) && r.level != Level::No;
+            check(no && !free, "Cu 2p3/2 at the lower edge of the scan: every Cu row \"Do not use\"");
+        }},
+        // attempt 2, fault 6: Cu 2p3/2 alone and Cu 3p (factor 0.8): the less noisy Cu 2p counts, and the two agree; a factor of two is said
+        {"a2-6-two-lines", [] {
+            const QMap<QString, double> was = rsf();
+            rsf()[QStringLiteral("Cu 3p")] = 0.8;
+            for (const double times : {1.0, 2.0}) {   // C 60, F 20, Cu 20 at.%
+                const Assessment a = assess(load(times > 1 ? "a2-6-twice" : "a2-6", {carbon(16680), other(QStringLiteral("F 1s"), 685.0, 20000), alone(QStringLiteral("Cu 2p 3/2 A"), 925, 70940),
+                                                                                  other(QStringLiteral("Cu 3p"), 76.0, 16000 * times)}));
+                const TotalRow cu = rowOf(a, "Cu 2p"), p = rowOf(a, "Cu 3p");
+                check(p.counted == QLatin1String("Cu 2p") && within(cu.at, 20), QStringLiteral("Cu counted from Cu 2p: 20 at.%, got %1 from %2").arg(num(cu.at), p.counted));
+                if (times == 1) check(p.text.contains(QLatin1String("The two lines agree.")), "Cu 3p agrees with Cu 2p3/2 alone: " + p.text);
+                else check(cu.text.contains(QLatin1String("more than the uncertainties allow")), "Cu 3p twice Cu 2p3/2: said: " + cu.text);
+            }
+            rsf() = was;
+        }},
+        // attempt 2, fault 7: the species of the Cu line are in the component table and in the table from the areas at all
+        {"a2-7-species-present", [] {
+            const Sample s = load("a2-7", {carbon(), alone()});
+            bool comp = false;
+            for (const Assigned &a : assignSample(s)) comp |= a.name == QLatin1String("Cu 2p 3/2 A") && std::isfinite(a.at);
+            check(comp && !tableFromAreas(s).lines.value(QStringLiteral("Cu 2p")).isEmpty(), "Cu species present: component at.% and a row of the table from the areas");
+        }},
+        // attempt 2, fault 8: factors from a table with --ref "Cu 2p" on 2p3/2 alone + O 1s (Cu 50, O 50 at.%): the reference is kept, on its own factor
+        {"a2-8-factor-reference", [] {
+            const Sample s = load("a2-8", {other(QStringLiteral("O 1s"), 531.0, 7800), alone()});
+            TableEntry t;
+            t.lines[QStringLiteral("Cu 2p")] << TableRow{933.0, 50, QString()};
+            t.lines[QStringLiteral("O 1s")] << TableRow{531.0, 50, QString()};
+            double o = NAN;
+            for (const RsfEstimate &e : estimateRsf({qMakePair(s, t)}, QStringLiteral("Cu 2p"))) if (e.line == QLatin1String("O 1s")) o = e.mean;
+            check(within(o, 0.780, 0.008), "O 1s estimated against Cu 2p3/2 alone (3.547): 0.780, got " + QString::number(o, 'f', 3));
+        }},
+        // 0.3.5: "Cu 2p3/2,4.0" in the user's file is the first line's own factor: it does not replace the whole Cu 2p factor
+        {"pre-user-single-factor", [] {
+            const Factors f(QStringLiteral("Cu 2p3/2,4.0\n"));
+            check(std::abs(rsf().value(QStringLiteral("Cu 2p")) - 5.321) < 1e-9, "Cu 2p factor after reading Cu 2p3/2,4.0: 5.321, got " + QString::number(rsf().value(QStringLiteral("Cu 2p"))));
+            const double b = atOf(load("pre-both", {carbon(), both()}), "Cu 2p"), a = atOf(load("pre-alone", {carbon(), alone()}), "Cu 2p");
+            check(within(b, 50), "both lines: whole factor 5.321, Cu 50 at.%, got " + num(b));
+            const double want = 100 * (35470 / 4000.) / (35470 / 4000. + 10000);   // 46.99
+            check(within(a, want), QStringLiteral("2p3/2 alone: the file's 4.0, Cu %1 at.%, got %2").arg(num(want), num(a)));
+        }},
+    };
+    return t;
+}
+}  // namespace single_line
+
+static int single(const std::string &id) {
+    const auto &t = single_line::tests();
+    if (!t.count(id)) {
+        std::printf("single: one of");
+        for (const auto &k : t) std::printf(" %s", k.first.c_str());
+        std::printf("\n");
+        return 2;
+    }
+    t.at(id)();
+    std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
+    return failures ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     const QString mode = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString();
+    if (mode == QLatin1String("single")) return single(argc > 2 ? argv[2] : "");
     const std::map<QString, std::function<void()>> modes{{"encoding", encoding}, {"step", step}, {"rounding", rounding}};
     if (!modes.count(mode)) { std::printf("modes: encoding step rounding\n"); return 2; }
     modes.at(mode)();

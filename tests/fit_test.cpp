@@ -4,6 +4,7 @@
 // librexps-fittest excluded [N]   a compound that another line excludes, and one that is there (ctest)
 // librexps-fittest stop       a calculation that is stopped (ctest)
 // librexps-fittest tables     splittings and factors in use; a fit saved with an older splitting keeps it (ctest)
+// librexps-fittest single ID  a doublet's first line measured alone (Cu 2p3/2): the Fit page, the uncertainty, a proposed Mn metal doublet (ctest, one ID per known fault)
 // librexps-fittest uncertainty [N] [0-5]   how often the true area lies within ±: 0 ordinary spectra, 1-5 those where ± could be too small
 // librexps-fittest            statistics on many spectra, many minutes (ctest only with LIBREXPS_FIT_STUDY=1, as "study")
 // librexps-fittest N [seed]   the study: N spectra per case, coverage and false components printed
@@ -3037,6 +3038,80 @@ void sameNames(const QString &folder) {
     std::printf("%d files, %d with names possible, %d lines hidden\n", int(files.size()), good, hidden);
 }
 
+// A doublet's first line measured alone (the scan ends before Cu 2p1/2): counted with its own factor (Kratos Table 1: Cu 2p 5.321
+// whole, 2p3/2 3.547) on the Fit page as on Quantify. Areas: Cu 2p3/2 35470 = 3.547 x 10000, C 1s 2780 = 0.278 x 10000: Cu 50 at.%.
+// IDs: the faults of the two earlier attempts (a1-N, a2-N); the others are in librexps-filestest single.
+namespace {
+SampleFit cuAlone(std::mt19937 &g) {
+    const auto peak = [](const char *name, const char *line, double be, double w) {
+        Peak k;
+        k.name = name, k.line = line, k.p[Centre] = Param::free(be, be - 1, be + 1), k.p[Fwhm] = Param::free(w, 0.8, 3);
+        return k;
+    };
+    Sample s;
+    s.name = "Cu alone";
+    s.regions << make("C 1s", 279, 293, {{284.8, 1.3, 2780}}, 300, 0.01, 20, g) << make("Cu 2p", 925, 945, {{933.0, 1.4, 35470}}, 1500, 0.01, 20, g);
+    Model c, cu;
+    c.region = "C 1s", c.lo = 280, c.hi = 292, c.peaks << peak("C 1s A", "C 1s", 284.8, 1.3);
+    cu.region = "Cu 2p", cu.lo = 926, cu.hi = 944, cu.peaks << peak("Cu 2p 3/2 A", "Cu 2p", 933.0, 1.4);   // one peak, no partner: ratio 0
+    return fitSample(s, {{"C 1s", c}, {"Cu 2p", cu}});
+}
+int regionOf(const SampleFit &f, const char *name) {
+    for (int i = 0; i < f.data.size(); ++i) if (f.data[i].name == QLatin1String(name)) return i;
+    return -1;
+}
+const std::map<std::string, std::function<void()>> &singleLine() {
+    static const std::map<std::string, std::function<void()>> t{
+        // attempt 1, fault 4 (kept as a regression test): a proposed Mn metal doublet has its partner 11.2 eV away, not 11.8
+        {"a1-4-mn-metal-proposal", [] {
+            std::mt19937 g(3);
+            Sample s;
+            s.name = "Mn metal";
+            s.regions << make("C 1s", 279, 293, {{284.8, 1.3, 20000}}, 1500, 0.01, 1.3, g) << make("Mn 2p", 630, 662, {{638.8, 1.2, 40000, 11.2, 0.5}}, 3000, 0.01, 1.3, g);
+            const SampleFit f = fitSample(s);
+            const int i = regionOf(f, "Mn 2p");
+            int n = 0;
+            if (i >= 0) for (const Peak &k : f.fits[i].fit.model.peaks) if (k.split > 0 && k.p[Centre].value < 639.8) ++n, check(std::abs(k.split - 11.2) < 0.05, "Mn 2p metal: partner 11.2 eV away", k.split);
+            check(n > 0, "a Mn 2p metal doublet proposed", n);
+        }},
+        // attempt 2, fault 4: the Fit page and Quantify give the same 50 at.% for Cu 2p3/2 alone
+        {"a2-4-fit-page", [] {
+            std::mt19937 g(5);
+            const SampleFit f = cuAlone(g);
+            const int i = regionOf(f, "Cu 2p");
+            const double page = i >= 0 ? f.fits[i].fit.at : NAN;
+            double peak = NAN;
+            if (i >= 0) for (const Peak &k : f.fits[i].fit.model.peaks) if (k.name == "Cu 2p 3/2 A") peak = k.at;
+            Sample t = toSample(f);
+            checkSample(&t);   // as the window does on opening
+            double quant = NAN;
+            for (const TotalRow &r : assess(t).totals) if (r.line == "Cu 2p") quant = r.at;
+            std::printf("  Fit page %.2f (peak %.2f), Quantify %.2f\n", page, peak, quant);
+            check(std::abs(page - 50) < 1.5, "Fit page: Cu 50 at.%", page);
+            check(std::abs(peak - 50) < 1.5, "Fit page, the peak: Cu 50 at.%", peak);
+            check(std::abs(quant - 50) < 1.5, "Quantify: Cu 50 at.%", quant);
+            check(std::abs(page - quant) < 0.1, "the same on both pages", page - quant);
+        }},
+        // attempt 2, fault 5: the uncertainty of Cu 2p3/2 alone has its spectrum: counting noise, background and fit; the species share is 50 %
+        {"a2-5-uncertainty", [] {
+            std::mt19937 g(5);
+            Sample t = toSample(cuAlone(g));
+            checkSample(&t);
+            const Assessment a = assess(t);
+            double sigma = NAN, own = NAN, at = NAN;
+            for (const TotalRow &r : a.totals) if (r.line == "Cu 2p") sigma = r.sigma, own = r.own, at = r.at;
+            std::printf("  Cu %.2f +- %.2f (own %.3f); %s\n", at, sigma, own, qPrintable(a.sigmaText));
+            check(std::isfinite(sigma) && sigma > 0 && std::isfinite(own) && own > FactorSpread, "Cu 2p: an uncertainty with counting noise and fit in it", sigma);
+            check(!a.sigmaText.contains("No spectrum"), "every line has its spectrum");
+            double share = NAN;
+            for (const Assigned &s : assignSample(t)) if (s.name == "Cu 2p 3/2 A") share = s.at;
+            check(std::abs(share - 50) < 1.5, "species share of Cu 2p3/2 A: 50 %", share);
+        }},
+    };
+    return t;
+}
+}  // namespace
+
 int main(int argc, char **argv) {
 #ifdef __linux__
     const rlimit most{rlim_t(8) << 30, rlim_t(8) << 30};   // a loop without an end fails here and does not fill the computer's memory
@@ -3069,6 +3144,14 @@ int main(int argc, char **argv) {
         if (std::string(argv[1]) == "unusable") { unusable(); std::printf(failures ? "%d FAILED\n" : "all passed\n", failures); return failures ? 1 : 0; }
         if (std::string(argv[1]) == "edited") { followsEdited(); std::printf(failures ? "%d FAILED\n" : "all passed\n", failures); return failures ? 1 : 0; }
         if (std::string(argv[1]) == "rests") { restsOnChosen(); return failures; }
+        if (std::string(argv[1]) == "single") {
+            const auto &t = singleLine();
+            const std::string id = argc > 2 ? argv[2] : "";
+            if (!t.count(id)) { std::printf("single: a1-4-mn-metal-proposal a2-4-fit-page a2-5-uncertainty\n"); return 2; }
+            t.at(id)();
+            std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
+            return failures ? 1 : 0;
+        }
         if (std::string(argv[1]) == "twice") { twice(); std::printf(failures ? "%d FAILED\n" : "all passed\n", failures); return failures ? 1 : 0; }
         if (std::string(argv[1]) == "pages") { bothPages(argc > 2 ? std::atoi(argv[2]) : 100, argc > 3 ? unsigned(std::atoi(argv[3])) : 1, argc > 4); std::printf(failures ? "%d FAILED\n" : "all passed\n", failures); return failures ? 1 : 0; }
         if (std::string(argv[1]) == "derived") { derived(); std::printf(failures ? "%d FAILED\n" : "all passed\n", failures); return failures ? 1 : 0; }
