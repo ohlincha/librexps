@@ -76,6 +76,7 @@ add_test(NAME single-r3-agy3-elements-only COMMAND librexps-filestest single r3-
 add_test(NAME single-r4-codex1-s-region COMMAND librexps-filestest single r4-codex1-s-region)
 add_test(NAME single-r4-codex2-all-elements COMMAND librexps-filestest single r4-codex2-all-elements)
 add_test(NAME single-r4-codex5-scan-order COMMAND librexps-filestest single r4-codex5-scan-order)
+add_test(NAME single-r5-two-scans-one-band COMMAND librexps-filestest single r5-two-scans-one-band)
 add_test(NAME single-r4-codex6-ascii-digits COMMAND librexps-filestest single r4-codex6-ascii-digits)
 add_executable(librexps-sigmatest tests/sigma_test.cpp)   # the uncertainty of the at.%
 target_link_libraries(librexps-sigmatest PRIVATE xps_core)

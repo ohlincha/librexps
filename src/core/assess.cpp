@@ -323,15 +323,16 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
     }
     for (auto it = byLine.begin(); it != byLine.end(); ++it)   // the same whatever the order of the scans: the one named as the line first, then by name
         std::sort(it->begin(), it->end(), [&](const Region *a, const Region *b) { return std::pair(a->name != it.key(), a->name) < std::pair(b->name != it.key(), b->name); });
-    // the first scan of the line (withFit: with components) whose fitted points reach from b0 to b1 (as scan_at in librexps_assess.py)
-    auto scanAt = [&](const S &line, double b0, double b1, bool withFit = true) -> const Region * {
+    // every scan of the line (withFit: with components) whose fitted points reach from b0 to b1, in that order (as scans_at in librexps_assess.py)
+    auto scansAt = [&](const S &line, double b0, double b1, bool withFit = true) {
+        QVector<const Region *> out;
         for (const Region *r : byLine.value(line)) {
             if (r->fitted().isEmpty() || (withFit && fit.value(r->name).isEmpty())) continue;
             double lo = INFINITY, hi = -INFINITY;
             for (int i : r->fitted()) lo = std::min(lo, r->be[i]), hi = std::max(hi, r->be[i]);
-            if (!(b1 < lo || b0 > hi)) return r;
+            if (!(b1 < lo || b0 > hi)) out << r;
         }
-        return nullptr;
+        return out;
     };
     QMap<S, QVector<Component>> fit1;   // first scans only (ladder test)
     for (const Region &r : first) fit1[r.name] = fit[r.name];
@@ -461,19 +462,28 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
     bool niOpen = areas.value("Ni 2p") > 0 && present.contains("Ni") && present.contains("F") && rays != "Mg" && rays != "other";   // part of Ni 2p may be F KLL: no corrected at.% for any element
     if (niOpen && byLine.contains("Ni 2p")) {   // unless the scan at its energies has a component for it, or no scan reaches them; a scan elsewhere says nothing
         const Band *fk = std::find_if(std::begin(bands), std::end(bands), [](const Band &b) { return S(b.other) == "F KLL" && S(b.line) == "Ni 2p"; });
-        const Region *q = fk != std::end(bands) ? scanAt("Ni 2p", fk->b0, fk->b1, false) : nullptr;
-        niOpen = q && !q->other("F KLL");
-        if (q) for (const Component &c : fit.value(q->name)) niOpen &= orbitalOf(c.name, q->name) != "F KLL";
+        bool open = false;   // open while one scan reaching them has no component for it
+        if (fk != std::end(bands))
+            for (const Region *q : scansAt("Ni 2p", fk->b0, fk->b1, false)) {
+                bool here = !q->other("F KLL");
+                for (const Component &c : fit.value(q->name)) here &= orbitalOf(c.name, q->name) != "F KLL";
+                open |= here;
+            }
+        niOpen = open;
     }
     QSet<S> doubted;   // lines of which that has been said
     for (const Band &b : bands) {
         const S el = b.el, line = b.line, other = b.other, main = el + " 2p";
-        const Region *r = scanAt(line, b.b0, b.b1 + (other == "Ni 3p" && line == "Al 2p" ? 2 : 0));   // every scan of the line, whatever their order
+        // every scan of the line that reaches the band, whatever their order: the first in which the fit has no component
+        // for it (or has it in its own background) is looked at; none such: nothing to say
+        const Region *r = nullptr;
+        for (const Region *q : scansAt(line, b.b0, b.b1 + (other == "Ni 3p" && line == "Al 2p" ? 2 : 0))) {
+            bool fitted = false;   // the fit has a component for it
+            for (const Component &c : fit[q->name]) fitted |= orbitalOf(c.name, line) == other;
+            if (!fitted || q->other(other)) { r = q; break; }
+        }
         if (!r || !present.contains(el)) continue;
         const QVector<Component> comps = fit[r->name];
-        bool fitted = false;   // the fit has a component for it
-        for (const Component &c : comps) fitted |= orbitalOf(c.name, line) == other;
-        if (fitted && !r->other(other)) continue;
         const Region::Other *own = r->other(other);   // our own fit: this line was fitted and is in the background
         const bool lmm = other.endsWith("LMM");
         if ((lmm || other.endsWith("KLL")) && (rays == "Mg" || rays == "other")) continue;   // the Auger line lies elsewhere

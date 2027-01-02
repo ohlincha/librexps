@@ -445,12 +445,10 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
     for line, rs in by_line.items():   # the same whatever the order of the scans: the one named as the line first, then by name
         rs.sort(key=lambda r: (r.name != line, r.name))
 
-    def scan_at(line, b0, b1, fitted=True):
-        """the first scan of the line (fitted: with components) whose fitted points reach from b0 to b1 (as scanAt in C++); None: none"""
-        for r in by_line.get(line, []):
-            if r.fitted and (fit.get(r.name) or not fitted) and not (b1 < min(r.be[i] for i in r.fitted) or b0 > max(r.be[i] for i in r.fitted)):
-                return r
-        return None
+    def scans_at(line, b0, b1, fitted=True):
+        """every scan of the line (fitted: with components) whose fitted points reach from b0 to b1, in that order (as scansAt in C++)"""
+        return [r for r in by_line.get(line, []) if r.fitted and (fit.get(r.name) or not fitted)
+                and not (b1 < min(r.be[i] for i in r.fitted) or b0 > max(r.be[i] for i in r.fitted))]
     for el in ("Ni", "Co"):   # a scan of its 2p in which the fit found only other lines (F KLL)
         if fit.get(el + " 2p") and areas.get(el + " 2p", 0) <= 0 and el not in labelled and el not in seen:
             present.discard(el)
@@ -462,17 +460,18 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
     ni_open = areas.get("Ni 2p", 0) > 0 and {"Ni", "F"} <= present and rays not in ("Mg", "other")   # part of Ni 2p may be F KLL: no corrected at.% for any element
     if ni_open and "Ni 2p" in by_line:   # unless the scan at its energies has a component for it, or no scan reaches them; a scan elsewhere says nothing
         _, f0, f1_ = BANDS["F", "Ni 2p"]
-        q = scan_at("Ni 2p", f0, f1_, False)
-        ni_open = q is not None and "F KLL" not in q.others and not any(x.orbital(c["name"], "Ni 2p") == "F KLL" for c in fit.get(q.name, []))
+        ni_open = any("F KLL" not in q.others and not any(x.orbital(c["name"], "Ni 2p") == "F KLL" for c in fit.get(q.name, []))
+                      for q in scans_at("Ni 2p", f0, f1_, False))   # open while one scan reaching them has no component for it
     doubted = set()   # lines of which that has been said
     for (el, line), (other, b0, b1) in BANDS.items():
-        r = scan_at(line, b0, b1 + (2 if other == "Ni 3p" and line == "Al 2p" else 0))   # every scan of the line, whatever their order
+        # every scan of the line that reaches the band, whatever their order: the first in which the fit has no component
+        # for it (or has it in its own background) is looked at; none such: nothing to say
+        r = next((q for q in scans_at(line, b0, b1 + (2 if other == "Ni 3p" and line == "Al 2p" else 0))
+                  if other in q.others or not any(x.orbital(c["name"], line) == other for c in fit.get(q.name, []))), None)
         if not r or el not in present or el == line.split()[0]:
             continue
         comps = fit[r.name]
         record = r.others.get(other)   # our own fit: this line was fitted and is in the background
-        if any(x.orbital(c["name"], line) == other for c in comps) and not record:
-            continue   # the fit has a component for it
         lmm, main = other.endswith("LMM"), el + " 2p"
         if (lmm or other.endswith("KLL")) and rays in ("Mg", "other"):
             continue   # the Auger line lies elsewhere

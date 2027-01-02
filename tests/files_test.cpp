@@ -789,6 +789,22 @@ const std::map<std::string, std::function<void()>> &tests() {
             check(!got[0].isEmpty(), "F KLL in Ni 2p found with the 1/2 scan first");
             check(got[0] == got[1], QStringLiteral("the same whatever the order: %1 against %2").arg(got[0].join(QLatin1Char(';')), got[1].join(QLatin1Char(';'))));
         }},
+        // fifth review: two scans of Ni 2p reach the F KLL band; the 1/2 scan has F KLL fitted, the 3/2 scan has not:
+        // the 3/2 scan is still doubted, whatever the order and spelling of the scans
+        {"r5-two-scans-one-band", [] {
+            QStringList got[4];
+            for (int k = 0; k < 4; ++k) {
+                const QString hn = k < 2 ? QStringLiteral("Ni 2p 1/2") : QStringLiteral("Ni 2p1/2");
+                const Scan half{hn, 884, 862, {{QStringLiteral("Ni 2p1/2 A"), 875.0, 13480}, {QStringLiteral("F KLL"), 866.0, 2000}}},
+                    first{QStringLiteral("Ni 2p 3/2"), 861, 845, {{QStringLiteral("Ni 2p3/2 A"), 855.0, 26960}}};
+                const Assessment a = assess(load(QStringLiteral("r5-%1").arg(k), k % 2 ? QVector<Scan>{carbon(11120), first, half, other(QStringLiteral("F 1s"), 685.0, 10000)}
+                                                                                      : QVector<Scan>{carbon(11120), half, first, other(QStringLiteral("F 1s"), 685.0, 10000)}));
+                for (const Mark &m : a.marks) if (m.other == QLatin1String("F KLL")) got[k] << m.line + ":" + m.share;
+                got[k].sort();
+            }
+            check(!got[0].isEmpty(), "F KLL doubted in the 3/2 scan");
+            for (int k = 1; k < 4; ++k) check(got[k] == got[0], QStringLiteral("the same whatever the order and spelling: %1 against %2").arg(got[k].join(QLatin1Char(';')), got[0].join(QLatin1Char(';'))));
+        }},
         // codex 6: full-width digits are no fraction: "K 2p３/２" in a C 1s scan is not a line name, it is counted as C 1s (as in Python)
         {"r4-codex6-ascii-digits", [] {
             const QString n = QStringLiteral("K 2p\uFF13/\uFF12");

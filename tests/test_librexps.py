@@ -1553,6 +1553,26 @@ class SingleLine(Base):
         self.assertTrue(got[0], "F KLL in Ni 2p found with the 1/2 scan first")
         self.assertEqual(got[0], got[1])
 
+    def test_r5_two_scans_one_band(self):   # two Ni 2p scans reach the F KLL band, only the 1/2 scan has F KLL fitted: the 3/2 scan is still doubted, any order or spelling
+        got = []
+        for k in range(4):
+            hn = "Ni 2p 1/2" if k < 2 else "Ni 2p1/2"
+            half = (hn, spectrum(862, 884, {"Ni 2p1/2 A": (875.0, 1.5, 13.48 * self.H), "F KLL": (866.0, 1.5, 2.0 * self.H)}, seed=1, scale=4))
+            first = ("Ni 2p 3/2", self.one("Ni 2p", "Ni 2p3/2 A", 855.0, 845, 861, 26.96, 2))
+            scans = (first, half) if k % 2 else (half, first)
+            r = {"C 1s": self.carbon(40), **dict(scans), "F 1s": self.one("F 1s", "F 1s A", 685.0, 679, 691, 10.0, 3)}
+            files = []
+            for n, (be_, spec_, bg_, comps_) in r.items():
+                files.append(self.path(f"r5_{k}_{len(files)}.txt"))
+                write_text(files[-1], n, be_, spec_, bg_, comps_)
+            out = next(o for _, o in x.run(files) if getattr(o, "assessment", None))
+            if CLI:
+                _same([out.assessment], json.loads(subprocess.run([CLI, "--json", *files], capture_output=True, encoding="utf-8").stdout))
+            got.append(sorted(f"{m['line']}:{m['share']}" for m in out.assessment["marks"] if m["other"] == "F KLL"))
+        self.assertTrue(got[0], "F KLL doubted in the 3/2 scan")
+        for g in got[1:]:
+            self.assertEqual(g, got[0])
+
     def test_r4_codex6_ascii_digits(self):   # full-width digits are no fraction: 'K 2p３/２' in a C 1s scan is counted as C 1s, as in C++
         n = "K 2p\uff13/\uff12"
         self.assertEqual((x.line_part(n), x.orbital(n, "C 1s")), ((None, None), "C 1s"))
