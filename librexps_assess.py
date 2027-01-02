@@ -439,7 +439,10 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
     # lines of one element under another's
     none = {f[1].split()[0] for f, t in found if t == "detection"} - {x.orbital(c["name"], r.name).split()[0] for r in regions for c in fit.get(r.name, [])}   # scanned, nothing found
     unknown_overlap, present = [], (measured - none) | set(labelled) | {e for e, v in seen.items() if v[1] != "label"}
-    regs = {r.name: r for r in first}
+    regs, by_line = {r.name: r for r in first}, {}   # by_line: first scans by their line (region_line): a scan named 'Mn 2p 3/2' is Mn 2p's
+    for r in first:
+        if x.region_line(r.name) not in by_line or r.name == x.region_line(r.name):
+            by_line[x.region_line(r.name)] = r
     for el in ("Ni", "Co"):   # a scan of its 2p in which the fit found only other lines (F KLL)
         if fit.get(el + " 2p") and areas.get(el + " 2p", 0) <= 0 and el not in labelled and el not in seen:
             present.discard(el)
@@ -448,21 +451,22 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
     under, explained = {}, {}   # line -> [(the other line in it, from, to, its largest area)]: signal missing there is explained by it
     rays = x.xrays(regions)
     rays_said = "" if rays == "Al" else "Place for Al Kα X-rays. X-ray source not given in the file. "
-    ni_open = (areas.get("Ni 2p", 0) > 0 and {"Ni", "F"} <= present and rays not in ("Mg", "other") and not any(x.orbital(c["name"], "Ni 2p") == "F KLL" for c in fit.get("Ni 2p", [])))   # part of Ni 2p may be F KLL: no corrected at.% for any element
-    if ni_open and "Ni 2p" in regs:   # unless this scan has a component for it or lies beside its energies; a scan elsewhere says nothing about this one
-        q, (_, f0, f1_) = regs["Ni 2p"], BANDS["F", "Ni 2p"]
+    ni_open = (areas.get("Ni 2p", 0) > 0 and {"Ni", "F"} <= present and rays not in ("Mg", "other") and not any(x.orbital(c["name"], "Ni 2p") == "F KLL" for c in fit.get(by_line["Ni 2p"].name if "Ni 2p" in by_line else "Ni 2p", [])))   # part of Ni 2p may be F KLL: no corrected at.% for any element
+    if ni_open and "Ni 2p" in by_line:   # unless this scan has a component for it or lies beside its energies; a scan elsewhere says nothing about this one
+        q, (_, f0, f1_) = by_line["Ni 2p"], BANDS["F", "Ni 2p"]
         seen_be = [q.be[i] for i in q.fitted]
         ni_open = "F KLL" not in q.others and bool(seen_be) and not (f1_ < min(seen_be) or f0 > max(seen_be))
     doubted = set()   # lines of which that has been said
     for (el, line), (other, b0, b1) in BANDS.items():
-        r = regs.get(line)
-        if not r or not r.fitted or not fit.get(line):
+        r = by_line.get(line)
+        if not r or not r.fitted or not fit.get(r.name):
             continue
+        comps = fit[r.name]
         lo, hi = min(r.be[i] for i in r.fitted), max(r.be[i] for i in r.fitted)
         if el not in present or b1 + (2 if other == "Ni 3p" and line == "Al 2p" else 0) < lo or b0 > hi or el == line.split()[0]:
             continue
         record = r.others.get(other)   # our own fit: this line was fitted and is in the background
-        if any(x.orbital(c["name"], line) == other for c in fit[line]) and not record:
+        if any(x.orbital(c["name"], line) == other for c in comps) and not record:
             continue   # the fit has a component for it
         lmm, main = other.endswith("LMM"), el + " 2p"
         if (lmm or other.endswith("KLL")) and rays in ("Mg", "other"):
@@ -503,13 +507,13 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
         shape = f" The Li value also depends on the assumed shape of {other}." if line.split()[0] == "Li" and other.endswith("3p") else ""
         al = line in ("Al 2p", "Mn 2p")   # here the other line lies beside the peak, where a fit leaves it out
         far = other == "Ni 3p"   # beside the line, not under it: only its tail counts
-        gap = gap_of(r, fit[line], b0, b1 - 1.5 if far else b1) if al or far else NO_GAP
+        gap = gap_of(r, comps, b0, b1 - 1.5 if far else b1) if al or far else NO_GAP
         fraction, soft = (1.0, 1.0), False
         if other == "Cu 3p" and "Ni" in present:
-            gap["whole"] -= gap_of(r, fit[line], 67.0, 69.5)["here"]   # that is Ni 3p, not Al
+            gap["whole"] -= gap_of(r, comps, 67.0, 69.5)["here"]   # that is Ni 3p, not Al
         if far:
             gap["whole"] -= gap["here"]   # Ni 3p left out of the fit does no harm
-            own = [c["centre"] for c in fit[line] if x.orbital(c["name"], line) == line and c["area"] > 0]
+            own = [c["centre"] for c in comps if x.orbital(c["name"], line) == line and c["area"] > 0]
             if own:
                 fraction = ni3p(min(own) - 1, True) if al else ni3p(max(own) + 1, False)
         if known and areas.get(line, 0) > 0:
@@ -588,7 +592,7 @@ def assess(sample, regions, fit1, fit, out, labels, survey, table, counted={}):
              "overlap", element=el, other=other, share=rng, basis=basis,
              todo=("Fit " if areas.get(main, 0) > 0 or not known else f"Measure {main}, then fit ") + f"{other} in {line}"
                   + (with_what(other, line) if known or lmm else "") + "." + shape, **{"from": b0, "to": b1})
-        for c in fit[line]:
+        for c in comps:
             if b0 - 0.5 <= c["centre"] <= b1 + 0.5:
                 mark("component", level, line, f"{line.split()[0]}, {el} or both.", details, "overlap", component=c["name"], element=el)
         row(line, level, ("Do not use: " if level == "no" else "Check: ") + size + ".", details, "overlap",

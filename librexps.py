@@ -418,11 +418,22 @@ def spaced(name):
 
 
 def orbital(comp, region):
-    """the line a component belongs to: from its name when it starts with one ('K 2p 3/2' in a C 1s window,
-    'Fe 3p A' in Li 1s), else the region"""
+    """the line a component belongs to: from its name when it starts with one ('K 2p 3/2' in a C 1s window, 'K 2p3 / 2 A',
+    'Fe 3p A' in Li 1s; line_part, the one reading of names), else the region's line (region_line)"""
     import re
-    m = re.match(r"([A-Z][a-z]?\s+\d[spdf]|(?:Ni|Co) LMM|F KLL)(\s|$)", spaced(comp))   # the Auger lines that overlap a measured line
-    return " ".join(m.group(1).split()) if m and m.group(1).split()[0] in ELEMENTS else re.sub(r"^([A-Z][a-z]? [0-9][spdf]) [0-9]/2$", r"\1", base(region))
+    line, _ = line_part(comp)
+    if line:
+        return line
+    m = re.match(r"((?:Ni|Co) LMM|F KLL)(\s|$)", " ".join(comp.split()))   # the Auger lines that overlap a measured line
+    return m.group(1) if m else region_line(region)
+
+
+def region_line(region):
+    """the line of a region: a scan named as one line or both ('Mn 2p 3/2', 'Mn 2p3/2', 'Cu 2p 3/2 + 1/2') is the line's; other
+    names as they are, without ' (2)' (as regionLine in C++)"""
+    b = base(region)
+    line, part = line_part(b)
+    return line if part in (FIRST, SECOND, BOTH) else b
 
 
 def doublet_at(orb, be):
@@ -1035,30 +1046,33 @@ WHOLE, FIRST, SECOND, BOTH = "whole", "first", "second", "both"
 
 
 def line_part(name):
-    """what a name holds, the one predicate of names in data and rows of factor files (as linePart in C++): (line, part) with part
-    WHOLE (no fraction, or a label after it: 'C 1s C-C/C-O'), FIRST ('Cu 2p 3/2', 'Cu 2p3/2 Cu2+'), SECOND ('Cu 2p 1/2'), BOTH (the
-    partner's fraction named after it: 'Cu 2p 3/2 + 1/2', 'Cu 2p3/2/2p1/2'); None: not a line, or a fraction the line does not have"""
+    """what a name holds, the one reading of names in data, region names and rows of factor files (as linePart in C++): (line, part)
+    with part WHOLE (no fraction, or a label after it: 'C 1s C-C/C-O'; an s line's 1/2: 'C 1s1/2'), FIRST ('Cu 2p 3/2', 'Cu 2p3/2
+    Cu2+'), SECOND ('Cu 2p 1/2'), BOTH (the partner's fraction named after it: 'Cu 2p 3/2 + 1/2', 'Cu 2p3/2/2p1/2', 'Cu 2p 3/2 + Cu 2p
+    1/2', 'Cu 2p 3/2-1/2', '3/2 and 1/2'); (line, None): a fraction the line does not have; (None, None): not a line (also not an
+    element). Tabs and repeated spaces are one space, '3 / 2' is '3/2'"""
     import re
     n = re.sub(r"([0-9]) ?/ ?([0-9])", r"\1/\2", " ".join(name.split()))   # 'Cu 2p 3 / 2' -> 'Cu 2p 3/2'
     m = re.match(r"([A-Z][a-z]?) ?([0-9][spdf])(.*)$", n, re.S)
-    if not m:
+    if not m or m.group(1) not in ELEMENTS:
         return None, None
     rest = m.group(3)
     if rest and not rest[0].isspace() and not rest[0] in "0123456789":   # 'Cu 2pA': not a line
         return None, None
-    line = f"{m.group(1)} {m.group(2)}"
+    el, orb = m.group(1), m.group(2)
+    line = f"{el} {orb}"
     rest = rest[1:] if rest.startswith(" ") else rest
     j = re.match(r"[0-9]+/[0-9]+", rest)
     if not j:
         return line, WHOLE
-    if line[-1] == "s":   # 'C 1s 1/2'
-        return line, None
-    first, second = {"p": ("3/2", "1/2"), "d": ("5/2", "3/2"), "f": ("7/2", "5/2")}[line[-1]]
     got = j.group(0)
+    if orb[-1] == "s":   # 'C 1s1/2' is C 1s
+        return line, WHOLE if got == "1/2" else None
+    first, second = {"p": ("3/2", "1/2"), "d": ("5/2", "3/2"), "f": ("7/2", "5/2")}[orb[-1]]
     if got not in (first, second):   # 'Cu 2p 3/20'
         return line, None
     partner = second if got == first else first
-    if re.match(r" ?(?:[+&/,]|and)? ?(?:[0-9][spdf] ?)?" + re.escape(partner) + r"(?![0-9])", rest[len(got):]):
+    if re.match(r" ?(?:[-+&/,]|and)? ?(?:" + el + r" ?)?(?:" + orb + r" ?)?" + re.escape(partner) + r"(?![0-9])", rest[len(got):]):
         return line, BOTH
     return line, FIRST if got == first else SECOND
 
@@ -1095,8 +1109,13 @@ def alone_lines(regions, fit, table=None):
 
 
 def first_share(line):
-    """the first line's part of the doublet's signal: first/whole of Kratos Table 1, else 1/(1 + ratio)"""
-    return PUBLISHED_FIRST[line] / PUBLISHED_RSF[line] if line in PUBLISHED_FIRST else 1 / (1 + DOUBLETS[line][1])
+    """the first line's part of the doublet's signal: first/whole of Kratos Table 1, else 1/(1 + ratio); a line the splitting
+    table lacks the statistical share (2/3 p, 3/5 d, 4/7 f); NaN for s lines (as firstShare in C++)"""
+    if line in PUBLISHED_FIRST:
+        return PUBLISHED_FIRST[line] / PUBLISHED_RSF[line]
+    if line in DOUBLETS:
+        return 1 / (1 + DOUBLETS[line][1])
+    return {"p": 2 / 3, "d": 3 / 5, "f": 4 / 7}[line[-1]] if first_key(line) else float("nan")
 
 
 def first_factor(line, table):
@@ -1119,7 +1138,7 @@ def completion(line, table):
 def sample_factors(regions, fit, table=None):
     """the factors of one sample: whole lines only; a line measured as its first line alone takes that line's factor"""
     table = RSF if table is None else table
-    out = {l: v for l, v in table.items() if len(l.split()) == 2 and "/" not in l}
+    out = {l: v for l, v in table.items() if line_part(l) == (l, WHOLE)}
     for l in alone_lines(regions, fit, table):   # a user's 'I 3d5/2' counts the line measured alone even without a whole 'I 3d' entry
         if (f := first_factor(l, table)) and f > 0:
             out[l] = f
@@ -1298,12 +1317,13 @@ def estimate_rsf(samples, ref="F 1s", use_t=True, used=None):
         r0 = ref if ref in raw else "C 1s" if "C 1s" in raw else None
         # the published scale, whatever factors are in use; a line measured as its first line alone on that line's own factor
         alone, published = alone_lines(regions, fit, PUBLISHED_RSF), sample_factors(regions, fit, PUBLISHED_RSF)
+        named = alone | alone_lines(regions, fit, RSF)   # the key of each estimate: 'Au 4f7/2' for a line the user's file counts so
         if r0 is None or r0 not in published:
             continue
         if used is not None:   # the reference factors taken: 'Cu 2p3/2' 3.547 for the reference measured as its first line alone
             used[first_key(r0) if r0 in alone else r0] = published[r0]
         for l, v in raw.items():
-            est.setdefault(first_key(l) if l in alone else l, []).append((title, v / raw[r0] * published[r0]))   # 'Cu 2p3/2': its own factor
+            est.setdefault(first_key(l) if l in named else l, []).append((title, v / raw[r0] * published[r0]))   # 'Cu 2p3/2': its own factor
     return est
 
 

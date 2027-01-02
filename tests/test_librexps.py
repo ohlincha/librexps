@@ -1433,6 +1433,84 @@ class SingleLine(Base):
             self.assertAlmostEqual(self.cli_factors(multi), 100 * (3.547 / 4.0) / (3.547 / 4.0 + 1), delta=0.5)
             self.assertAlmostEqual(self.cli_factors(space), 50, delta=0.5)
 
+    # third review (codex 9 + agy 3 faults); codex 6, 7 are of the Fit page (C++ only: single-r3-N)
+    def test_r3_parser_table(self):   # the one reading of names, the same table as the C++ test single-r3-parser-table (tests/line_names.json)
+        with open(os.path.join(os.path.dirname(__file__), "line_names.json"), encoding="utf-8") as f:
+            t = json.load(f)
+        for name, line, part, orb in t["names"]:
+            self.assertEqual(x.line_part(name), (line, part), repr(name))
+            self.assertEqual(x.orbital(name, "C 1s"), orb, repr(name))
+        for region, line in t["regions"]:
+            self.assertEqual(x.region_line(region), line, region)
+
+    def test_r3_codex1_share_outside_table(self):   # F 2p3/2 with only its own factor, Ni 2p3/2 alone: no KeyError, the statistical share
+        self.assertAlmostEqual(x.completion("F 2p", {"F 2p3/2": 1.0}), 1.5)
+        self.assertAlmostEqual(x.first_share("Au 4f"), 4 / 7)
+        self.assertAlmostEqual(x.first_share("Ag 3d"), 3 / 5)
+        self.CENTRE.update({"F 2p": 8.0, "Ni 2p": 855.0})
+        r = {"C 1s": self.carbon(40), "F 2p": self.one("F 2p", "F 2p3/2 A", 8.0, 2, 14, 20 * 1.0),
+             "Ni 2p": self.one("Ni 2p", "Ni 2p3/2 A", 855.0, 849, 861, 40 * 2.696, 2)}
+        a = self.ask(r, {"C 1s": 0.278, "F 2p3/2": 1.0})
+        for l in ("C 1s", "F 2p", "Ni 2p"):
+            self.assertTrue(a["rows"][l]["at"] is None or math.isfinite(a["rows"][l]["at"]), l)
+        for l, (lo, hi) in (a["corrected"] or {}).items():
+            self.assertTrue(math.isfinite(lo) and math.isfinite(hi), l)
+
+    def test_r3_codex2_combined_rows(self):   # 'Cu 2p3/2 + Cu 2p1/2' and the like are the whole line, in a factor file and in a name
+        rows = "Cu 2p3/2 + Cu 2p1/2,6\n\"Cu 2p 3/2, Cu 2p 1/2\",6\nCu 2p 3/2-1/2,6\nCu 2p 3/2 and 1/2,6\n"
+        self.assertEqual(self.rsf_file(rows), {"Cu 2p": 6.0})
+        r = {"C 1s": self.carbon(), "Cu 2p": self.one("Cu 2p", "Cu 2p3/2 + Cu 2p1/2 A", 933.0, 927, 939, 50 * 5.321)}
+        self.assertAlmostEqual(self.cu(r), 50, delta=0.5)
+
+    def test_r3_codex3_fraction_spelling(self):   # 'K 2p3 / 2 A' (and 'K<tab>2p 3/2 A', codex 9) in a C 1s scan is potassium: K and C 50 at.% each
+        self.CENTRE.update({"K 2p": 293.0})
+        for n in ("K 2p3 / 2 A", "K\t2p 3/2 A"):
+            r = {"C 1s": spectrum(278.8, 295, {"C 1s A": (284.8, 1.5, 50 * 0.278 * self.H), n: (293.0, 1.5, 50 * 0.977 * self.H)}, seed=0, scale=4)}
+            a = self.ask(r, self.FACTORS)
+            self.assertAlmostEqual(a["rows"]["C 1s"]["at"], 50, delta=0.5, msg=repr(n))
+            self.assertAlmostEqual(a["rows"]["K 2p"]["at"], 50, delta=0.5, msg=repr(n))
+
+    def test_r3_codex4_estimate_key(self):   # Au 4f7/2,4 in use, Au 4f7/2 alone (area 4 x F's at equal at.%): the estimate is 'Au 4f7/2' 4
+        files, keep = [self.path("s.xlsx"), self.path("table.xlsx")], []
+        write_xlsx(files[0], {"F 1s": self.one("F 1s", "F 1s A", 685.0, 679, 691, 50 * 1.0),
+                              "Au 4f": self.one("Au 4f", "Au 4f7/2 A", 84.0, 80, 88, 50 * 4.0, 2)})
+        write_summary(files[1], {"s": {"lines": [("F 1s", 685.0, 50.0, ""), ("Au 4f", 84.0, 50.0, "")]}})
+        old = dict(x.RSF)
+        try:
+            x.RSF["Au 4f7/2"] = 4.0
+            x.run(files, keep)
+            est = x.estimate_rsf([k for k in keep if k[3]], "F 1s")
+        finally:
+            x.RSF.clear()
+            x.RSF.update(old)
+        self.assertNotIn("Au 4f", est)
+        self.assertAlmostEqual(est["Au 4f7/2"][0][1], 4.0, delta=0.05)
+
+    def test_r3_codex5_region_name(self):   # the Ni LMM correction of Mn 2p is the same whether the scan is named 'Mn 2p' or 'Mn 2p 3/2'
+        got = []
+        for k, name in enumerate(("Mn 2p", "Mn 2p 3/2")):
+            r = {"C 1s": self.carbon(40), "Ni 2p": self.one("Ni 2p", "Ni 2p3/2 A", 855.0, 849, 861, 26.96, 1),
+                 name: self.one("Mn 2p", "Mn 2p3/2 A", 641.0, 635, 647, 17.73, 2)}
+            files = []
+            for n, (be, spec, bg, comps) in r.items():   # text exports: the region's name may hold a slash
+                files.append(self.path(f"m{k}_{len(files)}.txt"))
+                write_text(files[-1], n, be, spec, bg, comps)
+            out = next(o for _, o in x.run(files) if getattr(o, "assessment", None))
+            a = checked(out.assessment)
+            if CLI:
+                _same([out.assessment], json.loads(subprocess.run([CLI, "--json", *files], capture_output=True, encoding="utf-8").stdout))
+            got.append({l: tuple(round(v, 6) for v in e) for l, e in (a["corrected"] or {}).items()})
+        self.assertTrue(got[0], "a correction with the scan named Mn 2p")
+        self.assertEqual(got[0], got[1])
+
+    def test_r3_codex8_s_fraction(self):   # 'C 1s1/2,0.5' is C 1s's factor again (as in 0.3.5)
+        self.assertEqual(self.rsf_file("C 1s1/2,0.5\nO 1s,0.780\n"), {"C 1s": 0.5, "O 1s": 0.78})
+
+    def test_r3_agy3_elements_only(self):   # rows of no element ('A 2p', 'M 2p') are no factors; a file of only such rows has none
+        self.assertEqual(self.rsf_file("A 2p,1.0\nC 1s,0.278\n"), {"C 1s": 0.278})
+        self.assertEqual(self.rsf_file("M 2p,1.0\n"), {})
+        self.assertNotIn("A 2p", x.sample_factors([], {}, {"A 2p": 1.0, "C 1s": 0.278}))
+
 
 class Answers(Base):
     """the two answers, what to do, and the marks at their place (librexps_assess.py, src/core/assess.cpp)"""
