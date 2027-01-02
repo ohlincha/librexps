@@ -1289,6 +1289,71 @@ class SingleLine(Base):
         self.assertAlmostEqual(self.cu(self.scans({"C 1s": 50, "Cu 2p": 50}, both=True), {"Cu 2p3/2": 4.0}), 50, delta=0.5)
         self.assertAlmostEqual(self.cu(self.scans({"C 1s": 50, "Cu 2p": 50}), {"Cu 2p3/2": 4.0}), 100 * (3.547 / 4.0) / (3.547 / 4.0 + 1), delta=0.5)
 
+    # review of the fix (codex, 9 faults); faults 1, 4, 5 are of the Fit page (C++ only: librexps-fittest single sf-N)
+    def test_sf_2_first_factor_only(self):   # 'I 3d5/2,4.0' without a whole I 3d entry counts I 3d5/2 measured alone: I 50 at.%
+        r = {"C 1s": spectrum(278.8, 290.8, {"C 1s A": (284.8, 1.5, 50 * 0.278 * self.H)}, seed=0, scale=4),
+             "I 3d": spectrum(612, 625, {"I 3d5/2 A": (619.0, 1.5, 50 * 4.0 * self.H)}, seed=1, scale=4)}
+        self.assertAlmostEqual(self.ask(r, {"C 1s": 0.278, "I 3d5/2": 4.0})["rows"]["I 3d"]["at"], 50, delta=0.5)
+
+    SAME_035 = {   # samples that are not a first line measured alone: {line: (at.%, level, corrected range)} of the Python engine of 0.3.5
+        "ni-half": {"Mn 2p": (20.989, "no", (8.719, 16.04)), "C 1s": (74.411, "change", (71.084, 77.282)), "Ni 2p": (4.600, "change", (12.876, 13.998))},
+        "cu-unnamed": {"Al 2p": (24.753, "no", (0.0, 0.0)), "C 1s": (56.437, "change", (75.002, 75.002)), "Cu 2p": (18.810, "change", (24.998, 24.998))},
+        "fe": {"C 1s": (44.373, "ok", None), "Fe 2p": (11.255, "ok", None), "O 1s": (44.373, "ok", None)}}
+
+    def same_035(self):
+        h, c = self.H, lambda k: spectrum(278.8, 290.8, {"C 1s A": (284.8, 1.5, 40 * 0.278 * self.H)}, seed=k, scale=4)
+        return {"ni-half": {"C 1s": c(0), "Ni 2p": spectrum(866, 880, {"Ni 2p1/2 A": (872.0, 1.5, 10 * h)}, seed=1, scale=4),
+                            "Mn 2p": spectrum(634, 662, {"Mn 2p 3/2 A": (641.0, 1.5, 20 * h), "Mn 2p 1/2 A": (652.8, 1.5, 10 * h)}, seed=2, scale=4)},
+                "cu-unnamed": {"C 1s": c(0), "Cu 2p": spectrum(925, 945, {"Cu 2p A": (933.0, 1.5, 20 * 3.547 * h)}, seed=1, scale=4),
+                               "Al 2p": spectrum(66, 82, {"Al 2p A": (74.0, 1.5, 3 * h)}, seed=2, scale=4)},
+                "fe": {"C 1s": c(0), "O 1s": spectrum(524, 538, {"O 1s A": (531.0, 1.5, 40 * 0.78 * h)}, seed=1, scale=4),
+                       "Fe 2p": spectrum(700, 735, {"Fe 2p 3/2 A": (711.0, 1.5, 20 * h), "Fe 2p 1/2 A": (724.6, 1.5, 10 * h)}, seed=2, scale=4)}}
+
+    def test_sf_3_as_035(self):   # Ni 2p1/2 alone under Mn 2p, an unnamed single Cu peak over Cu 3p in Al 2p, Fe 2p: as in 0.3.5
+        for name, r in self.same_035().items():
+            a = self.ask(r, self.FACTORS, name=f"{name}.xlsx")
+            ends = a["corrected"] or {}
+            for l, (at, level, rng) in self.SAME_035[name].items():
+                self.assertAlmostEqual(a["rows"][l]["at"], at, delta=0.01, msg=(name, l))
+                self.assertEqual(a["rows"][l]["level"], level, (name, l))
+                if rng:
+                    self.assertAlmostEqual(ends[l][0], rng[0], delta=0.01, msg=(name, l))
+                    self.assertAlmostEqual(ends[l][1], rng[1], delta=0.01, msg=(name, l))
+
+    def test_sf_6_spacing(self):   # spaces inside the name change nothing: Cu 50 at.%
+        for n in ("Cu 2p  3/2 A", "Cu  2p 3/2 A"):
+            self.assertAlmostEqual(self.cu(self.scans({"C 1s": 50, "Cu 2p": 50}, cu=n)), 50, delta=0.5, msg=n)
+            self.assertEqual(x.orbital(n, "Cu 2p"), "Cu 2p")
+
+    def test_sf_7_combined_name(self):   # both lines in one name are the whole doublet: whole factor on an area of 5.321 x 10000, Cu 50 at.%
+        for n in ("Cu 2p 3/2 + 1/2 A", "Cu 2p3/2+2p1/2 A", "Cu 2p 3/2&1/2 A"):
+            self.assertFalse(x.named_first(n, "Cu 2p"), n)
+            r = {"C 1s": spectrum(278.8, 290.8, {"C 1s A": (284.8, 1.5, 50 * 0.278 * self.H)}, seed=0, scale=4),
+                 "Cu 2p": spectrum(927, 939, {n: (933.0, 1.5, 50 * 5.321 * self.H)}, seed=1, scale=4)}
+            self.assertAlmostEqual(self.cu(r), 50, delta=0.5, msg=n)
+
+    def test_sf_8_quoted_csv(self):   # quoted rows read as without quotes, in both engines
+        with open(self.path("q.csv"), "w") as f:
+            f.write('"Cu 2p3/2",4.0\n"C 1s","0.278"\n')
+        self.assertEqual(x.load_rsf(self.path("q.csv")), {"Cu 2p3/2": 4.0, "C 1s": 0.278})
+        if CLI:   # the C++ reader: the file's 4.0 for 2p3/2 alone, Cu 46.99 at.%
+            write_xlsx(self.path("s.xlsx"), self.scans({"C 1s": 50, "Cu 2p": 50}))
+            out = json.loads(subprocess.run([CLI, "--rsf", self.path("q.csv"), "--json", self.path("s.xlsx")], capture_output=True, encoding="utf-8").stdout)
+            cu = next(r for r in out[0]["totals"] if r["line"] == "Cu 2p")
+            self.assertAlmostEqual(cu["at"], 100 * (3.547 / 4.0) / (3.547 / 4.0 + 1), delta=0.5)
+
+    def test_sf_9_reference_heading(self):   # --ref "Cu 2p" on 2p3/2 alone: the heading says the factor taken, Cu 2p3/2 = 3.547
+        files = [self.path("s.xlsx"), self.path("table.xlsx")]
+        write_xlsx(files[0], self.scans({"O 1s": 50, "Cu 2p": 50}))
+        write_summary(files[1], {"s": {"lines": [("O 1s", 531.0, 50.0, ""), ("Cu 2p", 933.0, 50.0, "")]}})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            x.main(["--rsf-from", *files, "--ref", "Cu 2p"])
+        self.assertIn("(reference Cu 2p3/2 = 3.547)", out.getvalue())
+        if CLI:
+            said = subprocess.run([CLI, "--rsf-from", *files, "--ref", "Cu 2p"], capture_output=True, encoding="utf-8").stdout
+            self.assertIn("(reference Cu 2p3/2 = 3.547)", said)
+
 
 class Answers(Base):
     """the two answers, what to do, and the marks at their place (librexps_assess.py, src/core/assess.cpp)"""

@@ -422,7 +422,7 @@ def orbital(comp, region):
     'Fe 3p A' in Li 1s), else the region"""
     import re
     m = re.match(r"([A-Z][a-z]?\s+\d[spdf]|(?:Ni|Co) LMM|F KLL)(\s|$)", spaced(comp))   # the Auger lines that overlap a measured line
-    return m.group(1) if m and m.group(1).split()[0] in ELEMENTS else re.sub(r"^([A-Z][a-z]? [0-9][spdf]) [0-9]/2$", r"\1", base(region))
+    return " ".join(m.group(1).split()) if m and m.group(1).split()[0] in ELEMENTS else re.sub(r"^([A-Z][a-z]? [0-9][spdf]) [0-9]/2$", r"\1", base(region))
 
 
 def doublet_at(orb, be):
@@ -1019,13 +1019,21 @@ def first_line(line):
     return line + {"p": "3/2", "d": "5/2", "f": "7/2"}[line[-1]] if line in DOUBLETS else ""
 
 
+def line_name(name):
+    """the one name parser of the factor lookup: spaces simplified, 'Cu2p3/2' -> 'Cu 2p 3/2' (as lineName in C++)"""
+    return spaced(" ".join(name.split()))
+
+
 def named_first(comp, line):
-    """the component is named as the first line of this line's doublet ('Cu 2p 3/2 A', 'Cu2p3/2 A'; not 'Cu 2p 3/20')"""
+    """the component is named as the first line of this line's doublet ('Cu 2p 3/2 A', 'Cu2p3/2 A'; not 'Cu 2p 3/20', nor both
+    lines in one: 'Cu 2p 3/2 + 1/2')"""
     f = first_line(line)
     if not f:
         return False
-    n, want = spaced(comp), f"{line} {f[len(line):]}"
-    return n.startswith(want) and (len(n) == len(want) or n[len(want)].isspace())
+    n, want = line_name(comp), f"{line} {f[len(line):]}"
+    if not n.startswith(want) or len(n) > len(want) and not n[len(want)].isspace():
+        return False
+    return not any(c in n[len(want):] for c in "+&/")
 
 
 def alone_lines(regions, fit):
@@ -1045,24 +1053,35 @@ def alone_lines(regions, fit):
     return {l for l, v in ok.items() if v}
 
 
+def first_share(line):
+    """the first line's part of the doublet's signal: first/whole of Kratos Table 1, else 1/(1 + ratio)"""
+    return PUBLISHED_FIRST[line] / PUBLISHED_RSF[line] if line in PUBLISHED_FIRST else 1 / (1 + DOUBLETS[line][1])
+
+
 def first_factor(line, table):
-    """the first line's own factor: the table's 'Cu 2p3/2' (a user's file), else the whole line's factor times first/whole of
-    Kratos Table 1 (the doublet's area share for lines the table lacks); None without a factor"""
+    """the first line's own factor: the table's 'Cu 2p3/2' (a user's file), else the whole line's factor times first_share;
+    None without a factor"""
     f = first_line(line)
     if f and f in table:
         return table[f]
     if not f or line not in table:
         return None
-    return table[line] * (PUBLISHED_FIRST[line] / PUBLISHED_RSF[line] if line in PUBLISHED_FIRST else 1 / (1 + DOUBLETS[line][1]))
+    return table[line] * first_share(line)
+
+
+def completion(line, table):
+    """a first line measured alone, completed to the whole doublet: whole / first factor, 1/first_share without a whole entry"""
+    f = first_factor(line, table)
+    return table[line] / f if table.get(line, 0) > 0 and f else 1 / first_share(line)
 
 
 def sample_factors(regions, fit, table=None):
     """the factors of one sample: whole lines only; a line measured as its first line alone takes that line's factor"""
     table = RSF if table is None else table
     out = {l: v for l, v in table.items() if len(l.split()) == 2 and "/" not in l}
-    for l in alone_lines(regions, fit):
-        if l in out:
-            out[l] = first_factor(l, table)
+    for l in alone_lines(regions, fit):   # a user's 'I 3d5/2' counts the line measured alone even without a whole 'I 3d' entry
+        if (f := first_factor(l, table)) and f > 0:
+            out[l] = f
     return out
 
 
@@ -1078,8 +1097,8 @@ def load_rsf(path):
     out = {}
     with open(path, newline="") as f:
         for row in csv.reader(f):
-            if len(row) >= 2 and finite(row[1]) and float(row[1]) > 0 and is_line(spaced(row[0])):
-                w = spaced(row[0]).split()
+            if len(row) >= 2 and finite(row[1]) and float(row[1]) > 0 and is_line(line_name(row[0])):
+                w = line_name(row[0]).split()
                 line = f"{w[0]} {w[1]}"
                 if len(w) < 3 or "/" not in w[2]:
                     out[line] = float(row[1])
@@ -1226,7 +1245,7 @@ f"{l}: table has {rel:.2f}× the amount from the fit areas (table {a:.1f} %, are
                     "Recalculate from the final fit. Check factors and transmission correction."))
 
 
-def estimate_rsf(samples, ref="F 1s", use_t=True):
+def estimate_rsf(samples, ref="F 1s", use_t=True, used=None):
     """RSF per line from fit areas and the table's at.% (area / at.% ∝ RSF), each sample scaled so that the
     reference line has its published value (C 1s when a sample has no reference line).
     samples: [(title, regions, fit, table entry)] -> {line: [(title, rsf)]}"""
@@ -1240,6 +1259,8 @@ def estimate_rsf(samples, ref="F 1s", use_t=True):
         alone, published = alone_lines(regions, fit), sample_factors(regions, fit, PUBLISHED_RSF)
         if r0 is None or r0 not in published:
             continue
+        if used is not None:   # the reference factors taken: 'Cu 2p3/2' 3.547 for the reference measured as its first line alone
+            used[first_line(r0) if r0 in alone else r0] = published[r0]
         for l, v in raw.items():
             est.setdefault(first_line(l) if l in alone else l, []).append((title, v / raw[r0] * published[r0]))   # 'Cu 2p3/2': its own factor
     return est
@@ -1524,9 +1545,11 @@ def main(argv):
     if a.rsf_from:
         keep = []
         run(a.rsf_from, keep)
-        est = estimate_rsf([k for k in keep if k[3]], a.ref, not a.no_transmission)
+        used = {}
+        est = estimate_rsf([k for k in keep if k[3]], a.ref, not a.no_transmission, used)
         rows = rsf_table(est)
-        print(f"Sensitivity factors from {len({k[0] for k in keep if k[3]})} samples (reference {a.ref} = {PUBLISHED_RSF.get(a.ref)})")
+        said = ", ".join(f"{l} = {v:g}" for l, v in sorted(used.items())) or f"{a.ref} = {PUBLISHED_RSF.get(a.ref, float('nan')):g}"
+        print(f"Sensitivity factors from {len({k[0] for k in keep if k[3]})} samples (reference {said})")
         print(f"  {'line':7} {'estimate':>9} {'± sd':>7} {'n':>3} {'published':>9}")
         for l, m, sd, n, pub in rows:
             print(f"  {l:7} {m:9.3f} {sd:7.3f} {n:3d} {'' if pub is None else f'{pub:9.3f}':>9}")
