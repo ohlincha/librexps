@@ -1302,6 +1302,14 @@ void setAmounts(SampleFit *all, const QSet<QString> &there) {
     Sample all;   // the fits as Quantify reads them: which factor each line takes (a first line measured alone its own, sampleFactors)
     for (int i = 0; i < out.data.size(); ++i) if (fitOf(i).ok && out.data[i].name == base(out.data[i].name)) all.regions << toRegion(out.data[i], fitOf(i), out.fits[i].doubt);
     const QMap<QString, double> fac = sampleFactors(all);
+    const QSet<QString> single = aloneLines(all);
+    // the factor of what a peak's area holds: a doublet model (ratio > 0) holds both lines, its partner extrapolated beyond the scan
+    // if need be: the whole factor; a single peak of a first line measured alone holds that line only: its own (Quantify reads the
+    // same fit as the first line's area, toRegion)
+    auto per = [&](const Peak &k) {
+        if (k.ratio > 0 && single.contains(k.line)) return rsf().contains(k.line) ? rsf()[k.line] : fac.value(k.line, NAN) * (1 + k.ratio);
+        return fac.value(k.line, NAN);
+    };
     // one line per element by the rule of Quantify (countedLine); how good a line is, is judged from its fit here (docs/fitting.md)
     struct Source { int region = -1; QString line; };
     QMap<QString, QVector<LineSeen>> seen;
@@ -1320,7 +1328,7 @@ void setAmounts(SampleFit *all, const QSet<QString> &there) {
                 area += ps[p].p[Area].value, areaT += ps[p].areaT;
                 for (int q = 0; q < ps.size() && !f.areaCov.isEmpty(); ++q) if (ps[q].line == line) var += f.areaCov[p][q];
             }
-            if (!(area > 0) || !rsf().contains(line)) continue;
+            if (!(area > 0) || !fac.contains(line)) continue;
             const int overlap = overlapped(line, there) && !(other > 0) ? line == QLatin1String("Al 2s") ? 2 : 3 : other > 0.05 * all ? 1 : 0;   // 2 and 3: not in the fit; Cu 3s under Al 2s is a third of Cu 3p under Al 2p
             const bool detected = var > 0 && area > 3 * std::sqrt(var);
             Sample one;
@@ -1337,7 +1345,7 @@ void setAmounts(SampleFit *all, const QSet<QString> &there) {
     double sum = 0;
     for (int i = 0; i < out.data.size(); ++i)
         if (fitOf(i).ok && out.data[i].name == base(out.data[i].name))
-            for (const Peak &k : fitOf(i).model.peaks) if (counts(k, i) && rsf().contains(k.line)) sum += k.areaT / fac.value(k.line);
+            for (const Peak &k : fitOf(i).model.peaks) if (counts(k, i) && fac.contains(k.line)) sum += k.areaT / per(k);
     double var = 0;
     QMap<int, double> share, rel;
     QSet<QString> lines;
@@ -1348,13 +1356,13 @@ void setAmounts(SampleFit *all, const QSet<QString> &there) {
         const auto &ps = f.model.peaks;
         bool two = false;
         for (const Peak &k : ps) if (counts(k, i) && k.areaT > 0) lines << k.line;
-        for (const Peak &k : ps) if (counts(k, i)) share[i] += k.areaT / fac.value(k.line) / sum, two = two || k.line != line;
+        for (const Peak &k : ps) if (counts(k, i)) share[i] += k.areaT / per(k) / sum, two = two || k.line != line;
         if (!share.contains(i)) continue;
         rel[i] = f.total > 0 ? f.totalErr / f.total : 0;   // NaN: then no at.% of this sample has an uncertainty
         if (two && std::isfinite(rel[i])) {   // C and K from one scan
             double v = 0;
             for (int p = 0; p < ps.size(); ++p) for (int q = 0; q < ps.size(); ++q)
-                if (counts(ps[p], i) && counts(ps[q], i)) v += ps[p].perArea / fac.value(ps[p].line) * ps[q].perArea / fac.value(ps[q].line) * f.areaCov[p][q];
+                if (counts(ps[p], i) && counts(ps[q], i)) v += ps[p].perArea / per(ps[p]) * ps[q].perArea / per(ps[q]) * f.areaCov[p][q];
             rel[i] = std::sqrt(std::max(0.0, v)) / sum / share[i];
         }
         // a line that misses its data: what its area may be wrong by goes into the at.% of all the others. The area of a line derived from it
@@ -1367,7 +1375,7 @@ void setAmounts(SampleFit *all, const QSet<QString> &there) {
         const auto &ps = f.model.peaks;
         const double others = std::max(0.0, var - share[i] * share[i] * rel[i] * rel[i]);
         double own2 = 0;
-        auto g = [&](int j) { return !counts(ps[j], i) ? 0.0 : ((in(j) ? 1 : 0) - x) * ps[j].perArea / fac.value(ps[j].line) / sum; };
+        auto g = [&](int j) { return !counts(ps[j], i) ? 0.0 : ((in(j) ? 1 : 0) - x) * ps[j].perArea / per(ps[j]) / sum; };
         for (int p = 0; p < ps.size(); ++p) for (int q = 0; q < ps.size(); ++q) if (g(p) != 0 && g(q) != 0) own2 += g(p) * g(q) * f.areaCov[p][q];
         double off = 0;   // and what the area of this line itself may be wrong by, when it misses its data
         if (f.total > 0 && (f.misses() || f.totalDoubtful())) off = (1 - share[i]) * x * std::min(1., f.wrongBy());
@@ -1378,7 +1386,7 @@ void setAmounts(SampleFit *all, const QSet<QString> &there) {
             if (second >= 0 && i != second) continue;
             for (Peak &k : fitOf(i).model.peaks) {
                 if (!fitOf(i).ok || !share.contains(i) || !counts(k, i)) continue;
-                k.at = 100 * k.areaT / fac.value(k.line) / sum;
+                k.at = 100 * k.areaT / per(k) / sum;
                 // d(at)/d(area) over the components of this line, their covariance included; the other lines are independent
                 const double x = k.at / 100;
                 const Fit &f = fitOf(i);
@@ -1392,7 +1400,7 @@ void setAmounts(SampleFit *all, const QSet<QString> &there) {
             if (!f.ok || !share.contains(i)) continue;
             const QString line = base(out.data[i].name);
             if (with.value(texts::element(line)).line != line || with.value(texts::element(line)).region != i) continue;   // only K is counted from here
-            f.at = 100 * std::accumulate(f.model.peaks.cbegin(), f.model.peaks.cend(), 0.0, [&](double a, const Peak &k) { return a + (k.line == line ? k.areaT : 0); }) / fac.value(line) / sum;
+            f.at = 100 * std::accumulate(f.model.peaks.cbegin(), f.model.peaks.cend(), 0.0, [&](double a, const Peak &k) { return a + (k.line == line ? k.areaT / per(k) : 0); }) / sum;
             // another total of this line: its share changes, and so does the sum
             auto with = [&](double total) { const double q = f.at / 100 * total / f.total; return 100 * q / (1 - f.at / 100 + q); };
             f.atLow = with(f.low), f.atHigh = with(f.high);
@@ -1493,7 +1501,12 @@ SampleFit sampleOrStop(const Sample &s, const QMap<QString, Model> &models, bool
         if (!o.fit.ok && g->hasFit()) o.fit = fitOrStop(*g, modelFrom(*g), stop);
         const Fit &f = o.fit;
         if (!f.ok) return o;
-        for (int j = 0; j < f.model.peaks.size(); ++j) if (const Peak &k = f.model.peaks[j]; k.line == line) { o.area += k.areaT; if (!o.main() || k.areaT > o.main()->areaT) o.largest = j; }
+        // a first line measured alone stands for the whole doublet, as in the assessment (completion): a single peak of it is completed,
+        // a doublet model (ratio > 0) holds both lines already
+        Sample one;
+        one.regions << toRegion(*g, f);
+        const double times = aloneLines(one).contains(line) ? completion(line, wholeRsf()) : 1;
+        for (int j = 0; j < f.model.peaks.size(); ++j) if (const Peak &k = f.model.peaks[j]; k.line == line) { o.area += k.ratio > 0 ? k.areaT : k.areaT * times; if (!o.main() || k.areaT > o.main()->areaT) o.largest = j; }
         o.err = std::isfinite(f.noiseErr) && f.total > 0 ? o.area * f.noiseErr / f.total : 0.1 * o.area;   // without the shape, which must not change the fit here: small against the range of the factor
         if (f.chi2r > Misfit) o.err = std::hypot(o.err, 0.1 * o.area);   // the fit misses the data: 10 %, an assumption
         return o;

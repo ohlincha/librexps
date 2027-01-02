@@ -54,7 +54,12 @@ const QMap<QString, double> &publishedFirstRsf();     // Kratos Table 1, the fir
 QString firstLine(const QString &line);               // "Cu 2p" -> "Cu 2p3/2"; empty for a line without a doublet
 bool namedFirst(const QString &comp, const QString &line);   // the component is named as the first line of this line's doublet
 QSet<QString> aloneLines(const Sample &s);            // the lines of which only the first line was measured
+QString lineName(const QString &name);                // the one name parser of the factor lookup: spaces simplified, "Cu2p3/2" -> "Cu 2p 3/2"
 double firstFactor(const QString &line, const QMap<QString, double> &table);   // NaN: no factor for the line
+double firstShare(const QString &line);               // the first line's part of the doublet's signal (Kratos first/whole, else 1/(1+ratio))
+// a first line measured alone, completed to the whole doublet: whole ÷ first factor of the table, 1/firstShare without a whole entry
+double completion(const QString &line, const QMap<QString, double> &table);
+QMap<QString, double> wholeRsf();                     // the factors in use, the instrument's own for lines they lack (as the assessment)
 // the factors of one sample: whole lines only, a line measured as its first line alone with that line's factor
 QMap<QString, double> sampleFactors(const Sample &s, const QMap<QString, double> &table = rsf());
 QString factorNote(const QString &line, const QMap<QString, double> &factors, const QSet<QString> &alone);   // the note beside the at.%
@@ -69,7 +74,8 @@ private:
 };
 QMap<QString, double> lineAreas(const Sample &s, bool transmission = true);
 struct RsfEstimate { QString line; double mean, sd; int n; double published; };
-QVector<RsfEstimate> estimateRsf(const QVector<QPair<Sample, TableEntry>> &data, const QString &ref = QStringLiteral("F 1s"));
+// used: the reference factors actually taken ("Cu 2p3/2" 3.547 for the reference measured as its first line alone, "C 1s" where it is missing)
+QVector<RsfEstimate> estimateRsf(const QVector<QPair<Sample, TableEntry>> &data, const QString &ref = QStringLiteral("F 1s"), QMap<QString, double> *used = nullptr);
 bool saveRsf(const QString &path, const QVector<RsfEstimate> &rows);
 QString rsfCsv(const QVector<RsfEstimate> &rows);   // what saveRsf writes
 

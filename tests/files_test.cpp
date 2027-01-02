@@ -14,6 +14,8 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QFile>
 #include <QStringEncoder>
 #include <QTemporaryDir>
@@ -516,6 +518,70 @@ const std::map<std::string, std::function<void()>> &tests() {
             check(within(b, 50), "both lines: whole factor 5.321, Cu 50 at.%, got " + num(b));
             const double want = 100 * (35470 / 4.0) / (35470 / 4.0 + 10000);   // 46.99
             check(within(a, want), QStringLiteral("2p3/2 alone: the file's 4.0, Cu %1 at.%, got %2").arg(num(want), num(a)));
+        }},
+        // review of the fix, fault 2: a user's "I 3d5/2,4.0" without a whole I 3d entry counts I 3d5/2 measured alone (I 50 at.%)
+        {"sf-2-first-factor-only", [] {
+            const Factors f(QStringLiteral("I 3d5/2,4.0\n"));
+            const Sample s = load("sf-2", {carbon(), {QStringLiteral("I 3d"), 625, 612, {{QStringLiteral("I 3d5/2 A"), 619.0, 40000}}}});
+            check(within(atOf(s, "I 3d"), 50), "I 3d5/2 alone with only I 3d5/2,4.0 in the file: I 50 at.%, got " + num(atOf(s, "I 3d")));
+        }},
+        // review of the fix, fault 3: samples that are not a first line measured alone give the numbers of 0.3.5 (Python engine of 0.3.5 on
+        // the same text exports): Ni 2p1/2 alone under Mn 2p, both Cu lines, an unnamed single Cu peak over Cu 3p in Al 2p, Fe 2p with O and C
+        {"sf-3-as-035", [] {
+            struct Want { const char *line; double at; Level level; double lo, hi; };
+            const auto same = [](const QString &name, const QVector<Scan> &scans, const QVector<Want> &want) {
+                const Assessment a = assess(load(name, scans));
+                const QJsonObject ends = toJson(a)["corrected"].toObject();
+                for (const Want &w : want) {
+                    const TotalRow r = rowOf(a, QLatin1String(w.line));
+                    check(within(r.at, w.at, 0.01) && r.level == w.level, QStringLiteral("%1 %2: %3 at.% as in 0.3.5, got %4 (level %5)").arg(name, QLatin1String(w.line), num(w.at), num(r.at)).arg(int(r.level)));
+                    if (std::isnan(w.lo)) continue;
+                    const QJsonArray e = ends[QLatin1String(w.line)].toArray();
+                    check(e.size() == 2 && within(e[0].toDouble(), w.lo, 0.01) && within(e[1].toDouble(), w.hi, 0.01),
+                          QStringLiteral("%1 %2: corrected %3-%4 as in 0.3.5, got %5-%6").arg(name, QLatin1String(w.line), num(w.lo), num(w.hi), num(e[0].toDouble()), num(e[1].toDouble())));
+                }
+            };
+            same("v-ni-half", {carbon(), {QStringLiteral("Ni 2p"), 880, 866, {{QStringLiteral("Ni 2p1/2 A"), 872.0, 10000}}},
+                               {QStringLiteral("Mn 2p"), 662, 634, {{QStringLiteral("Mn 2p 3/2 A"), 641.0, 20000}, {QStringLiteral("Mn 2p 1/2 A"), 652.8, 10000}}}},
+                 {{"Mn 2p", 47.495, Level::No, 20.741, 34.357}, {"Ni 2p", 10.409, Level::Change, 27.579, 33.299}, {"C 1s", 42.096, Level::Change, 38.064, 45.960}});
+            same("v-cu-both", {carbon(), both()}, {{"Cu 2p", 50.0, Level::Ok, NAN, NAN}, {"C 1s", 50.0, Level::Ok, NAN, NAN}});
+            same("v-cu-unnamed", {carbon(), alone(QStringLiteral("Cu 2p A")), {QStringLiteral("Al 2p"), 82, 66, {{QStringLiteral("Al 2p A"), 74.0, 3000}}}},
+                 {{"Al 2p", 51.283, Level::No, 0, 0}, {"Cu 2p", 19.486, Level::Change, 39.998, 39.998}, {"C 1s", 29.231, Level::Change, 60.002, 60.002}});
+            same("v-fe", {carbon(), other(QStringLiteral("O 1s"), 531.0, 7800), {QStringLiteral("Fe 2p"), 735, 700, {{QStringLiteral("Fe 2p 3/2 A"), 711.0, 20000}, {QStringLiteral("Fe 2p 1/2 A"), 724.6, 10000}}}},
+                 {{"Fe 2p", 33.655, Level::Ok, NAN, NAN}, {"O 1s", 33.173, Level::Ok, NAN, NAN}, {"C 1s", 33.173, Level::Ok, NAN, NAN}});
+        }},
+        // review of the fix, fault 6: spaces inside the name change nothing (Cu 50 at.%)
+        {"sf-6-spacing", [] {
+            for (const char *n : {"Cu 2p  3/2 A", "Cu  2p 3/2 A", " Cu 2p 3/2 A"}) {
+                const double a = atOf(load(QStringLiteral("sf-6-%1").arg(QString::fromLatin1(n).count(QLatin1Char(' '))), {carbon(), alone(QLatin1String(n))}), "Cu 2p");
+                check(within(a, 50), QStringLiteral("\"%1\" alone: Cu 50 at.%, got %2").arg(QLatin1String(n), num(a)));
+            }
+        }},
+        // review of the fix, fault 7: a component named as both lines in one is the whole doublet: whole factor (area 5.321 x 10000, Cu 50 at.%)
+        {"sf-7-combined-name", [] {
+            for (const char *n : {"Cu 2p 3/2 + 1/2 A", "Cu 2p3/2+2p1/2 A", "Cu 2p 3/2&1/2 A"}) {
+                const double a = atOf(load(QStringLiteral("sf-7-%1").arg(QString::fromLatin1(n).size()), {carbon(), alone(QLatin1String(n), 925, 53210)}), "Cu 2p");
+                check(within(a, 50), QStringLiteral("\"%1\": whole factor, Cu 50 at.%, got %2").arg(QLatin1String(n), num(a)));
+            }
+        }},
+        // review of the fix, fault 8: quoted rows of a factor file read as without quotes (as Python's csv module)
+        {"sf-8-quoted-csv", [] {
+            const Factors f(QStringLiteral("\"Cu 2p3/2\",4.0\n\"C 1s\",\"0.278\"\n"));
+            check(std::abs(rsf().value(QStringLiteral("Cu 2p3/2")) - 4.0) < 1e-9 && std::abs(rsf().value(QStringLiteral("Cu 2p")) - 5.321) < 1e-9, "\"Cu 2p3/2\",4.0: the first line's own 4.0, Cu 2p stays 5.321");
+            const double a = atOf(load("sf-8", {carbon(), alone()}), "Cu 2p"), want = 100 * (35470 / 4.0) / (35470 / 4.0 + 10000);
+            check(within(a, want), QStringLiteral("2p3/2 alone: the file's 4.0, Cu %1 at.%, got %2").arg(num(want), num(a)));
+        }},
+        // review of the fix, fault 9: the reference factor the estimate took, for the heading: Cu 2p3/2 3.547 for --ref "Cu 2p" measured alone
+        {"sf-9-reference-said", [] {
+            const Sample s = load("sf-9", {other(QStringLiteral("O 1s"), 531.0, 7800), alone()}), b = load("sf-9-both", {other(QStringLiteral("O 1s"), 531.0, 7800), both()});
+            TableEntry t;
+            t.lines[QStringLiteral("Cu 2p")] << TableRow{933.0, 50, QString()};
+            t.lines[QStringLiteral("O 1s")] << TableRow{531.0, 50, QString()};
+            QMap<QString, double> used, whole;
+            estimateRsf({qMakePair(s, t)}, QStringLiteral("Cu 2p"), &used);
+            estimateRsf({qMakePair(b, t)}, QStringLiteral("Cu 2p"), &whole);
+            check(used.size() == 1 && std::abs(used.value(QStringLiteral("Cu 2p3/2")) - 3.547) < 1e-9, QStringLiteral("2p3/2 alone: reference Cu 2p3/2 = 3.547 (%1)").arg(QStringList(used.keys()).join(QLatin1Char(','))));
+            check(whole.size() == 1 && std::abs(whole.value(QStringLiteral("Cu 2p")) - 5.321) < 1e-9, "both lines: reference Cu 2p = 5.321");
         }},
     };
     return t;

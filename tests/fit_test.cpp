@@ -3042,7 +3042,7 @@ void sameNames(const QString &folder) {
 // whole, 2p3/2 3.547) on the Fit page as on Quantify. Areas: Cu 2p3/2 35470 = 3.547 x 10000, C 1s 2780 = 0.278 x 10000: Cu 50 at.%.
 // IDs: the faults of the two earlier attempts (a1-N, a2-N); the others are in librexps-filestest single.
 namespace {
-SampleFit cuAlone(std::mt19937 &g) {
+SampleFit cuAlone(std::mt19937 &g, double ratio = 0) {   // ratio > 0: a doublet model, its partner beyond the scan
     const auto peak = [](const char *name, const char *line, double be, double w) {
         Peak k;
         k.name = name, k.line = line, k.p[Centre] = Param::free(be, be - 1, be + 1), k.p[Fwhm] = Param::free(w, 0.8, 3);
@@ -3053,7 +3053,8 @@ SampleFit cuAlone(std::mt19937 &g) {
     s.regions << make("C 1s", 279, 293, {{284.8, 1.3, 2780}}, 300, 0.01, 20, g) << make("Cu 2p", 925, 945, {{933.0, 1.4, 35470}}, 1500, 0.01, 20, g);
     Model c, cu;
     c.region = "C 1s", c.lo = 280, c.hi = 292, c.peaks << peak("C 1s A", "C 1s", 284.8, 1.3);
-    cu.region = "Cu 2p", cu.lo = 926, cu.hi = 944, cu.peaks << peak("Cu 2p 3/2 A", "Cu 2p", 933.0, 1.4);   // one peak, no partner: ratio 0
+    cu.region = "Cu 2p", cu.lo = 926, cu.hi = 944, cu.peaks << peak(ratio > 0 ? "Cu 2p A" : "Cu 2p 3/2 A", "Cu 2p", 933.0, 1.4);   // one peak, no partner: ratio 0
+    if (ratio > 0) cu.peaks[0].split = 19.8, cu.peaks[0].ratio = ratio;
     return fitSample(s, {{"C 1s", c}, {"Cu 2p", cu}});
 }
 int regionOf(const SampleFit &f, const char *name) {
@@ -3107,6 +3108,88 @@ const std::map<std::string, std::function<void()>> &singleLine() {
             for (const Assigned &s : assignSample(t)) if (s.name == "Cu 2p 3/2 A") share = s.at;
             check(std::abs(share - 50) < 1.5, "species share of Cu 2p3/2 A: 50 %", share);
         }},
+        // review of the fix, fault 1: the factor follows what the area holds. A doublet model (ratio 0.5) holds both lines, its partner beyond
+        // the scan: whole factor; a single peak (ratio 0) the first line: its own. Fit page and Quantify both 50 at.%
+        {"sf-1-fit-doublet", [] {
+            for (const double ratio : {0.0, 0.5}) {
+                std::mt19937 g(5);
+                const SampleFit f = cuAlone(g, ratio);
+                const int i = regionOf(f, "Cu 2p");
+                const double page = i >= 0 ? f.fits[i].fit.at : NAN;
+                double peak = NAN;
+                if (i >= 0) for (const Peak &k : f.fits[i].fit.model.peaks) if (k.line == "Cu 2p") peak = k.at;
+                Sample t = toSample(f);
+                checkSample(&t);
+                double quant = NAN;
+                for (const TotalRow &r : assess(t).totals) if (r.line == "Cu 2p") quant = r.at;
+                std::printf("  ratio %.1f: Fit page %.2f (peak %.2f), Quantify %.2f\n", ratio, page, peak, quant);
+                check(std::abs(page - 50) < 1.5 && std::abs(peak - 50) < 1.5, "Fit page: Cu 50 at.%", page);
+                check(std::abs(quant - 50) < 1.5, "Quantify: Cu 50 at.%", quant);
+                check(std::abs(page - quant) < 0.1, "the same on both pages", page - quant);
+            }
+        }},
+        // review of the fix, fault 4: Cu 3p under Al 2p is constrained from the whole Cu 2p, also when only 2p3/2 was measured and fitted as one
+        // peak (completed to both, as the assessment does): the expected Cu 3p area is the same as with both lines measured
+        {"sf-4-overlap-constraint", [] {
+            const auto expect = [](bool both) {
+                std::mt19937 g(9);
+                const auto peak = [](const char *name, const char *line, double be, double w) {
+                    Peak k;
+                    k.name = name, k.line = line, k.p[Centre] = Param::free(be, be - 1, be + 1), k.p[Fwhm] = Param::free(w, 0.8, 3);
+                    return k;
+                };
+                Sample s;
+                s.name = both ? "Cu both" : "Cu 2p3/2 alone";
+                s.regions << make("C 1s", 279, 293, {{284.8, 1.3, 2780}}, 300, 0.01, 20, g) << make("Cu 2p", 925, both ? 965 : 945, {{933.0, 1.4, 53210, 19.8, 0.5}}, 1500, 0.01, 20, g);
+                std::mt19937 h(4);   // the same Al 2p data in both
+                s.regions << make("Al 2p", 67, 85, {{74.3, 1.4, 3000, 0.44, 0.5}, {75.1, 2.4, 0.15 * 53210, 2.3, 0.5, Shape::Voigt, 0.7}}, 300, 0.01, 20, h);
+                Model c, cu;
+                c.region = "C 1s", c.lo = 280, c.hi = 292, c.peaks << peak("C 1s A", "C 1s", 284.8, 1.3);
+                cu.region = "Cu 2p", cu.lo = 926, cu.hi = both ? 964 : 944, cu.peaks << peak(both ? "Cu 2p A" : "Cu 2p 3/2 A", "Cu 2p", 933.0, 1.4);
+                if (both) cu.peaks[0].split = 19.8, cu.peaks[0].ratio = 0.5;
+                const SampleFit f = fitSample(s, {{"C 1s", c}, {"Cu 2p", cu}});
+                const int i = regionOf(f, "Al 2p");
+                double a = NAN;
+                if (i >= 0) for (const Expected &e : expected(f, i)) if (e.line == "Cu 3p" && e.from == "Cu 2p") a = e.area;
+                return a;
+            };
+            const double one = expect(false), two = expect(true);
+            std::printf("  Cu 3p expected: 2p3/2 alone %.0f, both lines %.0f\n", one, two);
+            check(std::isfinite(one) && std::isfinite(two) && std::abs(one / two - 1) < 0.05, "Cu 3p expected from the whole Cu 2p in both", one / two);
+        }},
+        // review of the fix, fault 5: the survey check of an unmeasured C 1s divides survey areas only, so the whole factor: with Cu 2p3/2 alone
+        // in its narrow scan the answer is the same as with both lines, for every size of the Cu signal in the survey
+        {"sf-5-survey", [] {
+            const auto part = [](bool both, double cu) {
+                const auto peak = [](const char *name, const char *line, double be, double w) {
+                    Peak k;
+                    k.name = name, k.line = line, k.p[Centre] = Param::free(be, be - 1, be + 1), k.p[Fwhm] = Param::free(w, 0.8, 3);
+                    return k;
+                };
+                Sample s;
+                s.name = "survey";
+                std::mt19937 h(7);   // the same survey in both
+                const Region w = make("survey", 0, 1100, {{531.5, 2.8, 2000}, {687.9, 2.8, 2000}, {933.0, 2.8, cu, 19.8, 0.5}}, 600, 0, 20, h);
+                for (int i = 0; i < w.be.size(); i += 5) s.survey << qMakePair(w.be[i], w.spec[i]);
+                std::mt19937 g(11);
+                s.regions << make("F 1s", 680, 696, {{687.9, 1.7, 5000}}, 400, 0.01, 1.3, g) << make("O 1s", 524, 538, {{531.5, 1.6, 7800}}, 400, 0.01, 1.3, g)
+                          << make("Cu 2p", 925, both ? 965 : 945, {{933.0, 1.4, 53210, 19.8, 0.5}}, 1500, 0.01, 20, g);
+                Model f, o, c;
+                f.region = "F 1s", f.lo = 681, f.hi = 695, f.peaks << peak("F 1s A", "F 1s", 687.9, 1.7);
+                o.region = "O 1s", o.lo = 525, o.hi = 537, o.peaks << peak("O 1s A", "O 1s", 531.5, 1.6);
+                c.region = "Cu 2p", c.lo = 926, c.hi = both ? 964 : 944, c.peaks << peak(both ? "Cu 2p A" : "Cu 2p 3/2 A", "Cu 2p", 933.0, 1.4);
+                if (both) c.peaks[0].split = 19.8, c.peaks[0].ratio = 0.5;
+                return partOnly(fitSample(s, {{"F 1s", f}, {"O 1s", o}, {"Cu 2p", c}}));
+            };
+            int differ = 0, open = 0, absent = 0;
+            for (double cu = 1e4; cu < 5e6; cu *= 1.4) {
+                const QString a = part(false, cu), b = part(true, cu);
+                differ += a != b, open += !b.isEmpty(), absent += b.isEmpty();
+                if (a != b) std::printf("  Cu %.0f in the survey: 2p3/2 alone \"%s\", both \"%s\"\n", cu, qPrintable(a), qPrintable(b));
+            }
+            check(open > 0 && absent > 0, "the sizes tried cross the limit", open);
+            check(differ == 0, "the same answer with 2p3/2 alone as with both lines", differ);
+        }},
     };
     return t;
 }
@@ -3147,7 +3230,7 @@ int main(int argc, char **argv) {
         if (std::string(argv[1]) == "single") {
             const auto &t = singleLine();
             const std::string id = argc > 2 ? argv[2] : "";
-            if (!t.count(id)) { std::printf("single: a1-4-mn-metal-proposal a2-4-fit-page a2-5-uncertainty\n"); return 2; }
+            if (!t.count(id)) { std::printf("single: a1-4-mn-metal-proposal a2-4-fit-page a2-5-uncertainty sf-1-fit-doublet sf-4-overlap-constraint sf-5-survey\n"); return 2; }
             t.at(id)();
             std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
             return failures ? 1 : 0;

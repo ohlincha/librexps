@@ -49,6 +49,12 @@ add_test(NAME single-a2-6-two-lines COMMAND librexps-filestest single a2-6-two-l
 add_test(NAME single-a2-7-species-present COMMAND librexps-filestest single a2-7-species-present)
 add_test(NAME single-a2-8-factor-reference COMMAND librexps-filestest single a2-8-factor-reference)
 add_test(NAME single-pre-user-single-factor COMMAND librexps-filestest single pre-user-single-factor)
+add_test(NAME single-sf-2-first-factor-only COMMAND librexps-filestest single sf-2-first-factor-only)
+add_test(NAME single-sf-3-as-035 COMMAND librexps-filestest single sf-3-as-035)
+add_test(NAME single-sf-6-spacing COMMAND librexps-filestest single sf-6-spacing)
+add_test(NAME single-sf-7-combined-name COMMAND librexps-filestest single sf-7-combined-name)
+add_test(NAME single-sf-8-quoted-csv COMMAND librexps-filestest single sf-8-quoted-csv)
+add_test(NAME single-sf-9-reference-said COMMAND librexps-filestest single sf-9-reference-said)
 add_executable(librexps-sigmatest tests/sigma_test.cpp)   # the uncertainty of the at.%
 target_link_libraries(librexps-sigmatest PRIVATE xps_core)
 add_test(NAME uncertainty COMMAND librexps-sigmatest)
@@ -88,6 +94,9 @@ add_test(NAME fitting-lines COMMAND librexps-fittest lines)   # what the other l
 add_test(NAME single-a1-4-mn-metal-proposal COMMAND librexps-fittest single a1-4-mn-metal-proposal)
 add_test(NAME single-a2-4-fit-page COMMAND librexps-fittest single a2-4-fit-page)
 add_test(NAME single-a2-5-uncertainty COMMAND librexps-fittest single a2-5-uncertainty)
+add_test(NAME single-sf-1-fit-doublet COMMAND librexps-fittest single sf-1-fit-doublet)
+add_test(NAME single-sf-4-overlap-constraint COMMAND librexps-fittest single sf-4-overlap-constraint)
+add_test(NAME single-sf-5-survey COMMAND librexps-fittest single sf-5-survey)
 add_test(NAME fitting-study COMMAND librexps-fittest study)   # many minutes: only with LIBREXPS_FIT_STUDY=1
 set_tests_properties(fitting-study PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200)
 if(DEFINED ENV{pythonLocation})   # CI: the interpreter actions/setup-python installed (with openpyxl)

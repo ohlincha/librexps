@@ -507,7 +507,8 @@ Evidence evidence(const SampleFit &s, int region, const Peak &k, const QString &
             const double ratio = here > 0 && t.n > 0 ? double(t.n) / here : 1.0 / 6;
             if (!rsf().contains(k.line) || !rsf().contains(there) || !std::isfinite(k.areaT)) continue;
             if (fac.isEmpty()) fac = sampleFactors(toSample(s));   // this line's factor as Quantify takes it; `there` is not measured: whole
-            if (part * k.p[Area].value / fac.value(k.line, rsf()[k.line]) * ratio * rsf()[there] > limit) e = Evidence::Excluded;
+            // a doublet model (ratio > 0) holds both lines: the whole factor; a single peak of a first line alone its own
+            if (part * k.p[Area].value / (k.ratio > 0 ? rsf()[k.line] : fac.value(k.line, rsf()[k.line])) * ratio * rsf()[there] > limit) e = Evidence::Excluded;
         }
     }
     return e;
@@ -554,7 +555,6 @@ static bool noneInSurvey(const SampleFit &s, const QString &line) {
     const Net here = net(lo, hi);
     if (!std::isfinite(here.area) || here.area > 3 * here.err) return false;
     double all = 0;
-    const QMap<QString, double> fac = sampleFactors(toSample(s));   // each measured line's factor as Quantify takes it; C 1s, O 1s: whole
     for (int i = 0; i < s.fits.size(); ++i) {
         const Fit &f = s.fits[i].fit;
         const QString own = base(s.data[i].name);
@@ -562,7 +562,7 @@ static bool noneInSurvey(const SampleFit &s, const QString &line) {
         if (f.ok) for (const Peak &k : f.model.peaks) if (k.line == own && std::isfinite(k.at) && (!big || k.p[Area].value > big->p[Area].value)) big = &k;
         if (!big || !rsf().contains(own)) continue;
         const auto [l, h] = window(big->top);
-        if (const Net n = net(l, h); n.area > 3 * n.err) all += n.area / fac.value(own, rsf()[own]);
+        if (const Net n = net(l, h); n.area > 3 * n.err) all += n.area / rsf()[own];   // the survey holds the whole doublet: the whole factor
     }
     return (std::max(0., here.area) + 3 * here.err) / rsf()[line] < 0.01 * all;
 }

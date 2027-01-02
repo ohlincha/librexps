@@ -41,6 +41,14 @@ constexpr double LmmLow = 0.24, LmmHigh = 0.56;
 // the Auger lines under Fe 2p have no ratio to report; they are at most about this part of the element's 2p (docs/rsf.md), and
 // are not mentioned when even that is under 5 % of Fe 2p
 constexpr double LmmFe = 0.25;
+// 2p1/2 and 2p3/2 cross-sections (Scofield), an energy between the two peaks, and the distance below which only one was fitted:
+// the two are 20, 17 and 15 eV apart, a satellite at most 13 eV from its peak. Not for a first line measured alone (aloneLines),
+// which is completed by its factors and is in the at.% whole already
+struct Halves { double low, high, middle, apart; };
+const QMap<S, Halves> &halves() {
+    static const QMap<S, Halves> m{{"Cu", {8.66, 16.73, 947, 15}}, {"Ni", {7.57, 14.61, 867, 15}}, {"Co", {6.54, 12.62, 787.5, 14}}};
+    return m;
+}
 // the part of Ni 3p on one side of an energy: without and with its satellites. Peak 67.6 eV, 3.0 eV wide, 62 % of the area;
 // satellites 70.4 eV, 5.3 eV wide (mixed oxide: R. T. Haasch, Surf. Sci. Spectra 26 (2019), docs/rsf.md)
 QPair<double, double> ni3p(double cut, bool above) {
@@ -463,8 +471,15 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
         const bool hasMain = areas.value(main) > 0, known = sigmas().contains(el) && !(lmm && line != "Mn 2p");   // known: its share can be calculated from 2p
         bool half = false;
         double full = areas.value(main), times = 1;
-        if (hasMain && aloneSet.contains(main) && factors.contains(main)) {   // only its first line measured (the rule of the factors): completed to both by the factors
-            half = true, times = whole[main] / factors[main], full *= times;
+        const bool firstOnly = hasMain && aloneSet.contains(main) && factors.contains(main);   // only its first line measured (the rule of the factors)
+        if (firstOnly) {   // completed to both by the factors; its at.% is whole already
+            half = true, times = completion(main, whole), full *= times;
+        } else if (halves().contains(el) && hasMain) {   // a scan or fit of one peak of the doublet only: the other from the cross-sections (as in 0.3.5)
+            const Halves h = halves()[el];
+            double a = INFINITY, z = -INFINITY;
+            for (const Region &q : first) for (const Component &c : fit.value(q.name)) if (orbitalOf(c.name, q.name) == main && c.area > 0) a = std::min(a, c.centre), z = std::max(z, c.centre);
+            half = z - a < h.apart;
+            if (half) times = (h.low + h.high) / (a < h.middle ? h.high : h.low), full *= times;
         }
         if (own && r->doubt && !doubted.contains(line) && areas.value(line) > 0) {   // said once for all of them
             doubted << line;
@@ -540,10 +555,10 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
         const S shape = el0(line) == "Li" && other.endsWith("3p") ? " The Li value also depends on the assumed shape of " + other + "." : S();
         if (share) {
             rng = percentRange(s0, s1);
-            const double scale = whole[main] / factors[line];   // `full` is the whole doublet's area
+            const double scale = (firstOnly ? factors[main] * times : whole[main]) / factors[line];   // `full` is the whole doublet's area
             const auto e = tens(s0, s1);
             if (!soft && (!far || hasMain))   // with F KLL in Ni 2p the amount of Ni is open too; the tail of Ni 3p alone says little about it
-                taken << Taken{el, other, main, line, {e.first >= 10 ? e.first / 100.0 : 0.0, e.second >= 10 ? e.second / 100.0 : 0.0}, {r0 * scale * fraction.first, r1 * scale * fraction.second}, gap.whole, 1, s1 > 0.05};   // times 1: a 2p3/2 measured alone is in the at.% whole already (its own factor)
+                taken << Taken{el, other, main, line, {e.first >= 10 ? e.first / 100.0 : 0.0, e.second >= 10 ? e.second / 100.0 : 0.0}, {r0 * scale * fraction.first, r1 * scale * fraction.second}, gap.whole, el == "Ni" && !firstOnly ? times : 1, s1 > 0.05};   // a 2p3/2 measured alone is in the at.% whole already (its own factor)
             // where, how much and, of the reasons to doubt the numbers, the first
             details = where + cap(rng) + " of the " + line + " signal may be " + el + ", estimated from " + how + " (" + other + " is " + f0(100 * r0) + "–" + f0(100 * r1) + " % as strong as " + main + "). "
                 + (!sf.rival.isEmpty() ? "Lines of " + join(sf.rival) + " lie under " + main + " in the survey: highest value too high."

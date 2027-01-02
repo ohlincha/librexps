@@ -443,11 +443,15 @@ QString firstLine(const QString &line) {
     return line + (l == 'p' ? "3/2" : l == 'd' ? "5/2" : "7/2");
 }
 
+QString lineName(const QString &name) { return spaced(name.simplified()); }
+
 bool namedFirst(const QString &comp, const QString &line) {
     const QString f = firstLine(line);
     if (f.isEmpty()) return false;
-    const QString n = spaced(comp), want = line + QLatin1Char(' ') + f.mid(line.size());   // "Cu 2p 3/2"
-    return n.startsWith(want) && (n.size() == want.size() || n[want.size()].isSpace());
+    const QString n = lineName(comp), want = line + QLatin1Char(' ') + f.mid(line.size());   // "Cu 2p 3/2"
+    if (!n.startsWith(want) || (n.size() > want.size() && !n[want.size()].isSpace())) return false;
+    const QString rest = n.mid(want.size());   // "Cu 2p 3/2 + 1/2", "Cu 2p 3/2 & 1/2": both lines in one
+    return !rest.contains(QLatin1Char('+')) && !rest.contains(QLatin1Char('&')) && !rest.contains(QLatin1Char('/'));
 }
 
 QSet<QString> aloneLines(const Sample &s) {
@@ -468,23 +472,55 @@ QSet<QString> aloneLines(const Sample &s) {
     return out;
 }
 
+double firstShare(const QString &line) {
+    if (firstLine(line).isEmpty()) return NAN;
+    return publishedFirstRsf().contains(line) ? publishedFirstRsf()[line] / publishedRsf()[line] : 1 / (1 + doubletTable()[line].ratio);
+}
+
 double firstFactor(const QString &line, const QMap<QString, double> &table) {
     if (const QString f = firstLine(line); !f.isEmpty() && table.contains(f)) return table[f];   // the user's own
     if (!table.contains(line) || firstLine(line).isEmpty()) return NAN;
-    const double share = publishedFirstRsf().contains(line) ? publishedFirstRsf()[line] / publishedRsf()[line] : 1 / (1 + doubletTable()[line].ratio);
-    return table[line] * share;
+    return table[line] * firstShare(line);
+}
+
+QMap<QString, double> wholeRsf() {
+    QMap<QString, double> t = rsf();
+    for (auto it = instrumentRsf().cbegin(); it != instrumentRsf().cend(); ++it) if (!t.contains(it.key())) t[it.key()] = it.value();
+    return t;
+}
+
+double completion(const QString &line, const QMap<QString, double> &table) {
+    const double f = firstFactor(line, table);
+    return table.value(line) > 0 && f > 0 ? table[line] / f : 1 / firstShare(line);
 }
 
 QMap<QString, double> sampleFactors(const Sample &s, const QMap<QString, double> &table) {
     QMap<QString, double> out;
     for (auto it = table.cbegin(); it != table.cend(); ++it) if (isLine(it.key()) && it.key().count(QLatin1Char(' ')) == 1 && !it.key().contains(QLatin1Char('/'))) out[it.key()] = it.value();
-    for (const QString &l : aloneLines(s)) if (out.contains(l)) out[l] = firstFactor(l, table);
+    for (const QString &l : aloneLines(s))   // a user's "I 3d5/2" counts the line measured alone even without a whole "I 3d" entry
+        if (const double f = firstFactor(l, table); f > 0) out[l] = f;
     return out;
 }
 
 QString factorNote(const QString &line, const QMap<QString, double> &factors, const QSet<QString> &alone) {
     if (!alone.contains(line) || !factors.contains(line)) return QString();
     return QStringLiteral("Only %1 measured, counted with its own factor %2.").arg(firstLine(line), fixed(factors[line], 3));
+}
+
+// one CSV row as Python's csv.reader reads it: fields in double quotes may hold commas, "" is a quote
+static QStringList csvFields(const QString &row) {
+    QStringList out{QString()};
+    bool quoted = false;
+    for (int i = 0; i < row.size(); ++i) {
+        const QChar c = row[i];
+        if (quoted && c == QLatin1Char('"')) {
+            if (i + 1 < row.size() && row[i + 1] == QLatin1Char('"')) out.last() += c, ++i;
+            else quoted = false;
+        } else if (c == QLatin1Char('"') && !quoted) quoted = true;
+        else if (c == QLatin1Char(',') && !quoted) out << QString();
+        else out.last() += c;
+    }
+    return out;
 }
 
 bool readRsf(const QString &path, QMap<QString, double> *out, QString *error) {
@@ -496,12 +532,12 @@ bool readRsf(const QString &path, QMap<QString, double> *out, QString *error) {
     QTextStream in(&f);
     QMap<QString, double> m;
     while (!in.atEnd()) {
-        const QStringList p = in.readLine().split(QLatin1Char(','));
+        const QStringList p = csvFields(in.readLine());
         bool ok = false;
         const double v = p.value(1).toDouble(&ok);
-        if (p.size() < 2 || !ok || !std::isfinite(v) || !(v > 0) || !isLine(spaced(p[0]))) continue;
+        if (p.size() < 2 || !ok || !std::isfinite(v) || !(v > 0) || !isLine(lineName(p[0]))) continue;
         // "Cu 2p3/2": the first line's own factor, for it measured alone; the whole line's stays. A second line alone is no line's factor
-        const QStringList w = spaced(p[0]).simplified().split(QLatin1Char(' '));
+        const QStringList w = lineName(p[0]).split(QLatin1Char(' '));
         const QString line = w[0] + QLatin1Char(' ') + w[1];
         if (w.size() < 3 || !w[2].contains(QLatin1Char('/'))) m[line] = v;
         else if (!firstLine(line).isEmpty() && w[2] == firstLine(line).mid(line.size())) m[firstLine(line)] = v;
@@ -670,7 +706,7 @@ TableEntry tableFromAreas(const Sample &s) {
     return t;
 }
 
-QVector<RsfEstimate> estimateRsf(const QVector<QPair<Sample, TableEntry>> &data, const QString &ref) {
+QVector<RsfEstimate> estimateRsf(const QVector<QPair<Sample, TableEntry>> &data, const QString &ref, QMap<QString, double> *used) {
     QMap<QString, QVector<double>> est;
     for (const auto &d : data) {
         const QMap<QString, double> have = tableAt(d.second), areas = lineAreas(d.first);
@@ -682,6 +718,7 @@ QVector<RsfEstimate> estimateRsf(const QVector<QPair<Sample, TableEntry>> &data,
             if (areas.value(it.key()) > 0 && it.value() > 0) raw[it.key()] = areas[it.key()] / it.value();
         const QString r0 = raw.contains(ref) ? ref : raw.contains(QStringLiteral("C 1s")) ? QStringLiteral("C 1s") : QString();
         if (r0.isEmpty() || !published.contains(r0)) continue;
+        if (used) (*used)[alone.contains(r0) ? firstLine(r0) : r0] = published[r0];
         for (auto it = raw.cbegin(); it != raw.cend(); ++it) est[alone.contains(it.key()) ? firstLine(it.key()) : it.key()] << it.value() / raw[r0] * published[r0];   // "Cu 2p3/2": its own factor
     }
     QVector<RsfEstimate> rows;

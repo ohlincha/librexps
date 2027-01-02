@@ -148,8 +148,12 @@ int main(int argc, char **argv) {
         const auto samples = run(xps::expandPaths(from), &t);
         QVector<QPair<xps::Sample, xps::TableEntry>> data;
         for (int k = 0; k < samples.size(); ++k) if (t[k].found) data << qMakePair(samples[k], t[k].entry);
-        const auto rows = xps::estimateRsf(data, ref);
-        std::printf("Sensitivity factors from %d samples (reference %s = %g)\n", int(data.size()), qPrintable(ref), xps::publishedRsf().value(ref, NAN));
+        QMap<QString, double> used;   // the reference factors taken: "Cu 2p3/2 = 3.547" for the reference measured as its first line alone
+        const auto rows = xps::estimateRsf(data, ref, &used);
+        QStringList said;
+        for (auto it = used.cbegin(); it != used.cend(); ++it) said << QStringLiteral("%1 = %2").arg(it.key()).arg(it.value(), 0, 'g', 6);
+        if (said.isEmpty()) said << QStringLiteral("%1 = %2").arg(ref).arg(xps::publishedRsf().value(ref, NAN), 0, 'g', 6);
+        std::printf("Sensitivity factors from %d samples (reference %s)\n", int(data.size()), qPrintable(said.join(QStringLiteral(", "))));
         std::printf("  %-7s %9s %8s %3s %9s\n", "line", "estimate", "± sd", "n", "published");
         for (const auto &r : rows)
             std::printf("  %-7s %9.3f %7.3f %3d %9s\n", r.line.toUtf8().constData(), r.mean, r.sd, r.n,
