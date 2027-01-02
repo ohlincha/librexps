@@ -14,12 +14,16 @@
   with a factor of your own for the first line.
 - Factor files: "Cu 2p3/2,X" is the first line's own factor, used only for that line measured alone; it no longer replaces
   the Cu 2p factor; with no whole entry at all ("I 3d5/2,X" alone) the line measured alone is counted with it. A file with only
-  "Cu 2p,X" also scales the first line's factor (X x 3.547/5.321); a row with both lines (Cu 2p 3/2 + 1/2) is the whole line.
+  "Cu 2p,X" also scales the first line's factor (X x 3.547/5.321); a row with both lines (Cu 2p 3/2 + 1/2, Cu 2p3/2 + Cu 2p1/2,
+  Cu 2p 3/2-1/2, 3/2 and 1/2) is the whole line. Only rows of real elements are read; "C 1s1/2" is C 1s, as before.
   First-line factors of lines without a known splitting (Au 4f7/2) are kept and used for a line named so and measured alone.
   Both programs read the file by the same CSV rules (quoted rows, quoted fields over several lines).
   Factor estimates from a table list a line measured alone as "Cu 2p3/2", and the heading names the reference factor taken.
 - Overlap estimates (Cu 3p, Ni LMM, ...) and the Cu 3p the fit expects under Al 2p complete a first line measured alone to the
-  whole doublet by the same rule and the factors; the survey keeps the whole doublet's factors.
+  whole doublet by the same rule and the factors; the survey keeps the whole doublet's factors. A scan named "Mn 2p 3/2" is
+  Mn 2p for these estimates, as one named "Mn 2p".
+- Names are read the same way everywhere: a component "K 2p3 / 2 A" or one with a tab in it belongs to potassium, also in a
+  C 1s scan.
 
 ## 0.3.5 (2 January 2027)
 - Scans with an empty cell: every line of a text export keeps its place on the energy axis, so the energy step and the
