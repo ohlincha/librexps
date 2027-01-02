@@ -6,13 +6,17 @@
   at.% was about a third too low before; it is now right, and the same on Quantify, on the Fit page, in the species shares,
   the table comparison, the two-line check, the limits and the factor estimates. The note beside the at.% and the Details
   table name the factor used. The line keeps its name (Cu 2p).
-- This holds when every peak of the line is named as the first line (Cu 2p 3/2, Cu2p3/2) and the scan ends before the second
-  line. An unnamed single peak, and every doublet measured whole, keep the whole doublet's factor: their numbers do not change.
+- This holds when every peak of the line is named as the first line (Cu 2p 3/2, Cu2p3/2; extra spaces change nothing; a name
+  with both lines, Cu 2p 3/2 + 1/2, is the whole doublet) and the scan ends before the second line. An unnamed single peak, a
+  second line measured alone (Ni 2p1/2) and every doublet measured whole keep the whole doublet's factor and the completion of
+  0.3.5: their numbers do not change. On the Fit page a doublet model, whose area holds both lines (the second one extrapolated
+  beyond the scan), takes the whole factor; a single peak of the first line takes its own.
 - Factor files: "Cu 2p3/2,X" is the first line's own factor, used only for that line measured alone; it no longer replaces
-  the Cu 2p factor. A file with only "Cu 2p,X" also scales the first line's factor (X x 3.547/5.321). Factor estimates from a
-  table list a line measured alone as "Cu 2p3/2".
-- Overlap estimates (Cu 3p, Ni LMM, ...) complete a first line measured alone to the whole doublet by the same rule and the
-  factors; the survey keeps the whole doublet's factors.
+  the Cu 2p factor; with no whole entry at all ("I 3d5/2,X" alone) the line measured alone is counted with it. A file with only
+  "Cu 2p,X" also scales the first line's factor (X x 3.547/5.321). Quoted rows ("Cu 2p3/2",4.0) are read in both programs.
+  Factor estimates from a table list a line measured alone as "Cu 2p3/2", and the heading names the reference factor taken.
+- Overlap estimates (Cu 3p, Ni LMM, ...) and the Cu 3p the fit expects under Al 2p complete a first line measured alone to the
+  whole doublet by the same rule and the factors; the survey keeps the whole doublet's factors.
 
 ## 0.3.5 (2 January 2027)
 - Scans with an empty cell: every line of a text export keeps its place on the energy axis, so the energy step and the
