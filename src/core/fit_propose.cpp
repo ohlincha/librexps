@@ -1303,13 +1303,10 @@ void setAmounts(SampleFit *all, const QSet<QString> &there) {
     for (int i = 0; i < out.data.size(); ++i) if (fitOf(i).ok && out.data[i].name == base(out.data[i].name)) all.regions << toRegion(out.data[i], fitOf(i), out.fits[i].doubt);
     const QMap<QString, double> fac = sampleFactors(all);
     const QSet<QString> single = aloneLines(all);
-    // the factor of what a peak's area holds: a doublet model (ratio > 0) holds both lines, its partner extrapolated beyond the scan
-    // if need be: the whole factor; a single peak of a first line measured alone holds that line only: its own (Quantify reads the
-    // same fit as the first line's area, toRegion)
-    auto per = [&](const Peak &k) {
-        if (k.ratio > 0 && single.contains(k.line)) return rsf().contains(k.line) ? rsf()[k.line] : fac.value(k.line, NAN) * (1 + k.ratio);
-        return fac.value(k.line, NAN);
-    };
+    // the factor of a peak's area. A first line measured alone is counted by its own factor on its own area: a doublet model (ratio > 0)
+    // holds both lines, its partner extrapolated beyond the scan, of which the first is area / (1 + ratio), as Quantify reads the same fit
+    // (toRegion). So Fit and Quantify agree with a user's first-line factor too; with the built-in factors this is the whole factor
+    auto per = [&](const Peak &k) { return fac.value(k.line, NAN) * (k.ratio > 0 && single.contains(k.line) ? 1 + k.ratio : 1); };
     // one line per element by the rule of Quantify (countedLine); how good a line is, is judged from its fit here (docs/fitting.md)
     struct Source { int region = -1; QString line; };
     QMap<QString, QVector<LineSeen>> seen;
@@ -1354,9 +1351,14 @@ void setAmounts(SampleFit *all, const QSet<QString> &there) {
         const QString line = base(out.data[i].name);
         if (!f.ok || out.data[i].name != line) continue;
         const auto &ps = f.model.peaks;
-        bool two = false;
+        bool two = false;   // the peaks differ in line or factor (a doublet model and a single peak of a first line alone): each its own
+        double f0 = NAN;
         for (const Peak &k : ps) if (counts(k, i) && k.areaT > 0) lines << k.line;
-        for (const Peak &k : ps) if (counts(k, i)) share[i] += k.areaT / per(k) / sum, two = two || k.line != line;
+        for (const Peak &k : ps)
+            if (counts(k, i)) {
+                if (std::isnan(f0)) f0 = per(k);
+                share[i] += k.areaT / per(k) / sum, two = two || k.line != line || std::abs(per(k) - f0) > 1e-12 * f0;
+            }
         if (!share.contains(i)) continue;
         rel[i] = f.total > 0 ? f.totalErr / f.total : 0;   // NaN: then no at.% of this sample has an uncertainty
         if (two && std::isfinite(rel[i])) {   // C and K from one scan
@@ -1501,12 +1503,13 @@ SampleFit sampleOrStop(const Sample &s, const QMap<QString, Model> &models, bool
         if (!o.fit.ok && g->hasFit()) o.fit = fitOrStop(*g, modelFrom(*g), stop);
         const Fit &f = o.fit;
         if (!f.ok) return o;
-        // a first line measured alone stands for the whole doublet, as in the assessment (completion): a single peak of it is completed,
-        // a doublet model (ratio > 0) holds both lines already
+        // a first line measured alone stands for the whole doublet, as in the assessment (completion): its first line's area (of a doublet
+        // model area / (1 + ratio), as Quantify reads it) completed by the factors
         Sample one;
         one.regions << toRegion(*g, f);
-        const double times = aloneLines(one).contains(line) ? completion(line, wholeRsf()) : 1;
-        for (int j = 0; j < f.model.peaks.size(); ++j) if (const Peak &k = f.model.peaks[j]; k.line == line) { o.area += k.ratio > 0 ? k.areaT : k.areaT * times; if (!o.main() || k.areaT > o.main()->areaT) o.largest = j; }
+        const double times = aloneLines(one).contains(line) ? completion(line, wholeRsf()) : 0;
+        for (int j = 0; j < f.model.peaks.size(); ++j)
+            if (const Peak &k = f.model.peaks[j]; k.line == line) { o.area += times > 0 ? k.areaT / (1 + std::max(0.0, k.ratio)) * times : k.areaT; if (!o.main() || k.areaT > o.main()->areaT) o.largest = j; }
         o.err = std::isfinite(f.noiseErr) && f.total > 0 ? o.area * f.noiseErr / f.total : 0.1 * o.area;   // without the shape, which must not change the fit here: small against the range of the factor
         if (f.chi2r > Misfit) o.err = std::hypot(o.err, 0.1 * o.area);   // the fit misses the data: 10 %, an assumption
         return o;
@@ -2522,7 +2525,7 @@ Proposal propose(const Region &r, bool sodium, const QVector<Peak> &extra, const
 Sample lineNames(Sample s) {
     QStringList names;
     for (const Region &r : s.regions) names << orbitalOf(r.name, r.name) + r.name.mid(base(r.name).size());
-    for (int i = 0; i < names.size(); ++i) if (rsf().contains(base(names[i])) && names.count(names[i]) == 1) s.regions[i].name = names[i];
+    for (int i = 0; i < names.size(); ++i) if (hasFactor(base(names[i])) && names.count(names[i]) == 1) s.regions[i].name = names[i];
     return s;
 }
 SampleFit fitSample(const Sample &s, const QMap<QString, Model> &models, bool own, const QString &only, const std::atomic_bool *stop, std::atomic_int *finished, const QMap<QString, Model> &others, const SampleFit *before, const QSet<QString> &edited) {

@@ -437,24 +437,52 @@ const QMap<QString, double> &publishedFirstRsf() {
     return t;
 }
 
-QString firstLine(const QString &line) {
-    if (!doubletTable().contains(line)) return QString();
+QString firstKey(const QString &line) {
+    static const QRegularExpression re(QStringLiteral("^[A-Z][a-z]? [0-9][pdf]$"));
+    if (!re.match(line).hasMatch()) return QString();
     const QChar l = line.back();
     return line + (l == 'p' ? "3/2" : l == 'd' ? "5/2" : "7/2");
 }
 
-QString lineName(const QString &name) { return spaced(name.simplified()); }
+QString firstLine(const QString &line) { return doubletTable().contains(line) ? firstKey(line) : QString(); }
 
-bool namedFirst(const QString &comp, const QString &line) {
-    const QString f = firstLine(line);
-    if (f.isEmpty()) return false;
-    const QString n = lineName(comp), want = line + QLatin1Char(' ') + f.mid(line.size());   // "Cu 2p 3/2"
-    if (!n.startsWith(want) || (n.size() > want.size() && !n[want.size()].isSpace())) return false;
-    const QString rest = n.mid(want.size());   // "Cu 2p 3/2 + 1/2", "Cu 2p 3/2 & 1/2": both lines in one
-    return !rest.contains(QLatin1Char('+')) && !rest.contains(QLatin1Char('&')) && !rest.contains(QLatin1Char('/'));
+QString lineName(const QString &name) {
+    static const QRegularExpression frac(QStringLiteral("([0-9]) ?/ ?([0-9])"));
+    return spaced(name.simplified().replace(frac, QStringLiteral("\\1/\\2")));
 }
 
-QSet<QString> aloneLines(const Sample &s) {
+LinePart linePart(const QString &name) {
+    static const QRegularExpression head(QStringLiteral("^([A-Z][a-z]?) ?([0-9][spdf])(.*)$")), frac(QStringLiteral("^([0-9]+/[0-9]+)"));
+    static const QRegularExpression frac0(QStringLiteral("([0-9]) ?/ ?([0-9])"));
+    LinePart out;
+    const QString n = name.simplified().replace(frac0, QStringLiteral("\\1/\\2"));   // "Cu 2p 3 / 2" -> "Cu 2p 3/2"
+    const auto m = head.match(n);
+    if (!m.hasMatch()) return out;
+    QString rest = m.captured(3);
+    if (!rest.isEmpty() && !rest[0].isSpace() && !rest[0].isDigit()) return out;   // "Cu 2pA": not a line
+    out.line = m.captured(1) + QLatin1Char(' ') + m.captured(2);
+    if (rest.startsWith(QLatin1Char(' '))) rest = rest.mid(1);
+    const auto j = frac.match(rest);
+    if (!j.hasMatch()) { out.part = LinePart::Whole; return out; }   // "C 1s C-C/C-O", "C 1s 1": a label
+    const QChar o = out.line.back();
+    if (o == 's') return out;   // "C 1s 1/2"
+    const QString first = o == 'p' ? "3/2" : o == 'd' ? "5/2" : "7/2", second = o == 'p' ? "1/2" : o == 'd' ? "3/2" : "5/2";
+    const QString got = j.captured(1), after = rest.mid(got.size());
+    if (got != first && got != second) return out;   // "Cu 2p 3/20"
+    // the partner's fraction named after it: both lines in one ("3/2 + 1/2", "3/2&1/2", "2p3/2/2p1/2")
+    const QRegularExpression partner(QStringLiteral("^ ?(?:[+&/,]|and)? ?(?:[0-9][spdf] ?)?%1(?![0-9])").arg(QRegularExpression::escape(got == first ? second : first)));
+    out.part = partner.match(after).hasMatch() ? LinePart::Both : got == first ? LinePart::First : LinePart::Second;
+    return out;
+}
+
+bool namedFirst(const QString &comp, const QString &line) {
+    const LinePart p = linePart(comp);
+    return p.part == LinePart::First && p.line == line;
+}
+
+bool hasFactor(const QString &line) { return rsf().contains(line) || (!firstKey(line).isEmpty() && rsf().contains(firstKey(line))); }
+
+QSet<QString> aloneLines(const Sample &s, const QMap<QString, double> &table) {
     QMap<QString, bool> ok;   // line -> every component of it is a first line whose partner lies beyond the scan
     const OwnScans own(s);
     for (const Region &r : s.regions) {
@@ -462,8 +490,11 @@ QSet<QString> aloneLines(const Sample &s) {
         const double top = *std::max_element(r.be.cbegin(), r.be.cend());
         for (const Component &c : r.components()) {
             const QString line = orbitalOf(c.name, r.name);
-            if (own.elsewhere(r, c) || !doubletTable().contains(line)) continue;
-            const bool one = namedFirst(c.name, line) && top < c.centre + doubletAt(line, c.centre).split;
+            if (own.elsewhere(r, c)) continue;
+            bool one = false;
+            if (doubletTable().contains(line)) one = namedFirst(c.name, line) && top < c.centre + doubletAt(line, c.centre).split;
+            else if (!firstKey(line).isEmpty() && table.contains(firstKey(line))) one = namedFirst(c.name, line);   // splitting unknown: named so, no partner named
+            else continue;
             ok[line] = ok.value(line, true) && one;
         }
     }
@@ -478,7 +509,7 @@ double firstShare(const QString &line) {
 }
 
 double firstFactor(const QString &line, const QMap<QString, double> &table) {
-    if (const QString f = firstLine(line); !f.isEmpty() && table.contains(f)) return table[f];   // the user's own
+    if (const QString f = firstKey(line); !f.isEmpty() && table.contains(f)) return table[f];   // the user's own
     if (!table.contains(line) || firstLine(line).isEmpty()) return NAN;
     return table[line] * firstShare(line);
 }
@@ -497,50 +528,62 @@ double completion(const QString &line, const QMap<QString, double> &table) {
 QMap<QString, double> sampleFactors(const Sample &s, const QMap<QString, double> &table) {
     QMap<QString, double> out;
     for (auto it = table.cbegin(); it != table.cend(); ++it) if (isLine(it.key()) && it.key().count(QLatin1Char(' ')) == 1 && !it.key().contains(QLatin1Char('/'))) out[it.key()] = it.value();
-    for (const QString &l : aloneLines(s))   // a user's "I 3d5/2" counts the line measured alone even without a whole "I 3d" entry
+    for (const QString &l : aloneLines(s, table))   // a user's "I 3d5/2" counts the line measured alone even without a whole "I 3d" entry
         if (const double f = firstFactor(l, table); f > 0) out[l] = f;
     return out;
 }
 
 QString factorNote(const QString &line, const QMap<QString, double> &factors, const QSet<QString> &alone) {
     if (!alone.contains(line) || !factors.contains(line)) return QString();
-    return QStringLiteral("Only %1 measured, counted with its own factor %2.").arg(firstLine(line), fixed(factors[line], 3));
+    return QStringLiteral("Only %1 measured, counted with its own factor %2.").arg(firstKey(line), fixed(factors[line], 3));
 }
 
-// one CSV row as Python's csv.reader reads it: fields in double quotes may hold commas, "" is a quote
-static QStringList csvFields(const QString &row) {
-    QStringList out{QString()};
-    bool quoted = false;
-    for (int i = 0; i < row.size(); ++i) {
-        const QChar c = row[i];
-        if (quoted && c == QLatin1Char('"')) {
-            if (i + 1 < row.size() && row[i + 1] == QLatin1Char('"')) out.last() += c, ++i;
-            else quoted = false;
-        } else if (c == QLatin1Char('"') && !quoted) quoted = true;
-        else if (c == QLatin1Char(',') && !quoted) out << QString();
-        else out.last() += c;
+// the rows of a CSV text as Python's csv.reader reads them: a double quote at the start of a field opens a quoted field, which may hold
+// commas and line ends ("" is a quote in it); a quote elsewhere is a character
+static QVector<QStringList> csvRows(const QString &text) {
+    QVector<QStringList> rows;
+    QStringList row;
+    QString field;
+    enum { Start, Plain, Quoted, AfterQuote } st = Start;
+    auto endRow = [&] { row << field, rows << row, row.clear(), field.clear(), st = Start; };
+    for (int i = 0; i < text.size(); ++i) {
+        const QChar c = text[i];
+        const bool eol = c == QLatin1Char('\n') || c == QLatin1Char('\r');
+        if (st == Quoted) {
+            if (c == QLatin1Char('"')) st = AfterQuote;
+            else field += c;
+            continue;
+        }
+        if (st == AfterQuote && c == QLatin1Char('"')) { field += c, st = Quoted; continue; }
+        if (st == Start && c == QLatin1Char('"')) { st = Quoted; continue; }
+        if (c == QLatin1Char(',')) { row << field, field.clear(), st = Start; continue; }
+        if (eol) {
+            if (c == QLatin1Char('\r') && i + 1 < text.size() && text[i + 1] == QLatin1Char('\n')) ++i;
+            endRow();
+            continue;
+        }
+        field += c, st = Plain;
     }
-    return out;
+    if (st != Start || !field.isEmpty() || !row.isEmpty()) endRow();
+    return rows;
 }
 
 bool readRsf(const QString &path, QMap<QString, double> *out, QString *error) {
     QFile f(path);
-    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    if (!f.open(QIODevice::ReadOnly)) {
         if (error) *error = f.errorString();
         return false;
     }
-    QTextStream in(&f);
     QMap<QString, double> m;
-    while (!in.atEnd()) {
-        const QStringList p = csvFields(in.readLine());
+    for (const QStringList &p : csvRows(QString::fromUtf8(f.readAll()))) {
         bool ok = false;
         const double v = p.value(1).toDouble(&ok);
-        if (p.size() < 2 || !ok || !std::isfinite(v) || !(v > 0) || !isLine(lineName(p[0]))) continue;
-        // "Cu 2p3/2": the first line's own factor, for it measured alone; the whole line's stays. A second line alone is no line's factor
-        const QStringList w = lineName(p[0]).split(QLatin1Char(' '));
-        const QString line = w[0] + QLatin1Char(' ') + w[1];
-        if (w.size() < 3 || !w[2].contains(QLatin1Char('/'))) m[line] = v;
-        else if (!firstLine(line).isEmpty() && w[2] == firstLine(line).mid(line.size())) m[firstLine(line)] = v;
+        if (p.size() < 2 || !ok || !std::isfinite(v) || !(v > 0)) continue;
+        // "Cu 2p3/2": the first line's own factor, for it measured alone; the whole line's stays. Both lines in one ("Cu 2p 3/2 + 1/2") are
+        // the whole line; a second line alone is no line's factor
+        const LinePart l = linePart(p[0]);
+        if (l.part == LinePart::Whole || l.part == LinePart::Both) m[l.line] = v;
+        else if (l.part == LinePart::First) m[firstKey(l.line)] = v;
     }
     if (m.isEmpty()) {
         if (error) *error = QStringLiteral("no line,rsf rows");
@@ -710,7 +753,7 @@ QVector<RsfEstimate> estimateRsf(const QVector<QPair<Sample, TableEntry>> &data,
     QMap<QString, QVector<double>> est;
     for (const auto &d : data) {
         const QMap<QString, double> have = tableAt(d.second), areas = lineAreas(d.first);
-        const QSet<QString> alone = aloneLines(d.first);
+        const QSet<QString> alone = aloneLines(d.first, publishedRsf());
         // the published scale, whatever factors are in use; a line measured as its first line alone on that line's own factor
         const QMap<QString, double> published = sampleFactors(d.first, publishedRsf());
         QMap<QString, double> raw;
@@ -718,8 +761,8 @@ QVector<RsfEstimate> estimateRsf(const QVector<QPair<Sample, TableEntry>> &data,
             if (areas.value(it.key()) > 0 && it.value() > 0) raw[it.key()] = areas[it.key()] / it.value();
         const QString r0 = raw.contains(ref) ? ref : raw.contains(QStringLiteral("C 1s")) ? QStringLiteral("C 1s") : QString();
         if (r0.isEmpty() || !published.contains(r0)) continue;
-        if (used) (*used)[alone.contains(r0) ? firstLine(r0) : r0] = published[r0];
-        for (auto it = raw.cbegin(); it != raw.cend(); ++it) est[alone.contains(it.key()) ? firstLine(it.key()) : it.key()] << it.value() / raw[r0] * published[r0];   // "Cu 2p3/2": its own factor
+        if (used) (*used)[alone.contains(r0) ? firstKey(r0) : r0] = published[r0];
+        for (auto it = raw.cbegin(); it != raw.cend(); ++it) est[alone.contains(it.key()) ? firstKey(it.key()) : it.key()] << it.value() / raw[r0] * published[r0];   // "Cu 2p3/2": its own factor
     }
     QVector<RsfEstimate> rows;
     for (auto it = est.cbegin(); it != est.cend(); ++it) {

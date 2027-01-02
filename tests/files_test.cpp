@@ -406,6 +406,14 @@ struct Factors {
     }
     ~Factors() { rsf() = was; }
 };
+QMap<QString, double> readFactors(const QString &csv) {   // readRsf of this text
+    QTemporaryDir dir;
+    write(dir.path() + "/f.csv", csv.toUtf8());
+    QMap<QString, double> m;
+    QString why;
+    readRsf(dir.path() + "/f.csv", &m, &why);
+    return m;
+}
 bool quantWarning(const Sample &s, double cu, double c) {   // compareQuant against a table with these at.%
     TableEntry t;
     t.lines[QStringLiteral("Cu 2p")] << TableRow{933.0, cu, QString()};
@@ -582,6 +590,85 @@ const std::map<std::string, std::function<void()>> &tests() {
             estimateRsf({qMakePair(b, t)}, QStringLiteral("Cu 2p"), &whole);
             check(used.size() == 1 && std::abs(used.value(QStringLiteral("Cu 2p3/2")) - 3.547) < 1e-9, QStringLiteral("2p3/2 alone: reference Cu 2p3/2 = 3.547 (%1)").arg(QStringList(used.keys()).join(QLatin1Char(','))));
             check(whole.size() == 1 && std::abs(whole.value(QStringLiteral("Cu 2p")) - 5.321) < 1e-9, "both lines: reference Cu 2p = 5.321");
+        }},
+        // second review (agy 5 + codex 8 faults); agy 1, 3 and codex 4, 5 are of the Fit page (librexps-fittest single r2-N)
+        // codex 1: Ni 2p1/2 alone, Ni 3s counted (the user's table): the Ni LMM correction of Mn 2p makes up no Ni 2p amount
+        {"r2-codex1-ni-other-line", [] {
+            const QMap<QString, double> was = rsf();
+            rsf()[QStringLiteral("Ni 3s")] = 1.0;
+            const Sample s = load("r2-c1", {carbon(11120), {QStringLiteral("Ni 2p"), 880, 866, {{QStringLiteral("Ni 2p1/2 A"), 872.0, 10000}}}, other(QStringLiteral("Ni 3s"), 111.0, 10000),
+                                            {QStringLiteral("Mn 2p"), 662, 634, {{QStringLiteral("Mn 2p 3/2 A"), 641.0, 20000}, {QStringLiteral("Mn 2p 1/2 A"), 652.8, 10000}}}});
+            TableMatch t;
+            t.found = true, t.name = QStringLiteral("table");
+            t.entry.lines[QStringLiteral("C 1s")] << TableRow{284.8, 60, QString()};
+            t.entry.lines[QStringLiteral("Mn 2p")] << TableRow{641.0, 20, QString()};
+            t.entry.lines[QStringLiteral("Ni 3s")] << TableRow{111.0, 20, QString()};
+            const Assessment a = assess(s, t);
+            const QJsonObject ends = toJson(a)["corrected"].toObject();
+            check(rowOf(a, "Ni 2p").counted == QLatin1String("Ni 3s"), "Ni counted from Ni 3s, got " + rowOf(a, "Ni 2p").counted);
+            check(!ends.contains(QLatin1String("Ni 2p")), "no corrected Ni 2p amount (it is not counted)");
+            rsf() = was;
+        }},
+        // codex 2: I 3d5/2 (only its own factor 4 in the file) and I 4d (1): iodine counted once, I and C 50 at.% each
+        {"r2-codex2-counted-once", [] {
+            const Factors f(QStringLiteral("I 3d5/2,4\nI 4d,1\n"));
+            const Assessment a = assess(load("r2-c2", {carbon(), {QStringLiteral("I 3d"), 625, 612, {{QStringLiteral("I 3d5/2 A"), 619.0, 40000}}}, other(QStringLiteral("I 4d"), 50.0, 10000)}));
+            check(within(rowOf(a, "C 1s").at, 50), "C 50 at.% (iodine once), got " + num(rowOf(a, "C 1s").at));
+            check(!rowOf(a, "I 4d").counted.isEmpty() || !rowOf(a, "I 3d").counted.isEmpty(), "one of the two iodine lines counts for the other");
+        }},
+        // codex 3: a chemical label after the first line keeps it the first line (Cu 50 at.%); only the partner's fraction makes it whole
+        {"r2-codex3-chemical-label", [] {
+            for (const char *n : {"Cu 2p 3/2 Cu2+", "Cu 2p3/2 Cu(II) sat", "Cu 2p 3/2 C-C/C-O"}) {
+                check(namedFirst(QLatin1String(n), QStringLiteral("Cu 2p")), QStringLiteral("\"%1\" is the first line").arg(QLatin1String(n)));
+                const double a = atOf(load(QStringLiteral("r2-c3-%1").arg(QString::fromLatin1(n).size()), {carbon(), alone(QLatin1String(n))}), "Cu 2p");
+                check(within(a, 50), QStringLiteral("\"%1\" alone: Cu 50 at.%, got %2").arg(QLatin1String(n), num(a)));
+            }
+            check(namedFirst(QStringLiteral("Fe 2p3/2 Fe3+ sat"), QStringLiteral("Fe 2p")), "\"Fe 2p3/2 Fe3+ sat\" is the first line");
+            for (const char *n : {"Cu 2p 3/2 + 1/2", "Cu 2p3/2+1/2", "Cu 2p 3/2 & 1/2", "Cu 2p3/2/2p1/2"})
+                check(linePart(QLatin1String(n)).part == LinePart::Both && linePart(QLatin1String(n)).line == QLatin1String("Cu 2p"), QStringLiteral("\"%1\": both lines").arg(QLatin1String(n)));
+        }},
+        // agy 2: a factor file's combined row is the whole line; a label with a slash ("C 1s C-C/C-O") is C 1s
+        {"r2-agy2-combined-row", [] {
+            const QMap<QString, double> m = readFactors(QStringLiteral("Cu 2p 3/2 + 1/2,6.0\nC 1s C-C/C-O,0.278\nCu 2p3/2 & 1/2,6.0\n"));
+            check(m == QMap<QString, double>{{QStringLiteral("Cu 2p"), 6.0}, {QStringLiteral("C 1s"), 0.278}}, "rows read as Cu 2p 6.0, C 1s 0.278: " + QStringList(m.keys()).join(QLatin1Char(',')));
+            const Factors f(QStringLiteral("Cu 2p 3/2 + 1/2,6.0\n"));
+            const double a = atOf(load("r2-a2", {carbon(), alone()}), "Cu 2p"), want = 100 * (35470 / 3.9996) / (35470 / 3.9996 + 10000);
+            check(within(a, want), QStringLiteral("2p3/2 alone with the whole 6.0: Cu %1 at.%, got %2").arg(num(want), num(a)));
+        }},
+        // codex 6: user factors outside the splitting table are kept; Au 4f7/2 counts a line named so and measured alone, not one with its partner
+        {"r2-codex6-outside-table", [] {
+            const QMap<QString, double> m = readFactors(QStringLiteral("Au 4f7/2,4\nAg 3d5/2,3\n"));
+            check(m == QMap<QString, double>{{QStringLiteral("Au 4f7/2"), 4.0}, {QStringLiteral("Ag 3d5/2"), 3.0}}, "Au 4f7/2 and Ag 3d5/2 kept: " + QStringList(m.keys()).join(QLatin1Char(',')));
+            const Factors f(QStringLiteral("Au 4f7/2,4\n"));
+            const double a = atOf(load("r2-c6", {carbon(), {QStringLiteral("Au 4f"), 88, 80, {{QStringLiteral("Au 4f7/2 A"), 84.0, 40000}}}}), "Au 4f");
+            check(within(a, 50), "Au 4f7/2 alone with Au 4f7/2,4: Au 50 at.%, got " + num(a));
+            const double b = atOf(load("r2-c6-both", {carbon(), {QStringLiteral("Au 4f"), 92, 78, {{QStringLiteral("Au 4f7/2 A"), 84.0, 40000}, {QStringLiteral("Au 4f5/2 A"), 87.7, 30000}}}}), "Au 4f");
+            check(std::isnan(b), "Au 4f7/2 and 4f5/2 named: no factor for the whole, got " + num(b));
+        }},
+        // codex 7: "Cu 2p 3 / 2" is Cu 2p3/2 in a factor file and in a name
+        {"r2-codex7-fraction-spaces", [] {
+            const QMap<QString, double> m = readFactors(QStringLiteral("Cu 2p 3 / 2,4\n"));
+            check(m == QMap<QString, double>{{QStringLiteral("Cu 2p3/2"), 4.0}}, "Cu 2p 3 / 2,4 read as Cu 2p3/2: " + QStringList(m.keys()).join(QLatin1Char(',')));
+            const double a = atOf(load("r2-c7", {carbon(), alone(QStringLiteral("Cu 2p 3 / 2 A"))}), "Cu 2p");
+            check(within(a, 50), "\"Cu 2p 3 / 2 A\" alone: Cu 50 at.%, got " + num(a));
+        }},
+        // codex 8: a quoted field over lines is one field (Python's csv module)
+        {"r2-codex8-csv-multiline", [] {
+            const QMap<QString, double> m = readFactors(QStringLiteral("\"Cu 2p3/2\",4,\"note\nCu 2p,8\nend\"\n"));
+            check(m == QMap<QString, double>{{QStringLiteral("Cu 2p3/2"), 4.0}}, "only Cu 2p3/2 4: " + QStringList(m.keys()).join(QLatin1Char(',')));
+        }},
+        // agy 4: a quote after a space is a character (Python's csv module): no line in that row
+        {"r2-agy4-csv-space-quote", [] {
+            const QMap<QString, double> m = readFactors(QStringLiteral(" \"Cu 2p3/2\", 4.0\nC 1s,0.278\n\"ab\"c,1\n"));
+            check(m == QMap<QString, double>{{QStringLiteral("C 1s"), 0.278}}, "only C 1s: " + QStringList(m.keys()).join(QLatin1Char(',')));
+        }},
+        // agy 5: the factor column shows the factor the at.% was calculated with, also where the set in use lacks the line (the instrument's)
+        {"r2-agy5-factor-column", [] {
+            const QMap<QString, double> was = rsf();
+            rsf() = {{QStringLiteral("C 1s"), 0.278}, {QStringLiteral("O 1s"), 0.78}};
+            const TotalRow r = rowOf(assess(load("r2-a5", {carbon(), alone()})), "Cu 2p");
+            rsf() = was;
+            check(within(r.rsf, 3.547, 1e-6) && !r.factor.isEmpty() && within(r.at, 50), QStringLiteral("Cu 2p: factor 3.547 (the first line's), %1 at.%; got %2").arg(num(r.at), QString::number(r.rsf)));
         }},
     };
     return t;

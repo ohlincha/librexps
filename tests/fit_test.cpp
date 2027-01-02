@@ -3190,6 +3190,115 @@ const std::map<std::string, std::function<void()>> &singleLine() {
             check(open > 0 && absent > 0, "the sizes tried cross the limit", open);
             check(differ == 0, "the same answer with 2p3/2 alone as with both lines", differ);
         }},
+        // second review, agy 1: a user's file with only the first line's factor (Cu 2p3/2, no Cu 2p): the compound check still excludes a Cu
+        // oxide when O 1s was measured there without a peak
+        {"r2-agy1-evidence", [] {
+            QTemporaryDir dir;
+            QFile j(dir.path() + "/sp.json");
+            j.open(QIODevice::WriteOnly);
+            j.write(R"({"species": [{"name": "copper test oxide", "source": "test values", "sites": [{"line": "Cu 2p", "label": "", "be": 933.6, "lo": 933.0, "hi": 934.2, "n": 1}, {"line": "O 1s", "label": "", "be": 529.7, "lo": 529.2, "hi": 530.2, "n": 1}]}]})");
+            j.close();
+            QString why;
+            check(loadSpeciesFile(dir.path() + "/sp.json", &why), "species file read", 0);
+            const QMap<QString, double> was = rsf();
+            rsf().remove("Cu 2p"), rsf()["Cu 2p3/2"] = 3.547;
+            std::mt19937 g(5);
+            const auto peak = [](const char *name, const char *line, double be, double w) {
+                Peak k;
+                k.name = name, k.line = line, k.p[Centre] = Param::free(be, be - 1, be + 1), k.p[Fwhm] = Param::free(w, 0.8, 3);
+                return k;
+            };
+            Sample s;
+            s.name = "Cu oxide check";
+            s.regions << make("C 1s", 279, 293, {{284.8, 1.3, 2780}}, 300, 0.01, 20, g) << make("Cu 2p", 925, 945, {{933.6, 1.4, 35470}}, 1500, 0.01, 20, g)
+                      << make("O 1s", 522, 538, {}, 300, 0.01, 20, g);
+            Model c, cu;
+            c.region = "C 1s", c.lo = 280, c.hi = 292, c.peaks << peak("C 1s A", "C 1s", 284.8, 1.3);
+            cu.region = "Cu 2p", cu.lo = 926, cu.hi = 944, cu.peaks << peak("Cu 2p 3/2 A", "Cu 2p", 933.6, 1.4);
+            const SampleFit f = fitSample(s, {{"C 1s", c}, {"Cu 2p", cu}});
+            const int i = regionOf(f, "Cu 2p");
+            Evidence e = Evidence::NoWord;
+            if (i >= 0 && f.fits[i].fit.ok) e = evidence(f, i, f.fits[i].fit.model.peaks[0], "copper test oxide", 0);
+            rsf() = was;
+            loadSpeciesFile(QStringLiteral(SPECIES_TEST), &why);
+            check(e == Evidence::Excluded, "the Cu oxide excluded by the empty O 1s", int(e));
+        }},
+        // agy 3: a doublet model and a single peak of one first line measured alone: the uncertainty takes each peak's own factor. The same
+        // data fitted with two single peaks give the same uncertainty of C 1s
+        {"r2-agy3-mixed-uncertainty", [] {
+            const auto run = [](bool mixed) {
+                std::mt19937 g(5);
+                const auto peak = [](const char *name, const char *line, double be, double w) {
+                    Peak k;
+                    k.name = name, k.line = line, k.p[Centre] = Param::free(be, be - 1, be + 1), k.p[Fwhm] = Param::free(w, 0.8, 3);
+                    return k;
+                };
+                Sample s;
+                s.name = "Cu two";
+                s.regions << make("C 1s", 279, 293, {{284.8, 1.3, 2780}}, 300, 0.01, 400, g) << make("Cu 2p", 925, 945, {{932.8, 1.4, 20000}, {934.0, 1.6, 15470}}, 1500, 0.01, 20, g);
+                Model c, cu;
+                c.region = "C 1s", c.lo = 280, c.hi = 292, c.peaks << peak("C 1s A", "C 1s", 284.8, 1.3);
+                cu.region = "Cu 2p", cu.lo = 926, cu.hi = 944, cu.peaks << peak(mixed ? "Cu 2p A" : "Cu 2p 3/2 A", "Cu 2p", 932.8, 1.4) << peak("Cu 2p 3/2 B", "Cu 2p", 934.0, 1.6);
+                if (mixed) cu.peaks[0].split = 19.8, cu.peaks[0].ratio = 0.5;
+                const SampleFit f = fitSample(s, {{"C 1s", c}, {"Cu 2p", cu}});
+                const int i = regionOf(f, "C 1s");
+                return i >= 0 ? std::pair(f.fits[i].fit.at, f.fits[i].fit.atErr) : std::pair(double(NAN), double(NAN));
+            };
+            const auto [a1, e1] = run(true);
+            const auto [a2, e2] = run(false);
+            std::printf("  C 1s: doublet + single %.2f +- %.3f, two single %.2f +- %.3f\n", a1, e1, a2, e2);
+            check(std::abs(a1 - a2) < 0.2, "the same at.% of C", a1 - a2);
+            check(std::isfinite(e1) && std::isfinite(e2) && std::abs(e1 / e2 - 1) < 0.03, "the same uncertainty of C", e1 / e2);
+        }},
+        // codex 4: with a user's first-line factor (Cu 2p3/2 4.0) Fit and Quantify agree for a doublet model (ratio 0.5) as for a single
+        // peak: the first line's own factor on the first line's area. Cu 100 x (35470/4)/(35470/4 + 10000) = 47.0 at.%
+        {"r2-codex4-user-first-factor", [] {
+            const QMap<QString, double> was = rsf();
+            rsf()["Cu 2p3/2"] = 4.0;
+            const double want = 100 * (35470 / 4.0) / (35470 / 4.0 + 10000);
+            for (const double ratio : {0.0, 0.5}) {
+                std::mt19937 g(5);
+                const SampleFit f = cuAlone(g, ratio);
+                const int i = regionOf(f, "Cu 2p");
+                const double page = i >= 0 ? f.fits[i].fit.at : NAN;
+                Sample t = toSample(f);
+                checkSample(&t);
+                double quant = NAN;
+                for (const TotalRow &r : assess(t).totals) if (r.line == "Cu 2p") quant = r.at;
+                std::printf("  ratio %.1f: Fit page %.2f, Quantify %.2f (want %.2f)\n", ratio, page, quant, want);
+                check(std::abs(page - quant) < 0.1, "the same on both pages", page - quant);
+                check(std::abs(quant - want) < 1.5, "Cu 47 at.% with the user's 4.0", quant);
+            }
+            rsf() = was;
+        }},
+        // codex 5: a scan named "I 3d 5/2" fitted with "I 3d5/2 A", only I 3d5/2 4.0 in the user's file: the Fit page counts it as Quantify
+        // does (I 50 at.%), not as background
+        {"r2-codex5-fit-conversion", [] {
+            const QMap<QString, double> was = rsf();
+            rsf()["I 3d5/2"] = 4.0;
+            std::mt19937 g(5);
+            const auto peak = [](const char *name, const char *line, double be, double w) {
+                Peak k;
+                k.name = name, k.line = line, k.p[Centre] = Param::free(be, be - 1, be + 1), k.p[Fwhm] = Param::free(w, 0.8, 3);
+                return k;
+            };
+            Sample s;
+            s.name = "I alone";
+            s.regions << make("C 1s", 279, 293, {{284.8, 1.3, 2780}}, 300, 0.01, 20, g) << make("I 3d 5/2", 612, 626, {{619.0, 1.4, 40000}}, 1500, 0.01, 20, g);
+            Model c, io;
+            c.region = "C 1s", c.lo = 280, c.hi = 292, c.peaks << peak("C 1s A", "C 1s", 284.8, 1.3);
+            io.region = "I 3d 5/2", io.lo = 613, io.hi = 625, io.peaks << peak("I 3d5/2 A", "I 3d", 619.0, 1.4);
+            const SampleFit f = fitSample(s, {{"C 1s", c}, {"I 3d 5/2", io}});
+            const int i = regionOf(f, "I 3d");
+            const double page = i >= 0 ? f.fits[i].fit.at : NAN;
+            Sample t = toSample(f);
+            checkSample(&t);
+            double quant = NAN;
+            for (const TotalRow &r : assess(t).totals) if (r.line == "I 3d") quant = r.at;
+            rsf() = was;
+            std::printf("  scan %s: Fit page %.2f, Quantify %.2f\n", i >= 0 ? qPrintable(f.data[i].name) : "not renamed", page, quant);
+            check(std::abs(page - 50) < 1.5 && std::abs(quant - 50) < 1.5, "I 50 at.% on both pages", page);
+        }},
     };
     return t;
 }
@@ -3230,7 +3339,7 @@ int main(int argc, char **argv) {
         if (std::string(argv[1]) == "single") {
             const auto &t = singleLine();
             const std::string id = argc > 2 ? argv[2] : "";
-            if (!t.count(id)) { std::printf("single: a1-4-mn-metal-proposal a2-4-fit-page a2-5-uncertainty sf-1-fit-doublet sf-4-overlap-constraint sf-5-survey\n"); return 2; }
+            if (!t.count(id)) { std::printf("single: a1-4-mn-metal-proposal a2-4-fit-page a2-5-uncertainty sf-1-fit-doublet sf-4-overlap-constraint sf-5-survey r2-agy1-evidence r2-agy3-mixed-uncertainty r2-codex4-user-first-factor r2-codex5-fit-conversion\n"); return 2; }
             t.at(id)();
             std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
             return failures ? 1 : 0;

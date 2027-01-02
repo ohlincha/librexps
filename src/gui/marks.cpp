@@ -333,12 +333,11 @@ QVector<Part> parts(const Assessment &a, const xps::Sample &s) {
     if (std::any_of(a.totals.cbegin(), a.totals.cend(), [](const xps::TotalRow &r) { return std::isfinite(r.alone); }))
         n.foot = QStringLiteral("In brackets: second line of an element, not in the 100 at.%. Value from this line alone.");
     const auto areas = xps::lineAreas(s);
-    const auto fs = xps::sampleFactors(s);   // the factor used: a first line measured alone its own, named beside it
-    const auto alone = xps::aloneLines(s);
     for (const QString &l : lines) {
         const auto *r = total(a, l);
         if (!r) continue;
-        const QString f = fs.contains(l) ? xps::fixed(fs[l], 3) + (alone.contains(l) ? QStringLiteral(" (%1)").arg(xps::firstLine(l)) : QString()) : areas.contains(l) ? QStringLiteral("none") : QStringLiteral("–");
+        // the factor the at.% was calculated with (assessWith): a first line measured alone its own, named beside it
+        const QString f = std::isfinite(r->rsf) ? xps::fixed(r->rsf, 3) + (r->factor.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(xps::firstKey(l))) : areas.contains(l) ? QStringLiteral("none") : QStringLiteral("–");
         Row w{at(c(l), l), num(xps::atText(*r)), num(areas.contains(l) ? xps::fixed(areas[l], 0) : QStringLiteral("–")), num(f), about(xps::noteText(*r), r->topic, r->level)};   // as in Quantify and the report
         if (mine) w.insert(2, num(std::isfinite(r->table) ? f1(r->table) : QStringLiteral("–")));
         n.rows << w;

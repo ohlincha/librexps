@@ -461,7 +461,8 @@ static bool noPeak(const Proposal &p) { return !p.fit.ok && !p.signal && std::is
 static QString cf2InCarbon(const SampleFit &s, const Fit &f, double *most = nullptr);
 Evidence evidence(const SampleFit &s, int region, const Peak &k, const QString &compound, double shift, QStringList *lines, double part) {
     Evidence e = Evidence::NoWord;
-    QMap<QString, double> fac;   // the sample's factors, when needed
+    QMap<QString, double> fac;   // the sample's factors and its first lines measured alone, when needed
+    QSet<QString> single;
     const auto &lib = speciesLibrary();
     const auto sp = std::find_if(lib.cbegin(), lib.cend(), [&](const SpeciesRef &r) { return compound == QString::fromUtf8(r.name); });
     if (sp == lib.cend()) return e;
@@ -505,10 +506,12 @@ Evidence evidence(const SampleFit &s, int region, const Peak &k, const QString &
             }
             // the peak it must have there when it is only a part of this one; without a formula one atom for six (PF6)
             const double ratio = here > 0 && t.n > 0 ? double(t.n) / here : 1.0 / 6;
-            if (!rsf().contains(k.line) || !rsf().contains(there) || !std::isfinite(k.areaT)) continue;
-            if (fac.isEmpty()) fac = sampleFactors(toSample(s));   // this line's factor as Quantify takes it; `there` is not measured: whole
-            // a doublet model (ratio > 0) holds both lines: the whole factor; a single peak of a first line alone its own
-            if (part * k.p[Area].value / (k.ratio > 0 ? rsf()[k.line] : fac.value(k.line, rsf()[k.line])) * ratio * rsf()[there] > limit) e = Evidence::Excluded;
+            if (fac.isEmpty()) { const Sample all = toSample(s); fac = sampleFactors(all), single = aloneLines(all); }   // this line's factor as Quantify takes it
+            // (a user's first-line factor alone is one); `there` is not measured: whole
+            if (!fac.contains(k.line) || !rsf().contains(there) || !std::isfinite(k.areaT)) continue;
+            // a first line measured alone: its own factor on its own area, of a doublet model (ratio > 0) area / (1 + ratio) (setAmounts)
+            const double own = fac[k.line] * (k.ratio > 0 && single.contains(k.line) ? 1 + k.ratio : 1);
+            if (part * k.p[Area].value / own * ratio * rsf()[there] > limit) e = Evidence::Excluded;
         }
     }
     return e;

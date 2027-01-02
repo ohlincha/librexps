@@ -1125,7 +1125,7 @@ Region toRegion(const Region &data, const Fit &f, bool doubt) {
     QVector<int> idx(n, -1);
     for (int i = 0; i < n; ++i) if (std::isfinite(r.spec[i]) && at.contains(r.be[i])) idx[i] = at[r.be[i]], r.bg[i] = f.bg[idx[i]], r.env[i] = f.env[idx[i]];
     for (int k = 0; k < f.model.peaks.size(); ++k)   // peaks of other lines (Na KLL, Fe 3p under Li 1s) are background to this one
-        if (f.model.peaks[k].line != base(data.name) && !rsf().contains(f.model.peaks[k].line))
+        if (f.model.peaks[k].line != base(data.name) && !hasFactor(f.model.peaks[k].line))
             for (int i = 0; i < n; ++i) if (idx[i] >= 0) r.bg[i] += f.curves[k][idx[i]], r.under.resize(n), r.under[i] += f.curves[k][idx[i]];
     const auto &ps = f.model.peaks;
     r.doubt = doubt;
@@ -1134,7 +1134,7 @@ Region toRegion(const Region &data, const Fit &f, bool doubt) {
     for (const Peak &k : ps) {   // this line, and those of other elements that are counted from this scan
         Fit g = f;
         setTotal(&g, k.line);
-        if (r.errors.lines.contains(k.line) || (k.line != base(data.name) && !rsf().contains(k.line)) || !(g.total > 0) || !std::isfinite(g.totalErr)) continue;
+        if (r.errors.lines.contains(k.line) || (k.line != base(data.name) && !hasFactor(k.line)) || !(g.total > 0) || !std::isfinite(g.totalErr)) continue;
         r.errors.lines << k.line, totals << g.total;
     }
     for (int a = 0; a < totals.size(); ++a) {
@@ -1165,7 +1165,7 @@ Region toRegion(const Region &data, const Fit &f, bool doubt) {
     auto firstLine = [&](const Peak &p) { return shapeCurve(p.shape, f.be, p.p[Centre].value, p.p[Fwhm].value, p.p[Mix].value, p.p[Alpha].value, p.p[Cut].value); };
     for (int k = 0; k < f.model.peaks.size(); ++k) {   // before the components, which are drawn on the background
         const Peak &p = f.model.peaks[k];
-        if ((p.line != base(data.name) && !rsf().contains(p.line)) || !beyond(p)) continue;
+        if ((p.line != base(data.name) && !hasFactor(p.line)) || !beyond(p)) continue;
         const auto a = firstLine(p);
         for (int i = 0; i < n; ++i) if (idx[i] >= 0) r.bg[i] += f.curves[k][idx[i]] - p.p[Area].value / (1 + p.ratio) * a[idx[i]];
     }
@@ -1176,7 +1176,7 @@ Region toRegion(const Region &data, const Fit &f, bool doubt) {
     };
     for (int k = 0; k < f.model.peaks.size(); ++k) {
         const Peak &p = f.model.peaks[k];
-        if (p.line != base(data.name) && !rsf().contains(p.line)) continue;   // another line's signal, already in the background
+        if (p.line != base(data.name) && !hasFactor(p.line)) continue;   // another line's signal, already in the background
         if (k < 2 * partlyCharged(f.model)) {   // one species: its position is that of the sharp part
             if (k % 2) put(p.name, [&](int i) { return f.curves[k - 1][i] + f.curves[k][i]; });
             continue;

@@ -52,9 +52,18 @@ bool readRsf(const QString &path, QMap<QString, double> *out, QString *error);  
 // factor. The same rule completes one peak of a doublet for the overlap estimates (assess.cpp).
 const QMap<QString, double> &publishedFirstRsf();     // Kratos Table 1, the first line alone, keyed by the whole line ("Cu 2p" 3.547)
 QString firstLine(const QString &line);               // "Cu 2p" -> "Cu 2p3/2"; empty for a line without a doublet
+QString firstKey(const QString &line);                // "Au 4f" -> "Au 4f7/2", also for a line the splitting table lacks; empty for s lines
+// what a name holds, the one predicate of names in data and rows of factor files: the line, and Whole (no fraction, or a label after it:
+// "C 1s C-C/C-O"), First ("Cu 2p 3/2", "Cu 2p3/2 Cu2+"), Second ("Cu 2p 1/2"), Both (the partner's fraction named after it: "Cu 2p 3/2 + 1/2",
+// "Cu 2p3/2/2p1/2"); None: not a line, or a fraction the line does not have ("Cu 2p 3/20")
+struct LinePart { enum Part { None, Whole, First, Second, Both } part = None; QString line; };
+LinePart linePart(const QString &name);
+bool hasFactor(const QString &line);                  // the table in use has a factor for the line or for its first line
 bool namedFirst(const QString &comp, const QString &line);   // the component is named as the first line of this line's doublet
-QSet<QString> aloneLines(const Sample &s);            // the lines of which only the first line was measured
-QString lineName(const QString &name);                // the one name parser of the factor lookup: spaces simplified, "Cu2p3/2" -> "Cu 2p 3/2"
+// the lines of which only the first line was measured; a line the splitting table lacks only with a first-line entry in `table`, every
+// component named as that line
+QSet<QString> aloneLines(const Sample &s, const QMap<QString, double> &table = rsf());
+QString lineName(const QString &name);                // spaces simplified, "Cu2p3/2" -> "Cu 2p 3/2", "3 / 2" -> "3/2"
 double firstFactor(const QString &line, const QMap<QString, double> &table);   // NaN: no factor for the line
 double firstShare(const QString &line);               // the first line's part of the doublet's signal (Kratos first/whole, else 1/(1+ratio))
 // a first line measured alone, completed to the whole doublet: whole ÷ first factor of the table, 1/firstShare without a whole entry

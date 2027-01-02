@@ -298,9 +298,8 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
     A.sample = smp.name;
     QVector<Mark> marks;
     QMap<S, TotalRow> rows;
-    QMap<S, double> whole = rsf();   // the factors in use; the instrument's own for lines they lack
-    for (auto it = instrumentRsf().cbegin(); it != instrumentRsf().cend(); ++it) if (!whole.contains(it.key())) whole[it.key()] = it.value();
-    const QSet<S> aloneSet = aloneLines(smp);   // measured as their first line alone: that line's own factor (summary.h)
+    const QMap<S, double> whole = wholeRsf();   // the factors in use; the instrument's own for lines they lack
+    const QSet<S> aloneSet = aloneLines(smp, whole);   // measured as their first line alone: that line's own factor (summary.h)
     const QMap<S, double> factors = sampleFactors(smp, whole);   // this sample's; `whole` where the signal is the whole doublet (survey, a completed area)
     auto mark = [&](const S &place, Level level, const S &line, const S &text, const S &details, const S &topic) -> Mark & {
         Mark m;
@@ -333,7 +332,7 @@ static Assessment assessWith(const Sample &smp, const TableMatch &table, const Q
             alone[it.key()] = 100 * v / (tot - at[counted[el0(it.key())]] + v);
         }
     for (double &v : at) v = 100 * v / tot;
-    auto newRow = [&](const S &l) { TotalRow r; r.line = l, r.at = at.value(l, NAN), r.table = have.value(l, NAN), r.factor = factorNote(l, factors, aloneSet); if (alone.contains(l)) r.alone = alone[l], r.counted = counted[el0(l)]; return r; };
+    auto newRow = [&](const S &l) { TotalRow r; r.line = l, r.at = at.value(l, NAN), r.table = have.value(l, NAN), r.factor = factorNote(l, factors, aloneSet), r.rsf = factors.value(l, NAN); if (alone.contains(l)) r.alone = alone[l], r.counted = counted[el0(l)]; return r; };
     for (const S &l : areas.keys() + have.keys())
         if (!rows.contains(l) && (areas.value(l) > 0 || have.contains(l))) rows[l] = newRow(l), rows[l].text = "No problem found.";
     // the worst mark of a total is shown, the others go to its details
@@ -1079,7 +1078,8 @@ QMap<QString, QString> countedLines(const Sample &s, const TableEntry *t) {
     QMap<S, S> out;
     QMap<S, QStringList> lines;
     const auto areas = lineAreas(s);
-    for (auto it = areas.cbegin(); it != areas.cend(); ++it) if (it.value() > 0 && rsf().contains(it.key())) lines[el0(it.key())] << it.key();
+    const auto factors = sampleFactors(s);   // a line with only its first line's factor (a user's "I 3d5/2") has one too
+    for (auto it = areas.cbegin(); it != areas.cend(); ++it) if (it.value() > 0 && factors.contains(it.key())) lines[el0(it.key())] << it.key();
     lines.removeIf([](std::pair<const S &, QStringList &> q) { return q.second.size() < 2; });
     if (lines.isEmpty()) return out;
     const auto have = t ? tableAt(*t) : QMap<S, double>();
@@ -1359,7 +1359,7 @@ QMap<QString, QPair<double, double>> overlapEnds(const QMap<QString, double> &at
             const OverlapTerm &q = terms[i];
             comp[q.line] = at[q.line] * q.whole * (1 - sum[q.line]);
             if (!q.acquired) comp[q.main] = part(i) * at[q.line] * q.whole / t[i];   // not acquired: its atoms, from the share and the signal per atom
-            else if (q.times > 1) comp[q.main] = at[q.main] * q.times;   // one peak of the doublet: all of Ni
+            else if (q.times > 1 && at.contains(q.main)) comp[q.main] = at[q.main] * q.times;   // one peak of the doublet: all of Ni (when Ni 2p counts, not Ni 3s)
         }
         double whole = 0;
         for (double v : comp) whole += v;
